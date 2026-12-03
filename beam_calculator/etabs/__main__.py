@@ -29,16 +29,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"EROARE: {e}", file=sys.stderr)
         return 1
 
-    print(f"Grinda {d.eticheta} / {d.etaj}  (nume ETABS {d.nume}, secțiunea {d.sectiune})")
-    print(f"  b × h = {d.b:.0f} × {d.h:.0f} mm    L = {d.L:.3f} m (între noduri)")
-    print(f"  beton: {d.material_beton}, f_ck = {d.fck:g} → {d.clasa_beton or '?'}")
-    print(f"  armătură: {d.material_armatura or '?'}, f_yk = {d.fyk if d.fyk is not None else '?'}")
+    print(f"Grinda {d.eticheta} / {d.etaj}  (nume ETABS {d.nume})")
+    print(f"  secțiunea {d.sectiune}: b × h = {d.b:.0f} × {d.h:.0f} mm (din proprietățile secțiunii)")
+    print(f"  L = {d.L:.3f} m între noduri;  zone rigide: I {d.zona_rigida_i:.3f} m, J {d.zona_rigida_j:.3f} m")
     print(f"  DC: {d.clasa_ductilitate.value if d.clasa_ductilitate else '?'}")
-    if d.acoperire_sus_cg is not None:
-        print(f"  acoperire ETABS (la centrul armăturii): sus {d.acoperire_sus_cg:.0f} mm, jos {d.acoperire_jos_cg:.0f} mm")
-    print(f"  {'stație [m]':>12} {'M max':>10} {'M min':>10} {'V_G':>10}")
+    print(f"Eforturi: M3 din „{d.combinatii.combinatie_seismica}”, V2 din „{d.combinatii.combinatie_gravitationala}” [kNm, kN]")
+    print(f"  {'':5} {'stație [m]':>10} {'M max':>10} {'M min':>10} {'V_G':>10}")
     for nume, s in (("I", d.capat_i), ("câmp", d.camp), ("J", d.capat_j)):
-        print(f"  {nume:>5} {s.statie:6.3f} {s.M_max:10.2f} {s.M_min:10.2f} {s.V_G:10.2f}")
+        print(f"  {nume:5} {s.statie:10.3f} {s.M_max:10.2f} {s.M_min:10.2f} {s.V_G:10.2f}")
+    loc, M = max((("I", d.capat_i.M_max), ("câmp", d.camp.M_max), ("J", d.capat_j.M_max)), key=lambda x: abs(x[1]))
+    print(f"  M_Ed,jos = max(|M max| la I, câmp, J) = {abs(M):.2f} kNm  (guvernează: {loc})")
+    print(f"Câmp: stația {d.camp.statie:.3f} m, cea mai apropiată de L/2 = {d.L / 2:.3f} m. Rândurile ETABS:")
+    _detaliu(d.camp)
     print("Surse:")
     for k, v in d.surse.items():
         print(f"  {k}: {v}")
@@ -47,6 +49,20 @@ def main(argv: list[str] | None = None) -> int:
         for w in d.avertizari:
             print(f"  - {w}")
     return 0
+
+
+def _detaliu(s) -> None:
+    """Rândurile ETABS ale unei stații, pe element (la rupturile de element sunt două)."""
+    print(f"  {'element':>8} {'st. elem.':>9} {'M3 Max':>10} {'M3 Min':>10} {'V2 grav.':>10}")
+    for el in dict.fromkeys(r.element for r in s.randuri_seism + s.randuri_grav):
+        m = [r for r in s.randuri_seism if r.element == el]
+        g = [r for r in s.randuri_grav if r.element == el]
+        st = (m or g)[0].statie_element
+        mx = max((r.M3 for r in m), default=None)
+        mn = min((r.M3 for r in m), default=None)
+        v = g[0].V2 if g else None
+        f = lambda x: f"{x:10.2f}" if x is not None else f"{'-':>10}"  # noqa: E731
+        print(f"  {el:>8} {st:9.3f} {f(mx)} {f(mn)} {f(v)}")
 
 
 if __name__ == "__main__":

@@ -2,13 +2,14 @@
 
 import pytest
 
-from beam_calculator import ArmareSectiune, ClasaDuctilitate, DateInvalide, SetEtrieri, calculeaza
+from beam_calculator import ArmareSectiune, ClasaDuctilitate, DateInvalide, Otel, SetEtrieri, calculeaza
 from beam_calculator.etabs import DateManuale, EtabsError, SetariEtabs, citeste_grinda, date_grinda
 from tests.etabs_simulat import Model, SapSimulat
 
 
 def manual(**modificari) -> DateManuale:
     date = dict(
+        clasa_beton="C35/45", otel=Otel(fyk=500, fyd=435),
         armare_jos=ArmareSectiune(4, 20, 2, 20),
         armare_st=ArmareSectiune(4, 25, 2, 16),
         armare_dr=ArmareSectiune(4, 25),
@@ -29,15 +30,13 @@ class TestGrindaE8:
     def rez(self):
         return citeste()
 
-    def test_geometrie_si_materiale(self, rez):
+    def test_geometrie(self, rez):
         _, d = rez
         assert (d.nume, d.sectiune) == ("125", "G40x65")
         assert d.b == pytest.approx(400) and d.h == pytest.approx(650)
         assert d.L == pytest.approx(4.95)
-        assert d.clasa_beton == "C35/45" and d.fck == pytest.approx(35)
-        assert d.fyk == pytest.approx(500)
+        assert (d.zona_rigida_i, d.zona_rigida_j) == (0.0, 0.0)
         assert d.clasa_ductilitate is ClasaDuctilitate.DCH
-        assert d.acoperire_sus_cg == pytest.approx(45)
         assert d.avertizari == []
 
     def test_eforturi_la_capete_si_in_camp(self, rez):
@@ -45,6 +44,7 @@ class TestGrindaE8:
         e = d.eforturi
         assert (e.M_max_0, e.M_min_0, e.V_G_0) == (321.44, -568.27, -100.51)
         assert (e.M_max_L, e.M_min_L, e.V_G_L) == (462.50, -421.88, 33.34)
+        assert e.M_max_camp == 150.0
         assert (d.capat_i.statie, d.capat_j.statie) == (0.0, 4.95)
         assert d.camp.statie == pytest.approx(2.475)
         assert (d.camp.M_max, d.camp.M_min, d.camp.V_G) == (150.0, -20.0, 5.0)
@@ -99,20 +99,6 @@ def test_dc_ignorat_daca_codul_nu_e_ec2():
     assert d.clasa_ductilitate is None
 
 
-def test_fck_nestandard():
-    _, d = citeste(fck=33000.0, material="BETON33")
-    assert d.clasa_beton is None
-    with pytest.raises(DateInvalide, match="clasa betonului"):
-        date_grinda(d, manual(clasa_ductilitate=ClasaDuctilitate.DCH))
-    assert date_grinda(d, manual(clasa_beton="C30/37")).beton.clasa == "C30/37"
-
-
-def test_nume_material_contrazice_fck():
-    _, d = citeste(material="C30/37", fck=35000.0)
-    assert d.clasa_beton == "C35/45"
-    assert any("C30/37" in a for a in d.avertizari)
-
-
 def test_combinatie_lipsa():
     sap = SapSimulat()
     with pytest.raises(EtabsError, match="ENVE_X"):
@@ -125,13 +111,45 @@ def test_combinatie_seismica_care_nu_e_infasuratoare():
     assert any("Envelope" in a for a in d.avertizari)
 
 
-def test_armatura_necitita_foloseste_B500():
-    _, d = citeste(armatura=None)
-    assert d.fyk is None
-    assert any("B500" in a for a in d.avertizari)
-    assert date_grinda(d, manual()).otel.fyd == 435
-
-
 def test_L_manual_are_prioritate():
     _, d = citeste()
     assert date_grinda(d, manual(L=4.2)).L == 4.2
+
+
+def test_etabs22_fara_optiunea_multivaluedcombo():
+    sap, d = citeste(multi_suportat=False)
+    assert d.eforturi.M_min_0 == -568.27
+    assert sap.optiune_multi == 2  # neatinsă
+    assert [a[1] for a in sap.apeluri_frameforce] == [("ENVE",), ("GS",)]
+
+
+def test_statii_duble_la_rupturile_de_element_nu_dau_avertizare():
+    _, d = citeste(rupturi_gs={2.475: -12.0})
+    assert d.camp.V_G == -12.0  # maxim în valoare absolută dintre cele două rânduri
+    assert d.avertizari == []
+
+
+def test_dimensiunile_vin_din_proprietati_nu_din_nume():
+    _, d = citeste(sectiune="GR40X55", b=0.30, h=0.60)
+    assert (d.b, d.h) == (pytest.approx(300), pytest.approx(600))
+
+
+def test_materialele_vin_doar_din_datele_manuale():
+    _, d = citeste()
+    g = date_grinda(d, manual(clasa_beton="C30/37", otel=Otel(fyk=500, fyd=434.78)))
+    assert g.beton.clasa == "C30/37" and g.otel.fyd == 434.78
+    with pytest.raises(DateInvalide, match="C99"):
+        date_grinda(d, manual(clasa_beton="C99/99"))
+
+
+def test_zone_rigide_dau_avertizare_si_capatul_J_la_fata_reazemului():
+    _, d = citeste(zone_rigide=(0.0, 0.2), enve={0.0: (1.0, -10.0), 2.4: (5.0, 1.0), 4.75: (2.0, -20.0)},
+                   gs={0.0: -50.0, 2.4: 1.0, 4.75: 40.0})
+    assert d.zona_rigida_j == 0.2 and d.capat_j.statie == 4.75
+    assert any("zone rigide" in a and "lumina = 4.750" in a for a in d.avertizari)
+
+
+def test_camp_pastreaza_randurile_etabs_pe_element():
+    _, d = citeste(rupturi_gs={2.475: -12.0})
+    assert [r.element for r in d.camp.randuri_grav] == ["125-2", "125-3"]
+    assert [r.tip_pas for r in d.camp.randuri_seism] == ["Max", "Min"]

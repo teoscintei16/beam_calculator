@@ -2,16 +2,16 @@
 
 Fluxul:
 1. inginerul alege grinda după etichetă și etaj;
-2. `citeste_grinda` extrage din ETABS tot ce se poate → `DateEtabs`;
-3. inginerul completează ce nu există în ETABS → `DateManuale`;
+2. `citeste_grinda` extrage din ETABS ce variază de la o grindă la alta (geometrie, secțiune,
+   eforturi, DC) → `DateEtabs`;
+3. inginerul introduce restul, inclusiv materialele (clasa betonului, f_yk, f_yd) → `DateManuale`;
 4. `date_grinda` le combină în `DateGrinda`, intrarea nucleului de calcul.
 
-Fiecare valoare păstrează sursa (ETABS / manual / implicit), ca raportul să o poată afișa.
+Fiecare valoare păstrează sursa, ca raportul să o poată afișa.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
 from ..date_intrare import (
@@ -23,12 +23,11 @@ from ..date_intrare import (
     Eforturi,
     SetEtrieri,
 )
-from ..materiale import CLASE_BETON, Beton, Otel
+from ..materiale import Beton, Otel
 from . import citire
 from .conexiune import EtabsError, unitati
 
 TOLERANTA_STATIE = 1e-6  # m
-TOLERANTA_FCK = 0.5  # N/mm²
 
 
 @dataclass(frozen=True)
@@ -39,37 +38,38 @@ class SetariEtabs:
 
 @dataclass(frozen=True)
 class EforturiStatie:
-    """Eforturile dintr-o stație: M3 max / min din înfășurătoare, V2 din GS."""
+    """Eforturile dintr-o stație: M3 max / min din înfășurătoare, V2 din GS.
+
+    `randuri_seism` / `randuri_grav` sunt rândurile ETABS din care provin valorile; o stație are
+    mai multe rânduri acolo unde obiectul e împărțit în elemente (capătul elementului din stânga și
+    începutul celui din dreapta)."""
 
     statie: float  # m, de la capătul I
     M_max: float  # kNm
     M_min: float  # kNm
     V_G: float  # kN
+    randuri_seism: tuple[citire.RandEfort, ...] = ()
+    randuri_grav: tuple[citire.RandEfort, ...] = ()
 
 
 @dataclass(frozen=True)
 class DateEtabs:
-    """Tot ce s-a putut extrage din ETABS pentru o grindă. Unități ca în DateGrinda."""
+    """Ce s-a extras din ETABS pentru o grindă. Unități ca în DateGrinda."""
 
     eticheta: str
     etaj: str
     nume: str  # numele unic ETABS
     sectiune: str
-    b: float  # mm
-    h: float  # mm
+    b: float  # mm, din proprietățile secțiunii (T2)
+    h: float  # mm, din proprietățile secțiunii (T3)
     L: float  # m, între nodurile I și J
-    material_beton: str
-    fck: float  # N/mm²
-    clasa_beton: str | None  # None dacă fck nu corespunde unei clase standard
-    material_armatura: str | None
-    fyk: float | None  # N/mm²
+    zona_rigida_i: float  # m, end offset la I
+    zona_rigida_j: float  # m, end offset la J
     clasa_ductilitate: ClasaDuctilitate | None
-    acoperire_sus_cg: float | None  # mm, până la centrul de greutate al armăturii (informativ)
-    acoperire_jos_cg: float | None  # mm
     combinatii: SetariEtabs
-    capat_i: EforturiStatie  # stația 0
+    capat_i: EforturiStatie  # prima stație
     capat_j: EforturiStatie  # ultima stație
-    camp: EforturiStatie  # stația cea mai apropiată de mijlocul deschiderii (informativ)
+    camp: EforturiStatie  # stația cea mai apropiată de L/2 (M_max intră în M_Ed,jos)
     surse: dict[str, str] = field(default_factory=dict)
     avertizari: list[str] = field(default_factory=list)
 
@@ -79,13 +79,17 @@ class DateEtabs:
             M_max_0=self.capat_i.M_max, M_max_L=self.capat_j.M_max,
             M_min_0=self.capat_i.M_min, M_min_L=self.capat_j.M_min,
             V_G_0=self.capat_i.V_G, V_G_L=self.capat_j.V_G,
+            M_max_camp=self.camp.M_max,
         )
 
 
 @dataclass(frozen=True)
 class DateManuale:
-    """Ce introduce inginerul. Câmpurile `None` se iau din ETABS."""
+    """Ce introduce inginerul: materialele, armarea și parametrii de calcul.
+    `L` și `clasa_ductilitate` sunt opționale – dacă lipsesc se iau din ETABS."""
 
+    clasa_beton: str  # ex. "C35/45"
+    otel: Otel  # f_yk (pentru ρ_min) și f_yd
     armare_jos: ArmareSectiune
     armare_st: ArmareSectiune
     armare_dr: ArmareSectiune
@@ -96,8 +100,6 @@ class DateManuale:
     e: float | None = None
     L: float | None = None
     clasa_ductilitate: ClasaDuctilitate | None = None
-    clasa_beton: str | None = None
-    otel: Otel | None = None
 
 
 # ---------------------------------------------------------------- citire
@@ -115,36 +117,9 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
             raise EtabsError(f"Obiectul {eticheta} / {etaj} (nume {nume}) nu este o grindă în ETABS.")
 
         sectiune = citire.sectiune_dreptunghiulara(sap, obiect.sectiune)
-        surse["b, h"] = f"ETABS: secțiunea „{sectiune.nume}”"
+        surse["b, h"] = f"ETABS: proprietățile secțiunii „{sectiune.nume}” (T2, T3)"
         surse["L"] = "ETABS: distanța între nodurile I și J"
-
-        if citire.tip_material(sap, sectiune.material) != citire.MATERIAL_BETON:
-            raise EtabsError(f"Materialul „{sectiune.material}” al secțiunii „{sectiune.nume}” nu este beton.")
-        fck = citire.fck_beton(sap, sectiune.material)
-        clasa = clasa_din_fck(fck)
-        if clasa is None:
-            avertizari.append(
-                f"f_ck = {fck:g} N/mm² (materialul „{sectiune.material}”) nu corespunde unei clase "
-                "de beton standard; clasa trebuie introdusă manual."
-            )
-        else:
-            surse["clasa betonului"] = f"ETABS: materialul „{sectiune.material}”, f_ck = {fck:g} N/mm²"
-            clasa_nume = clasa_din_nume(sectiune.material)
-            if clasa_nume and clasa_nume != clasa:
-                avertizari.append(
-                    f"Numele materialului „{sectiune.material}” sugerează {clasa_nume}, "
-                    f"dar f_ck = {fck:g} N/mm² corespunde clasei {clasa}. S-a folosit {clasa}."
-                )
-
-        mat_arm = fyk = acop_sus = acop_jos = None
-        try:
-            armare = citire.armare_sectiune(sap, sectiune.nume)
-            mat_arm = armare.material_long
-            acop_sus, acop_jos = armare.acoperire_sus * 1000, armare.acoperire_jos * 1000
-            fyk = citire.fyk_armatura(sap, mat_arm)
-            surse["f_yk"] = f"ETABS: materialul armăturii longitudinale „{mat_arm}”"
-        except EtabsError as e:
-            avertizari.append(f"Armătura secțiunii nu a putut fi citită ({e}); se folosește B500.")
+        zona_i, zona_j = citire.zone_rigide(sap, nume)
 
         dc, motiv = citire.clasa_ductilitate_ec2(sap, nume)
         if dc:
@@ -161,32 +136,21 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         f"ETABS: M3 din „{setari.combinatie_seismica}”, V2 din „{setari.combinatie_gravitationala}”, "
         f"stațiile {capat_i.statie:.3f} m și {capat_j.statie:.3f} m"
     )
+    if zona_i or zona_j:
+        avertizari.append(
+            f"Grinda are zone rigide (end offset) I = {zona_i:.3f} m, J = {zona_j:.3f} m: eforturile de la "
+            f"capete sunt la fața reazemului (stațiile {capat_i.statie:.3f} și {capat_j.statie:.3f} m), "
+            f"iar L = {obiect.lungime:.3f} m este între noduri (lumina = {obiect.lungime - zona_i - zona_j:.3f} m)."
+        )
 
     return DateEtabs(
         eticheta=eticheta, etaj=etaj, nume=nume, sectiune=sectiune.nume,
         b=sectiune.b * 1000, h=sectiune.h * 1000, L=obiect.lungime,
-        material_beton=sectiune.material, fck=fck, clasa_beton=clasa,
-        material_armatura=mat_arm, fyk=fyk,
+        zona_rigida_i=zona_i, zona_rigida_j=zona_j,
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
-        acoperire_sus_cg=acop_sus, acoperire_jos_cg=acop_jos,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari,
     )
-
-
-def clasa_din_fck(fck: float) -> str | None:
-    for clasa, (f, _, _) in CLASE_BETON.items():
-        if abs(f - fck) <= TOLERANTA_FCK:
-            return clasa
-    return None
-
-
-def clasa_din_nume(nume_material: str) -> str | None:
-    m = re.search(r"C\s?(\d{2,3})\s?/\s?(\d{2,3})", nume_material.upper())
-    if not m:
-        return None
-    clasa = f"C{m.group(1)}/{m.group(2)}"
-    return clasa if clasa in CLASE_BETON else None
 
 
 def _verifica_combinatii(sap, setari: SetariEtabs, avertizari: list[str]) -> None:
@@ -226,13 +190,18 @@ def _eforturi_statii(
         g = next((v for k, v in s_grav.items() if abs(k - s) <= TOLERANTA_STATIE), None)
         if g is None:
             raise EtabsError(f"Combinația gravitațională nu are rezultate în stația {s:.3f} m.")
+        # mai multe rânduri pe stație: fie capetele a două elemente (grinda e divizată de
+        # grinzile secundare – V2 sare din cauza forței concentrate), fie o înfășurătoare
         V_G = max((r.V2 for r in g), key=abs)
-        if len(g) > 1:
+        if any(r.tip_pas in citire.PAS_INFASURATOARE for r in g):
             avertizari.append(
-                f"Combinația gravitațională are {len(g)} valori în stația {s:.3f} m "
-                "(este înfășurătoare?); s-a luat V2 maxim în valoare absolută."
+                f"Combinația gravitațională e înfășurătoare (rânduri Max/Min în stația {s:.3f} m); "
+                "s-a luat V2 maxim în valoare absolută."
             )
-        rezultat.append(EforturiStatie(statie=s, M_max=max(m3), M_min=min(m3), V_G=V_G))
+        rezultat.append(EforturiStatie(
+            statie=s, M_max=max(m3), M_min=min(m3), V_G=V_G,
+            randuri_seism=tuple(s_seism[s]), randuri_grav=tuple(g),
+        ))
     return rezultat[0], rezultat[1], rezultat[2]
 
 
@@ -247,15 +216,11 @@ def date_grinda(etabs: DateEtabs, manual: DateManuale) -> DateGrinda:
     if dc is None:
         erori.append("clasa de ductilitate lipsește: nu e setată în ETABS și nu a fost introdusă")
 
-    clasa = manual.clasa_beton or etabs.clasa_beton
     beton = None
-    if clasa is None:
-        erori.append(f"clasa betonului lipsește: f_ck = {etabs.fck:g} N/mm² din ETABS nu e o clasă standard")
-    else:
-        try:
-            beton = Beton.din_clasa(clasa)
-        except ValueError as e:
-            erori.append(str(e))
+    try:
+        beton = Beton.din_clasa(manual.clasa_beton)
+    except ValueError as e:
+        erori.append(str(e))
 
     if erori:
         raise DateInvalide(erori)
@@ -270,13 +235,6 @@ def date_grinda(etabs: DateEtabs, manual: DateManuale) -> DateGrinda:
         gamma_Rd=manual.gamma_Rd,
         armare_jos=manual.armare_jos, armare_st=manual.armare_st, armare_dr=manual.armare_dr,
         etrieri=manual.etrieri,
-        otel=manual.otel or otel_din_fyk(etabs.fyk),
+        otel=manual.otel,
         c_inf=manual.c_inf, c_sup=manual.c_sup, e=manual.e,
     )
-
-
-def otel_din_fyk(fyk: float | None) -> Otel:
-    """B500 → f_yd = 435, ca în algoritm; altfel f_yd = f_yk / γs."""
-    if fyk is None or abs(fyk - 500) < 0.5:
-        return Otel()
-    return Otel.din_fyk(fyk)

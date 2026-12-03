@@ -18,12 +18,9 @@ class Model:
     b: float = 0.40
     h: float = 0.65
     material: str = "C35/45"
-    fck: float = 35000.0  # kN/m²
-    tip_material: int = 2
     tip_sectiune: int = 8
     orientare: int = 2
-    armatura: str | None = "B500C"
-    fy: float = 500000.0  # kN/m²
+    zone_rigide: tuple = (0.0, 0.0)  # end offset I, J (m)
     cod: str = "Eurocode 2-2004"
     framing_type: int = 1  # DCH
     L: float = 4.95
@@ -33,6 +30,10 @@ class Model:
         0.0: (321.44, -568.27), 2.475: (150.0, -20.0), 4.95: (462.50, -421.88),
     })
     gs: dict = field(default_factory=lambda: {0.0: -100.51, 2.475: 5.0, 4.95: 33.34})
+    # stații unde obiectul e împărțit în elemente (grinzi secundare): GS dă două rânduri,
+    # capătul elementului din stânga și începutul celui din dreapta: stație → V2 al celui de-al doilea
+    rupturi_gs: dict = field(default_factory=dict)
+    multi_suportat: bool = True  # ETABS 22: Get/SetOptionMultiValuedCombo întorc cod 1
 
 
 class SapSimulat:
@@ -50,19 +51,12 @@ class SapSimulat:
             GetSection=lambda n: [m.sectiune, "", 0],
             GetPoints=lambda n, a, b: ["1", "2", 0],
             GetDesignOrientation=lambda n: [m.orientare, 0],
+            GetEndLengthOffset=lambda n: self._u([True, *m.zone_rigide, 0.0, 0]),
         )
         self.PointObj = SimpleNamespace(GetCoordCartesian=self._coord)
         self.PropFrame = SimpleNamespace(
             GetTypeOAPI=lambda s: [m.tip_sectiune, 0],
             GetRectangle=lambda s: self._u(["", m.material, m.h, m.b, 0, "", "", 0]),
-            GetRebarBeam=lambda s: (
-                self._u([m.armatura, m.armatura, 0.045, 0.045, 0, 0, 0, 0, 0]) if m.armatura else ["", "", 0, 0, 0, 0, 0, 0, 1]
-            ),
-        )
-        self.PropMaterial = SimpleNamespace(
-            GetMaterial=lambda n: [m.tip_material, 0, "", "", 0],
-            GetOConcrete_1=lambda n: self._u([m.fck, False, 1, 1, 1, 0.002, 0.0035, -0.1, 0, 0, 0]),
-            GetORebar_1=lambda n: self._u([m.fy, 1.25 * m.fy, m.fy, m.fy, 1, 1, 0.01, 0.09, -0.1, False, 0]),
         )
         self.DesignConcrete = SimpleNamespace(
             GetCode=lambda: [m.cod, 0],
@@ -79,7 +73,7 @@ class SapSimulat:
             DeselectAllCasesAndCombosForOutput=self._deselect,
             SetComboSelectedForOutput=lambda n, v=True: self._set(self.selectie_combo, n, v),
             SetCaseSelectedForOutput=lambda n, v=True: self._set(self.selectie_caz, n, v),
-            GetOptionMultiValuedCombo=lambda: [self.optiune_multi, 0],
+            GetOptionMultiValuedCombo=lambda: [self.optiune_multi, 0] if m.multi_suportat else [0, 1],
             SetOptionMultiValuedCombo=self._set_optiune,
         )
         self.Results = SimpleNamespace(Setup=setup, FrameForce=self._frame_force)
@@ -110,6 +104,8 @@ class SapSimulat:
         return 0
 
     def _set_optiune(self, v):
+        if not self.m.multi_suportat:
+            return 1
         self.optiune_multi = v
         return 0
 
@@ -118,14 +114,18 @@ class SapSimulat:
         selectate = [c for c, v in self.selectie_combo.items() if v]
         self.apeluri_frameforce.append((nume, tuple(selectate), self.optiune_multi))
         rows = []
+        statii = sorted(self.m.enve)
+        el = lambda s, a_doua=False: f"{nume}-{statii.index(s) + (2 if a_doua else 1)}"  # noqa: E731
         for c in selectate:
             if c == "ENVE":
                 for s, (mx, mn) in self.m.enve.items():
-                    rows += [(s, c, "Max", 0.0, mx), (s, c, "Min", 0.0, mn)]
+                    rows += [(s, c, "Max", 0.0, mx, el(s)), (s, c, "Min", 0.0, mn, el(s))]
             elif c == "GS":
                 for s, v in self.m.gs.items():
-                    rows.append((s, c, "", v, 0.0))
+                    rows.append((s, c, "Single Value", v, 0.0, el(s)))
+                    if s in self.m.rupturi_gs:
+                        rows.append((s, c, "Single Value", self.m.rupturi_gs[s], 0.0, el(s, True)))
         n = len(rows)
         col = lambda i: [r[i] for r in rows]  # noqa: E731
-        return [n, [nume] * n, col(0), ["e"] * n, col(0), col(1), col(2), [0.0] * n,
+        return [n, [nume] * n, col(0), col(5), [0.0] * n, col(1), col(2), [0.0] * n,
                 [0.0] * n, col(3), [0.0] * n, [0.0] * n, [0.0] * n, col(4), 0]

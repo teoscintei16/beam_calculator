@@ -38,6 +38,7 @@ class Eforturi:
     M_min_L: float  # kNm, ENVE, capăt drept
     V_G_0: float  # kN, GS, capăt stâng
     V_G_L: float  # kN, GS, capăt drept
+    M_max_camp: float  # kNm, ENVE, câmp (stația cea mai apropiată de L/2)
 
 
 @dataclass(frozen=True)

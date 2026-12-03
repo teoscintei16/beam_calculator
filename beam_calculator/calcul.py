@@ -140,7 +140,8 @@ def momente_de_calcul(date: DateGrinda) -> dict[str, float]:
     """Pasul 1."""
     ef = date.eforturi
     return {
-        "jos": max(abs(ef.M_max_0), abs(ef.M_max_L)),
+        # la grinzile guvernate de seism momentul pozitiv de pe reazem poate depăși câmpul
+        "jos": max(abs(ef.M_max_0), abs(ef.M_max_L), abs(ef.M_max_camp)),
         "st": abs(ef.M_min_0),
         "dr": abs(ef.M_min_L),
     }

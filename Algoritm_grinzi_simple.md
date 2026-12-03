@@ -37,6 +37,7 @@ Inginerul le extrage din modelul de calcul.
 |---|---|---|---|
 | $M_{max,0}$, $M_{max,L}$ | moment $M_3$ **maxim** la capătul stâng / drept | înfășurătoarea seismică (ENVE) | kNm |
 | $M_{min,0}$, $M_{min,L}$ | moment $M_3$ **minim** la capătul stâng / drept | înfășurătoarea seismică (ENVE) | kNm |
+| $M_{max,câmp}$ | moment $M_3$ **maxim** în câmp (stația cea mai apropiată de $L/2$) | înfășurătoarea seismică (ENVE) | kNm |
 | $V_G(0)$, $V_G(L)$ | forța tăietoare $V_2$ la capete | gravitațională din gruparea seismică (GS) | kN |
 
 ### 2.2 Geometrie și materiale
@@ -70,14 +71,17 @@ Inginerul le extrage din modelul de calcul.
 
 ### Pasul 1 – Momente de calcul
 
-$$M_{Ed,jos} = \max\left(\left|M_{max,0}\right|,\ \left|M_{max,L}\right|\right), \qquad M_{Ed,st} = \left|M_{min,0}\right|, \qquad M_{Ed,dr} = \left|M_{min,L}\right|$$
+$$M_{Ed,jos} = \max\left(\left|M_{max,0}\right|,\ \left|M_{max,L}\right|,\ \left|M_{max,câmp}\right|\right), \qquad M_{Ed,st} = \left|M_{min,0}\right|, \qquad M_{Ed,dr} = \left|M_{min,L}\right|$$
 
 unde:
 
 - $M_{Ed,jos}$ – momentul de calcul pentru armarea inferioară (secțiunea **jos**), kNm;
 - $M_{Ed,st}$, $M_{Ed,dr}$ – momentele de calcul pentru armarea superioară la capătul stâng / drept, kNm;
 - $M_{max,0}$, $M_{max,L}$ – momentul $M_3$ maxim din înfășurătoarea seismică (ENVE) la capătul stâng (stația 0) / drept (stația $L$), kNm;
-- $M_{min,0}$, $M_{min,L}$ – momentul $M_3$ minim din înfășurătoarea seismică (ENVE) la capătul stâng / drept, kNm.
+- $M_{min,0}$, $M_{min,L}$ – momentul $M_3$ minim din înfășurătoarea seismică (ENVE) la capătul stâng / drept, kNm;
+- $M_{max,câmp}$ – momentul $M_3$ maxim din înfășurătoarea seismică (ENVE) în câmp, kNm.
+
+Armarea inferioară se verifică la cel mai mare moment pozitiv de pe grindă: la grinzile guvernate de încărcările gravitaționale acesta este în câmp, la cele guvernate de diagrama seismică poate fi pe reazem. *(Completare 03.12.2026: inițial $M_{Ed,jos}$ lua doar capetele.)*
 
 ### Pasul 2 – Înălțimea utilă
 
@@ -358,7 +362,7 @@ unde:
 ## 5. Pseudocod
 
 ```text
-INPUT  M_pos0, M_posL, M_neg0, M_negL [kNm] (ENVE) ; VG0, VGL [kN] (GS) ; L [m]
+INPUT  M_pos0, M_posL, M_neg0, M_negL, M_posC [kNm] (ENVE; C = câmp) ; VG0, VGL [kN] (GS) ; L [m]
        b, h [mm] ; fcd, fctd, fctm, fyd, fyk [N/mm2]
        DC ∈ {DCL, DCM, DCH} ; gRd
        armare[k] = (n1, Ø1, n2, Ø2, n_randuri)  pentru k ∈ {jos, st, dr}
@@ -369,7 +373,7 @@ CONST  lambda = 0.8 ; eta = 1.0
 rho_min = 0.5*fctm/fyk                  dacă DC ∈ {DCM, DCH}
         = max(0.26*fctm/fyk, 0.0013)    dacă DC = DCL
 Øw_max  = max(Øw_j)
-MEd     = {jos: max(|M_pos0|, |M_posL|), st: |M_neg0|, dr: |M_negL|}
+MEd     = {jos: max(|M_pos0|, |M_posL|, |M_posC|), st: |M_neg0|, dr: |M_negL|}
 
 FOR k IN {jos, st, dr}:
     c   = max(c_inf if k == jos else c_sup, 20)
@@ -415,7 +419,7 @@ Este grinda **E8** din `Calcul_grinzi.xlsx`, foaia `B4`.
 
 **Date de intrare:**
 
-- Momente: $M_{max,0}$ = 321.44, $M_{max,L}$ = 462.50, $M_{min,0}$ = −568.27, $M_{min,L}$ = −421.88 kNm.
+- Momente: $M_{max,0}$ = 321.44, $M_{max,L}$ = 462.50, $M_{min,0}$ = −568.27, $M_{min,L}$ = −421.88 kNm. Fișierul sursă nu dă $M_{max,câmp}$; în teste e 0 (orice valoare ≤ 462.50 dă aceleași rezultate).
 - Forțe tăietoare gravitaționale: $V_G(0)$ = −100.51, $V_G(L)$ = 33.34 kN.
 - Geometrie: $L$ = 4.95 m; $b \times h$ = 400 × 650 mm.
 - Materiale: C35/45 ($f_{cd}$ = 23.33, $f_{ctd}$ = 1.467, $f_{ctm}$ = 3.2 N/mm²), $f_{yd}$ = 435, $f_{yk}$ = 500.

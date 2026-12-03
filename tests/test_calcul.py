@@ -22,6 +22,7 @@ def grinda_E8(**modificari) -> DateGrinda:
         eforturi=Eforturi(
             M_max_0=321.44, M_max_L=462.50, M_min_0=-568.27, M_min_L=-421.88,
             V_G_0=-100.51, V_G_L=33.34,
+            M_max_camp=0.0,  # exemplul din document nu dă momentul din câmp
         ),
         b=400, h=650, L=4.95,
         beton=Beton.din_clasa("C35/45"),
@@ -133,7 +134,7 @@ def test_rho_min_DCL():
 def test_armaturi_inclinate_la_inversare_puternica():
     # VG mic + capacitate mare → ζ aproape de -1
     r = calculeaza(grinda_E8(
-        eforturi=Eforturi(300, 300, -300, -300, V_G_0=5, V_G_L=5),
+        eforturi=Eforturi(300, 300, -300, -300, V_G_0=5, V_G_L=5, M_max_camp=0),
         L=2.5,
     ))
     f = r.forte_taietoare
@@ -159,3 +160,14 @@ def test_date_invalide_raporteaza_toate_erorile():
 def test_clasa_beton_necunoscuta():
     with pytest.raises(ValueError):
         Beton.din_clasa("C33/40")
+
+
+def test_M_Ed_jos_guvernat_de_camp():
+    ef = replace(grinda_E8().eforturi, M_max_0=-67.43, M_max_L=-54.73, M_max_camp=165.86)
+    r = calculeaza(grinda_E8(eforturi=ef))
+    assert r.sectiuni["jos"].M_Ed == pytest.approx(165.86)
+
+
+def test_M_Ed_jos_guvernat_de_reazem_la_grinzi_seismice():
+    ef = replace(grinda_E8().eforturi, M_max_camp=101.38)
+    assert calculeaza(grinda_E8(eforturi=ef)).sectiuni["jos"].M_Ed == pytest.approx(462.50)

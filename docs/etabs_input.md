@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Stare** | Implementat și testat pe un ETABS **simulat** (`tests/etabs_simulat.py`), 03.12.2026. **Netestat încă pe un model real.** |
+| **Stare** | Implementat și testat pe un ETABS simulat (`tests/etabs_simulat.py`) și pe un model real în ETABS 22.1.0 (grinda B9 / E8), 03.12.2026. |
 | **Cod** | `beam_calculator/etabs/` – `conexiune.py`, `citire.py`, `furnizor.py`, `__main__.py` |
 | **Surse** | `CSI API ETABS v1.chm` din ETABS 22 (și copia din `API ETABS/`); repo-ul `etabs-check` pentru tiparele verificate pe ETABS real (atașare, `ok()`, unități temporare, numele tabelelor). |
 
@@ -11,8 +11,8 @@
 ## 1. Fluxul
 
 1. Inginerul alege grinda după **etichetă și etaj** (ex. `B12`, `Story3`).
-2. `citeste_grinda(sap, eticheta, etaj, setari)` extrage din ETABS-ul deschis tot ce se poate → `DateEtabs`, cu **sursa** fiecărei valori și cu avertizări.
-3. Inginerul completează restul → `DateManuale` (armare, etrieri, acoperiri, $e$, $\gamma_{Rd}$; opțional suprascrie $L$, DC, clasa betonului, oțelul).
+2. `citeste_grinda(sap, eticheta, etaj, setari)` extrage din ETABS-ul deschis **doar ce variază de la o grindă la alta** (geometrie, secțiune, eforturi, DC) → `DateEtabs`, cu **sursa** fiecărei valori și cu avertizări.
+3. Inginerul completează restul → `DateManuale`: **materialele** (clasa betonului, $f_{yk}$ și $f_{yd}$), armare, etrieri, acoperiri, $e$, $\gamma_{Rd}$; opțional suprascrie $L$ și DC.
 4. `date_grinda(etabs, manual)` → `DateGrinda`, intrarea nucleului de calcul. Valorile manuale au prioritate.
 
 Test rapid pe ETABS-ul deschis:
@@ -42,15 +42,14 @@ Unități API: kN, m (setate temporar, apoi restaurate); transformate în mm și
 |---|---|---|
 | nume unic | `FrameObj.GetNameFromLabel(eticheta, etaj)` | A |
 | verificare „e grindă” | `FrameObj.GetDesignOrientation` = 2 | A |
-| $b$, $h$ | `FrameObj.GetSection` → `PropFrame.GetTypeOAPI` = 8 (Rectangular) → `PropFrame.GetRectangle` (T2, T3) | A |
+| $b$, $h$ | `FrameObj.GetSection` → `PropFrame.GetTypeOAPI` = 8 (Rectangular) → `PropFrame.GetRectangle` (T2, T3) – din proprietățile secțiunii, **nu din nume** | A |
 | $L$ | `FrameObj.GetPoints` + `PointObj.GetCoordCartesian` → distanța între nodurile I–J (D2) | A, suprascriere manuală |
-| clasa betonului | material secțiune → `PropMaterial.GetMaterial` (= Concrete) → `GetOConcrete_1` → $f_{ck}$ → clasa (±0.5 N/mm²); avertizare dacă numele materialului sugerează altă clasă | A |
-| $f_{yk}$ | `PropFrame.GetRebarBeam` → materialul longitudinal → `PropMaterial.GetORebar_1` → `Fy`. B500 → $f_{yd}$ = 435, ca în algoritm. Dacă lipsește: B500 + avertizare | A |
+| zone rigide | `FrameObj.GetEndLengthOffset` → lungimile la I și J (automate sau impuse); avertizare dacă există | A (info) |
+| clasa betonului, $f_{yk}$, $f_{yd}$ | nu se citesc din ETABS (D6) | M |
 | DC | dacă `DesignConcrete.GetCode` = „Eurocode 2-2004”: `Eurocode_2_2004.GetOverwrite(nume, 1)` → 1 DCH, 2 DCM, 3 DCL; la „Program Determined” / „Secondary” se cere manual | A / M |
 | $M_{max}$, $M_{min}$ la capete | `Results.FrameForce` pe combinația seismică (implicit `ENVE`); pe fiecare stație max/min dintre rândurile `Max`/`Min` | A |
 | $V_G$ la capete | `Results.FrameForce` pe combinația gravitațională (implicit `GS`) → `V2` | A |
-| eforturi în câmp | stația cea mai apropiată de $L/2$ (informativ; algoritmul nu le folosește încă) | A |
-| acoperirea ETABS | `GetRebarBeam` → `CoverTop`/`CoverBot`, **la centrul armăturii** – doar informativ, nu e $c_{inf}$/$c_{sup}$ | A (info) |
+| $M_{max,câmp}$ | stația cea mai apropiată de $L/2$ → M3 maxim din înfășurătoarea seismică; intră în $M_{Ed,jos}$. Rândurile ETABS pe element sunt afișate pentru verificare | A |
 | armare, etrieri, $c_{inf}$, $c_{sup}$, $e$, $\gamma_{Rd}$ | nu există în ETABS | M |
 
 Verificări: combinațiile trebuie să existe (altfel eroare cu lista combinațiilor din model); avertizare dacă cea seismică nu e de tip Envelope (`RespCombo.GetTypeCombo`) sau dacă cea gravitațională are mai multe valori pe stație.
@@ -64,13 +63,27 @@ Verificări: combinațiile trebuie să existe (altfel eroare cu lista combinați
 | D3 | Momentele și forțele tăietoare se iau la **prima și ultima stație** a obiectului; câmpul la stația cea mai apropiată de mijloc. |
 | D4 | Armarea o introduce inginerul. Un engine de armare automată, cu continuitatea grinzilor, vine ulterior. |
 | D5 | Grinda se alege după etichetă + etaj. |
+| D6 | Din ETABS se iau doar mărimile care variază pe grindă (geometrie, secțiune, eforturi, DC). Materialele – clasa betonului, $f_{yk}$, $f_{yd}$ – le introduce inginerul (materialele din modele sunt adesea modificate pentru analiză: „0.5*C35/45”, armătură cu $F_y$ = 435). |
 
-## 5. De verificat pe un model real
+## 5. Verificat pe un model real (ETABS 22.1.0, 03.12.2026)
 
-1. **Apelurile prin comtypes**: forma exactă a listelor întoarse (`GetRectangle`, `GetRebarBeam`, `GetOverwrite`, `FrameForce`). Ordinea e luată din documentație; o eroare de index apare imediat la primul test.
-2. **`SetOptionMultiValuedCombo(1)`**: metoda nu e documentată; presupunem 1 = envelopes (ca în SAP2000). De confirmat că `FrameForce` pe `ENVE` întoarce rânduri `Max`/`Min` pe fiecare stație.
-3. **Prima și ultima stație** când grinda are end offsets: e 0 / L sau fața reazemului? Comanda de test afișează stațiile.
-4. **Semnul** lui M3 (pozitiv = întinde fibra de jos) și sensul I → J față de „stânga / dreapta” din planuri.
-5. Ce dă `GetOverwrite(nume, 1)` pe grinzile voastre (DC setat sau „Program Determined”).
-6. Selecția de ieșire și unitățile ETABS rămân cum erau după citire.
-7. Timpul de citire pe un model mare.
+Grinzile B9 / E8 (obiect 496, GR40X55, $L$ = 5.70 m) și B57 / P (obiect 752, GR40X55, $L$ = 7.70 m), combinațiile `124.T1_ENVE SEISM + GRAV` și `900.GS`:
+
+| # | Punct | Rezultat |
+|---|---|---|
+| 1 | Forma listelor comtypes (`GetRectangle`, `GetRebarBeam`, `GetOverwrite`, `FrameForce`) | Corectă, ordinea din documentație. |
+| 2 | `Get/SetOptionMultiValuedCombo` | **Întorc cod 1 (nesuportat) în ETABS 22**, dar `FrameForce` dă oricum rândurile `Max`/`Min` pentru înfășurători. Opțiunea se setează acum doar dacă versiunea o suportă. |
+| 3 | Prima și ultima stație | B9 / E8: 0 și $L$ (fără zone rigide). B57 / P: zonă rigidă automată 0.20 m la J → stațiile 0…7.50 m, $L$ = 7.70 m între noduri; eforturile de la J sunt la fața reazemului. Programul afișează zonele rigide și avertizează. |
+| 4 | Semnul M3, sensul V2 | M3 negativ pe reazeme (întinde fibra de sus), V2 negativ la I și pozitiv la J – aceeași convenție ca exemplul E8. |
+| 5 | DC din `GetOverwrite(nume, 1)` | DCH (setat explicit). |
+| 6 | Starea ETABS după citire | Unitățile (9) și selecția de ieșire (`900.GS`) rămân neschimbate. |
+| 7 | Timp | 0.05 s pentru o grindă. |
+
+Observații din model:
+
+- **Obiectul e împărțit în elemente** acolo unde reazemă grinzile secundare. În acele stații `FrameForce` dă două rânduri (capătul elementului din stânga și începutul celui din dreapta), cu V2 diferit din cauza forței concentrate. Capetele 0 și $L$ au un singur rând; în câmp se ia V2 maxim în valoare absolută, fără avertizare.
+- Materialele modelului sunt adaptate analizei („0.5*C35/45”, armătură „Rebar (calcul sectional)” cu $F_y$ = 435 = $f_{yd}$) – de aici decizia D6.
+- **Câmpul**: la B57 momentul din câmp (165.9 kNm) e mult mai mare decât $M_{max}$ la capete (−67.4 / −54.7 kNm). Algoritmul a fost completat: $M_{Ed,jos} = \max(|M_{max,0}|, |M_{max,L}|, |M_{max,câmp}|)$; la B9 / E8 guvernează în continuare reazemul (302.2 kNm față de 101.4 în câmp).
+- Numele combinațiilor conțin spații și prefixe numerice (`904.ENVE GRAV`), deci se dau între ghilimele în linia de comandă. `904.ENVE GRAV` e înfășurătoarea gravitațională; pentru $M_{max}$/$M_{min}$ la capete trebuie înfășurătoarea seismică.
+
+Rămase de verificat: o grindă cu DC „Program Determined”, timpul pe mai multe grinzi.

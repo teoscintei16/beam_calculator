@@ -15,10 +15,10 @@ from .conexiune import EtabsError, ok
 # enumerări ETABS
 ORIENTARE_GRINDA = 2  # eFrameDesignOrientation.Beam
 SECTIUNE_DREPTUNGHIULARA = 8  # eFramePropType.Rectangular
-MATERIAL_BETON = 2  # eMatType.Concrete
 COMBINATIE_INFASURATOARE = 1  # RespCombo.GetTypeCombo: 1 = Envelope
 OBIECT = 0  # eItemTypeElm.ObjectElm
-ENVELOPES = 1  # SetOptionMultiValuedCombo: 1 = envelopes
+ENVELOPES = 1  # SetOptionMultiValuedCombo: 1 = envelopes (în ETABS 22 metoda întoarce cod 1 – nesuportată)
+PAS_INFASURATOARE = ("Max", "Min")
 EC2_2004 = "Eurocode 2-2004"
 EC2_FRAMING_TYPE = 1  # GetOverwrite item 1 = Framing type
 EC2_DC = {1: "DCH", 2: "DCM", 3: "DCL"}  # 0 = Program Determined, 4 = Secondary
@@ -47,20 +47,14 @@ class SectiuneDreptunghiulara:
 
 
 @dataclass(frozen=True)
-class ArmareSectiuneEtabs:
-    material_long: str
-    material_etrieri: str
-    acoperire_sus: float  # m, până la centrul de greutate al armăturii
-    acoperire_jos: float  # m
-
-
-@dataclass(frozen=True)
 class RandEfort:
     statie: float  # m, de la capătul I al obiectului
     caz: str
-    tip_pas: str  # "Max" / "Min" la înfășurători, gol altfel
+    tip_pas: str  # "Max" / "Min" la înfășurători, "Single Value" altfel
     V2: float  # kN
     M3: float  # kNm
+    element: str = ""  # elementul de analiză (obiectul e împărțit la grinzile secundare)
+    statie_element: float = 0.0  # m, de la începutul elementului
 
 
 def nume_din_eticheta(sap, eticheta: str, etaj: str) -> str:
@@ -91,26 +85,11 @@ def sectiune_dreptunghiulara(sap, sectiune: str) -> SectiuneDreptunghiulara:
     return SectiuneDreptunghiulara(sectiune, v[1], b=float(v[3]), h=float(v[2]))
 
 
-def tip_material(sap, material: str) -> int:
-    return int(ok(sap.PropMaterial.GetMaterial(material), f"GetMaterial({material})")[0])
-
-
-def fck_beton(sap, material: str) -> float:
-    """f_ck în N/mm² (ETABS întoarce kN/m² în unitățile kN, m)."""
-    fc = ok(sap.PropMaterial.GetOConcrete_1(material), f"GetOConcrete_1({material})")[0]
-    return float(fc) / 1000
-
-
-def armare_sectiune(sap, sectiune: str) -> ArmareSectiuneEtabs:
-    v = ok(sap.PropFrame.GetRebarBeam(sectiune), f"GetRebarBeam({sectiune})")
-    # [MatPropLong, MatPropConfine, CoverTop, CoverBot, TopLeftArea, TopRightArea, BotLeftArea, BotRightArea]
-    return ArmareSectiuneEtabs(v[0], v[1], float(v[2]), float(v[3]))
-
-
-def fyk_armatura(sap, material: str) -> float:
-    """f_yk în N/mm²."""
-    fy = ok(sap.PropMaterial.GetORebar_1(material), f"GetORebar_1({material})")[0]
-    return float(fy) / 1000
+def zone_rigide(sap, nume: str) -> tuple[float, float]:
+    """Lungimile zonelor rigide (end offset) la I și J, m – automate sau impuse."""
+    v = ok(sap.FrameObj.GetEndLengthOffset(nume), f"GetEndLengthOffset({nume})")
+    # [AutoOffset, Length1, Length2, RZ]
+    return float(v[1]), float(v[2])
 
 
 def clasa_ductilitate_ec2(sap, nume: str) -> tuple[str | None, str]:
@@ -146,17 +125,21 @@ def tip_combinatie(sap, nume: str) -> int:
 
 @contextmanager
 def selectie_iesire(sap, combinatie: str):
-    """Selectează doar `combinatie` pentru ieșirea API (cu înfășurătorile ca Max/Min)
-    și restaurează la final selecția și opțiunea anterioare."""
+    """Selectează doar `combinatie` pentru ieșirea API și restaurează la final selecția anterioară.
+
+    Opțiunea MultiValuedCombo (înfășurători ca Max/Min) e setată doar dacă versiunea ETABS o
+    suportă: ETABS 22 întoarce cod 1 la Get/Set, dar dă oricum rândurile Max/Min."""
     setup = sap.Results.Setup
     combo_sel = {c: bool(ok(setup.GetComboSelectedForOutput(c))[0]) for c in combinatii(sap)}
     cazuri = list(ok(sap.LoadCases.GetNameList(), "LoadCases.GetNameList")[1])
     caz_sel = {c: bool(ok(setup.GetCaseSelectedForOutput(c))[0]) for c in cazuri}
-    optiune = ok(setup.GetOptionMultiValuedCombo(), "GetOptionMultiValuedCombo")[0]
+    r = setup.GetOptionMultiValuedCombo()
+    optiune = r[0] if r[-1] == 0 else None
     try:
         ok(setup.DeselectAllCasesAndCombosForOutput(), "DeselectAllCasesAndCombosForOutput")
         ok(setup.SetComboSelectedForOutput(combinatie, True), f"SetComboSelectedForOutput({combinatie})")
-        ok(setup.SetOptionMultiValuedCombo(ENVELOPES), "SetOptionMultiValuedCombo")
+        if optiune is not None:
+            setup.SetOptionMultiValuedCombo(ENVELOPES)
         yield
     finally:
         setup.DeselectAllCasesAndCombosForOutput()
@@ -166,7 +149,8 @@ def selectie_iesire(sap, combinatie: str):
         for c, sel in caz_sel.items():
             if sel:
                 setup.SetCaseSelectedForOutput(c, True)
-        setup.SetOptionMultiValuedCombo(optiune)
+        if optiune is not None:
+            setup.SetOptionMultiValuedCombo(optiune)
 
 
 def eforturi_frame(sap, nume: str, combinatie: str) -> list[RandEfort]:
@@ -177,13 +161,14 @@ def eforturi_frame(sap, nume: str, combinatie: str) -> list[RandEfort]:
             f"FrameForce({nume}, {combinatie})",
         )
     # [NumberResults, Obj, ObjSta, Elm, ElmSta, LoadCase, StepType, StepNum, P, V2, V3, T, M2, M3]
-    n, obj_sta, caz, tip_pas, V2, M3 = r[0], r[2], r[5], r[6], r[9], r[13]
+    n, obj_sta, elm, elm_sta, caz, tip_pas, V2, M3 = r[0], r[2], r[3], r[4], r[5], r[6], r[9], r[13]
     if not n:
         raise EtabsError(
             f"ETABS nu are rezultate pentru grinda {nume} în combinația „{combinatie}”. "
             "Analiza a fost rulată?"
         )
     return [
-        RandEfort(float(obj_sta[i]), str(caz[i]), str(tip_pas[i] or ""), float(V2[i]), float(M3[i]))
+        RandEfort(float(obj_sta[i]), str(caz[i]), str(tip_pas[i] or ""), float(V2[i]), float(M3[i]),
+                  str(elm[i]), float(elm_sta[i]))
         for i in range(n)
     ]
