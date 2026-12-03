@@ -57,10 +57,10 @@ Verificat: pentru grinzi cu o singură bară (B9 / P, B57 / P) rezultatul e iden
 
 ## 4. Schița
 
-`ScenaEtaj(ml, etaj)`: grinzile etajului (linii cu etichete), stâlpii (dreptunghiuri cu T3 pe axa locală 2), pereții (dreptunghiuri cu grosimea lor), în metri, cu Y în sus. Folosită de fereastră și de `exporta_schita(ml, etaj, cale, lanturi, selectie, lant)` → PNG / SVG fără fereastră (e nevoie de o `QApplication`; fără ecran: `QT_QPA_PLATFORM=offscreen`). Exportul e gândit și pentru CLI-ul pentru AI, ca să-i arate utilizatorului lanțurile.
+`ScenaEtaj(ml, etaj)`: grinzile etajului (linii cu etichete), stâlpii (dreptunghiuri cu T3 pe axa locală 2), pereții (dreptunghiuri cu grosimea lor), în metri, cu Y în sus. Folosită de fereastră și de `exporta_schita(ml, etaj, cale, lanturi, selectie, lant)` → PNG / SVG fără fereastră (e nevoie de o `QApplication`; fără ecran: `QT_QPA_PLATFORM=offscreen`). Exportul e folosit și de CLI (`etabs schita`, vezi [cli.md](cli.md)), ca să-i arate utilizatorului lanțurile.
 
 ## 5. De făcut
 
 - Redistribuirea momentelor pe reazeme și armarea cu continuitate folosesc lanțurile (`Chain.spans`, `Chain.supports`).
-- CLI-ul pentru AI (ramura `feature/cli-ai`): comenzi pentru lanțuri și export al schiței.
+- ~~CLI-ul pentru lanțuri și export al schiței~~: făcut, vezi [cli.md](cli.md) (`etabs lanturi`, `etabs schita`, `etabs importa`).
 - **Corecția axelor stâlpului** trebuie dusă și în etabs-beam-extract.

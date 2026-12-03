@@ -1,0 +1,150 @@
+"""Linia de comandă (beam_calculator.cli): comenzile fără ETABS, pe un proiect temporar."""
+
+import json
+
+import pytest
+
+from beam_calculator.cli import main
+from beam_calculator.proiect import Proiect, configuratie
+from beam_calculator.propunere import Reguli
+
+
+def rulez(capsys, *args) -> tuple[int, dict]:
+    cod = main([*map(str, args), "--json"])
+    out = capsys.readouterr().out
+    return cod, json.loads(out)
+
+
+@pytest.fixture
+def proiect(tmp_path, capsys):
+    p = tmp_path / "t.grinzi"
+    assert main(["proiect", "nou", str(p)]) == 0
+    assert main(["grinda", "nou", str(p), "--titlu", "G1", "--etaj", "P", "--deschideri", "2", "--L", "6"]) == 0
+    assert main(["grinda", "seteaza", str(p), "G1", "dc=DCM", "b=300", "h=550", "I.V_G=80", "J.V_G=-80"]) == 0
+    assert main(["grinda", "seteaza", str(p), "G1@P", "--deschidere", "1",
+                 "I.M_min=-80", "camp.M_max=90", "J.M_min=-200"]) == 0
+    assert main(["grinda", "seteaza", str(p), "1", "--deschidere", "2",
+                 "I.M_min=-190", "camp.M_max=70", "J.M_min=-85"]) == 0
+    capsys.readouterr()
+    return p
+
+
+def test_proiect_si_grinda(proiect, capsys):
+    cod, d = rulez(capsys, "proiect", "info", proiect)
+    assert cod == 0 and len(d["grinzi"]) == 1
+    g = d["grinzi"][0]
+    assert (g["titlu"], g["etaj"], g["deschideri"], g["ok"]) == ("G1", "P", 2, None)
+    cod, d = rulez(capsys, "grinda", "arata", proiect, g["id"], "--deschidere", "2")
+    assert [x["deschidere"] for x in d["deschideri"]] == [2]
+    assert d["deschideri"][0]["eforturi"]["I"]["M_min"] == -190
+    assert d["deschideri"][0]["h"] == 550
+
+
+def test_seteaza_armare_etrieri_materiale(proiect, capsys):
+    assert main(["grinda", "seteaza", str(proiect), "1", "--deschidere", "1-2", "jos=2Ø22 + 2Ø16 / 2Ø16",
+                 "etrieri=10/100/2; 8/150/2", "beton=C25/30", "e=40"]) == 0
+    g = Proiect.incarca(proiect).grinzi[0]
+    assert configuratie(g.deschideri[1].intrari, "jos") == (((2, 22.0), (2, 16.0)), ((2, 16.0),))
+    assert g.deschideri[0].intrari["etrieri"] == [[10.0, 100.0, 2], [8.0, 150.0, 2]]
+    assert g.materiale["beton"] == "C25/30" and g.materiale["e"] == 40.0
+    capsys.readouterr()
+    for gresit in ("jos=3x20x", "beton=C99", "dc=DCX", "necunoscut=1", "b=abc"):
+        cod, d = rulez(capsys, "grinda", "seteaza", proiect, "1", gresit)
+        assert cod == 1 and d["eroare"], gresit
+    cod, d = rulez(capsys, "grinda", "seteaza", proiect, "1", "--deschidere", "3", "b=300")
+    assert cod == 1 and "1–2" in d["eroare"]
+
+
+def test_grinda_negasita_si_fisier_lipsa(proiect, tmp_path, capsys):
+    cod, d = rulez(capsys, "grinda", "arata", proiect, "G9")
+    assert cod == 1 and "G1@P" in d["eroare"]
+    cod, d = rulez(capsys, "calcul", tmp_path / "lipsa.grinzi")
+    assert cod == 1 and "Nu există" in d["eroare"]
+
+
+def test_calcul_propune_aplica(proiect, capsys):
+    cod, d = rulez(capsys, "calcul", proiect)
+    assert cod in (0, 2) and len(d["grinzi"][0]["deschideri"]) == 2
+    cod, d = rulez(capsys, "propune", proiect, "G1")
+    assert cod == 0 and d["status"] == "ok" and d["reguli"] == "implicite"
+    assert {z["zona"] for z in d["solutie"]["zone"]} == {"R0", "R1", "R2", "C1", "C2"}
+    assert all(v["ok"] for v in d["verificare"])
+    assert "aplicata" not in d
+    recomandata = d["solutie"]["armare"]
+    cod, d = rulez(capsys, "propune", proiect, "G1", "--aplica")
+    assert cod == 0 and d["aplicata"] == 0
+    g = Proiect.incarca(proiect).grinzi[0]
+    from beam_calculator import armare as arm
+    assert [{k: arm.text(configuratie(x.intrari, k)) for k in ("jos", "st", "dr")} for x in g.deschideri] == recomandata
+    assert all(x.rezultat and x.rezultat["ok"] for x in g.deschideri)  # recalculată la aplicare
+    cod, d = rulez(capsys, "calcul", proiect)
+    assert cod == 0 and d["ok"]
+    cod, d = rulez(capsys, "propune", proiect, "G1", "--aplica", "99")
+    assert cod == 1
+
+
+def test_propune_date_lipsa_si_insuficienta(proiect, capsys):
+    main(["grinda", "seteaza", str(proiect), "1", "--deschidere", "2", "dc="])
+    capsys.readouterr()
+    cod, d = rulez(capsys, "propune", proiect, "1")
+    assert cod == 1 and d["status"] == "date"
+    main(["grinda", "seteaza", str(proiect), "1", "dc=DCM", "b=200", "h=300", "I.M_min=-900"])
+    capsys.readouterr()
+    cod, d = rulez(capsys, "propune", proiect, "1")
+    assert cod == 2 and d["status"] == "insuficient" and d["diagnostic"]
+
+
+def test_reguli(proiect, tmp_path, capsys):
+    f = tmp_path / "r.json"
+    cod, d = rulez(capsys, "reguli", "seteaza", "--fisier", f, "raport_maxim=1.3", "diametre=[14,16,20]",
+                   "simetrie_fortata=da", "metoda_Mrd=simplificat", "variante_per_zona=10")
+    assert cod == 0
+    r = Reguli.incarca(f)
+    assert (r.raport_maxim, r.diametre, r.simetrie_fortata, r.metoda_Mrd, r.variante_per_zona) == (
+        1.3, [14, 16, 20], True, "simplificat", 10)
+    assert isinstance(r.variante_per_zona, int)
+    for gresit in ("metoda_Mrd=altceva", "nu_exista=1", "diametre=14"):
+        cod, d = rulez(capsys, "reguli", "seteaza", "--fisier", f, gresit)
+        assert cod == 1, gresit
+    cod, d = rulez(capsys, "reguli", "arata", "--fisier", f)
+    assert d["sursa"].startswith("fișierul") and d["raport_maxim"] == 1.3
+    # regulile proiectului, folosite de propunere
+    cod, d = rulez(capsys, "reguli", "seteaza", "--proiect", proiect, "diametre=[16,20]")
+    assert Proiect.incarca(proiect).reguli_armare["diametre"] == [16, 20]
+    cod, d = rulez(capsys, "propune", proiect, "1")
+    assert d["reguli"] == "proiect"
+    assert all("14" not in z["armare"] and "18" not in z["armare"] for z in d["solutie"]["zone"])
+    cod, d = rulez(capsys, "propune", proiect, "1", "--reguli", f)
+    assert d["reguli"].startswith("fișierul")
+    cod, d = rulez(capsys, "reguli", "export", "-o", tmp_path / "e.json", "--proiect", proiect)
+    assert Reguli.incarca(tmp_path / "e.json").diametre == [16, 20]
+    # textul se poate afișa
+    assert main(["reguli", "arata", "--ajutor"]) == 0
+    assert "[Profile]" in capsys.readouterr().out
+
+
+def test_raport_html(proiect, tmp_path, capsys):
+    cod, d = rulez(capsys, "raport", proiect, "-o", tmp_path / "r.html", "--fara-schite")
+    assert cod == 0
+    h = (tmp_path / "r.html").read_text(encoding="utf-8")
+    assert "<svg" in h and 'class="eroare" title' not in h and "G1" in h
+    cod, d = rulez(capsys, "raport", proiect, "-o", tmp_path / "r.txt")
+    assert cod == 1
+
+
+def test_textul_comenzilor(proiect, capsys):
+    """Ieșirea pentru oameni (fără --json) nu crapă."""
+    p = str(proiect)
+    for args in (["proiect", "info", p], ["grinda", "arata", p, "1"], ["calcul", p],
+                 ["propune", p, "1", "--alternative"], ["reguli", "arata", "--proiect", p]):
+        assert main(args) in (0, 2), args
+    out = capsys.readouterr().out
+    assert "G1" in out and "MRd" in out
+
+
+def test_python_m_beam_calculator(proiect):
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "beam_calculator", "proiect", "info", str(proiect), "--json"],
+                       capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0 and json.loads(r.stdout)["grinzi"][0]["titlu"] == "G1"

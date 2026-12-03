@@ -1,6 +1,6 @@
 # Fișierul proiectului (`*.grinzi`)
 
-Cod: `beam_calculator/proiect.py` (independent de interfață, folosit și de teste și, mai târziu, de CLI).
+Cod: `beam_calculator/proiect.py` (independent de interfață, folosit și de teste și de CLI, vezi [cli.md](cli.md)).
 
 Un proiect conține grinzile lucrate, simple sau continue, cu toate datele de intrare. E un fișier JSON (UTF-8), scris atomic: întâi `nume.grinzi.tmp`, apoi redenumit, deci o salvare întreruptă nu strică fișierul vechi.
 

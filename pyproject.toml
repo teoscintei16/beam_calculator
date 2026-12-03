@@ -9,6 +9,9 @@ test = ["pytest"]
 etabs = ["comtypes", "pandas", "numpy"]  # pandas/numpy: citirea geometriei pentru grinzi continue
 gui = ["PySide6"]
 
+[project.scripts]
+grinzi-cli = "beam_calculator.cli:main"
+
 [project.gui-scripts]
 grinzi = "beam_calculator.gui.__main__:main"
 

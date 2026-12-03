@@ -1,0 +1,108 @@
+# Linia de comandă
+
+| | |
+|---|---|
+| **Cod** | `beam_calculator/cli.py` (intrare: `python -m beam_calculator`, sau `grinzi-cli` după `pip install -e .`) |
+| **Teste** | `tests/test_cli.py` (comenzile fără ETABS) |
+
+CLI-ul face tot ce face interfața, fără ferestre: proiecte, date introduse manual, calcul, propunerea armării, raport,
+regulile motorului și citirea din ETABS (grinzi simple, lanțuri, schița etajului). E gândit și pentru scripturi / AI:
+orice comandă primește **`--json`** și scrie atunci un singur obiect JSON pe stdout.
+
+**Coduri de ieșire:** `0` în regulă; `1` eroare (fișier, grindă negăsită, valoare greșită, date incomplete, ETABS);
+`2` rezultat negativ (`calcul` cu verificări care nu trec, `propune` fără soluție). Cu `--json`, o eroare se scrie
+ca `{"eroare": "…"}`.
+
+**Selectarea grinzii** (argumentul `grinda`): numărul din `proiect info` (1, 2, …), id-ul, titlul (`"B28 + B48"`)
+sau `titlu@etaj` când titlul se repetă pe mai multe etaje. **Deschiderile** (`--deschidere`): `1,3`, `2-4` sau
+`toate` (implicit).
+
+## Proiect și grinzi
+
+```
+python -m beam_calculator proiect nou  P.grinzi [--seism "121.T1_ENVE SEISM"] [--grav "900.GS"] [--suprascrie]
+python -m beam_calculator proiect info P.grinzi
+python -m beam_calculator grinda  nou     P.grinzi --titlu G1 [--etaj P] [--deschideri 3] [--L 6] [--reazeme-separate]
+python -m beam_calculator grinda  arata   P.grinzi G1 [--deschidere 2]
+python -m beam_calculator grinda  seteaza P.grinzi G1 [--deschidere 1-2] cheie=valoare …
+python -m beam_calculator grinda  sterge  P.grinzi G1
+```
+
+Cheile pentru `grinda seteaza`:
+
+| Unde | Chei | Exemplu |
+|---|---|---|
+| grindă (materiale) | `beton`, `fyk`, `fyd`, `gamma_Rd`, `c_inf`, `c_sup`, `e` (`e=implicit` = 25 mm) | `beton=C30/37 c_inf=30` |
+| grindă | `titlu`, `etaj`, `armare_continua` (`da` / `nu`) | `armare_continua=nu` |
+| deschidere | `b`, `h` [mm], `L` [m], `dc` (`DCL` / `DCM` / `DCH`), `eticheta` | `b=300 h=550 dc=DCM` |
+| deschidere – eforturi | `I.` / `camp.` / `J.` + `M_max`, `M_min`, `V_G` [kNm, kN] | `I.M_min=-210 camp.M_max=95` |
+| deschidere – armare | `jos`, `st`, `dr`, în textul obișnuit (rânduri cu „/”, grupe mixte cu „+”) | `"st=3Ø20 / 2Ø16"`, `"jos=2Ø22 + 2Ø16"`, `jos=4x20` |
+| deschidere – etrieri | `etrieri` = Ø/pas/ramuri, mai multe seturi cu „;” | `"etrieri=10/100/2; 8/150/2"` |
+
+## Calcul, propunere, raport
+
+```
+python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--salveaza]
+python -m beam_calculator propune P.grinzi G1 [--reguli r.json] [--alternative] [--aplica [K]] [-o alt.grinzi]
+python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
+```
+
+- `calcul` verifică toate deschiderile cu armarea din proiect și afișează MEd / MRd / ρ pe secțiuni, etrierii și
+  mesajele nucleului; `--salveaza` scrie rezumatele în proiect (ca interfața).
+- `propune` rulează motorul de propunere (docs/motor_armare.md) și arată soluția pe zone, verificarea fiecărei
+  deschideri și, cu `--alternative`, alternativele. **Regulile**: `--reguli fișier` > regulile proiectului (puse din
+  interfață sau cu `reguli seteaza --proiect`) > cele implicite. Regulile „implicite” ale interfeței (QSettings) nu
+  se folosesc în CLI: exportă-le din interfață într-un fișier, dacă e nevoie. `--aplica` scrie soluția recomandată
+  (`--aplica 2` = alternativa 2) în deschideri, recalculează grinda și salvează proiectul (sau în `-o`).
+- `raport` recalculează grinzile alese și scrie raportul de calcul (pașii 1–14, formulele, schițele armării). PDF-ul
+  se tipărește cu QtWebEngine fără fereastră (`QT_QPA_PLATFORM=offscreen` e pus automat); fără QtWebEngine, doar HTML.
+
+## Regulile motorului
+
+```
+python -m beam_calculator reguli arata   [--fisier r.json | --proiect P.grinzi] [--grup Rânduri] [--ajutor]
+python -m beam_calculator reguli export  -o r.json [--fisier … | --proiect …]
+python -m beam_calculator reguli seteaza (--fisier r.json | --proiect P.grinzi) cheie=valoare …
+```
+
+Numele cheilor sunt cele din `reguli arata` (câmpurile din `beam_calculator/propunere/reguli.py`). Valorile se
+citesc ca JSON, apoi ca text: `raport_maxim=1.3`, `simetrie_fortata=da`, `metoda_Mrd=simplificat`,
+`"diametre=[14,16,20,25]"`, `'profile=[{"nume":"unic","max_randuri":2,"max_diametru":25}]'`,
+`'criterii_simpla=[{"cheie":"bare"},{"cheie":"arie"}]'`. Un fișier `--fisier` care nu există se creează din regulile
+implicite.
+
+## ETABS (instanța deschisă)
+
+```
+python -m beam_calculator etabs model
+python -m beam_calculator etabs grinda    B9 P [--seism …] [--grav …]
+python -m beam_calculator etabs lanturi   P|toate [--proiect P.grinzi] [--toate]
+python -m beam_calculator etabs schita    P -o etaj.png|.svg [--lant B28 B48 [--fortat]] [--latime 1800]
+python -m beam_calculator etabs importa   P.grinzi P B28 B48 [--fortat] [--regula] | --toate [--dubluri]
+python -m beam_calculator etabs reciteste P.grinzi [G1 …]
+```
+
+- `model`: fișierul, etajele, înfășurătorile și combinațiile.
+- `grinda`: ce se extrage pentru o grindă simplă (aceeași ieșire ca vechiul `python -m beam_calculator.etabs`,
+  păstrat pentru compatibilitate; cu `--json`, toate datele `DateEtabs`).
+- `lanturi`: grinzile continue ale etajului (cu `--toate` și cele cu o deschidere): deschiderile, reazemele, barele
+  ignorate și avertizările. Cu `--proiect`, se aplică regulile de lanț și barele ignorate ale proiectului.
+- `schita`: schița etajului cu lanțurile colorate și, opțional, un lanț evidențiat (pentru a i-l arăta utilizatorului).
+- `importa`: adaugă în proiect grinda formată din etichetele date (în orice ordine; **`--fortat`** o compune și când
+  barele nu sunt continue, cu avertizările „Grindă compusă forțat”) sau toate lanțurile etajului (`--toate`; cele
+  deja în proiect se sar). Grinzile se calculează cu armarea implicită; `--regula` salvează alegerea ca regulă de lanț.
+- `reciteste`: geometria, DC și eforturile din ETABS pentru grinzile din proiect; armarea și etrierii rămân.
+
+Combinațiile: `--seism` / `--grav`, altfel ale proiectului, altfel `ENVE` / `GS`. Barele ignorate: `--ignorate
+"dummy*" …`, altfel ale proiectului, altfel `dummy*`; peretele traversat maxim: `--perete-max`, altfel al proiectului.
+
+## Exemplu (AI / script)
+
+```
+python -m beam_calculator proiect nou  turn.grinzi --seism "121.T1_ENVE SEISM" --grav "900.GS"
+python -m beam_calculator etabs lanturi P --json
+python -m beam_calculator etabs importa turn.grinzi P B28 B48 --json
+python -m beam_calculator grinda seteaza turn.grinzi "B28 + B48" beton=C30/37 "etrieri=10/100/2"
+python -m beam_calculator propune turn.grinzi "B28 + B48" --aplica --json
+python -m beam_calculator raport  turn.grinzi -o raport.pdf
+```

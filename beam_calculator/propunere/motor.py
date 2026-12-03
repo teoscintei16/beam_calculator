@@ -22,7 +22,7 @@ from functools import cmp_to_key
 
 from .. import armare as arm
 from ..calcul import calculeaza, momente_de_calcul, rho_minim
-from ..date_intrare import C_MIN, E_IMPLICIT, DateInvalide
+from ..date_intrare import C_MIN, E_IMPLICIT, DateInvalide, valideaza
 from ..proiect import GrindaProiect, date_grinda, seteaza_configuratie
 from . import candidati
 from .criterii import Stat, compara, metrici
@@ -93,9 +93,13 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
         except DateInvalide as ex:
             erori += [f"{et[i]}: {m}" for m in ex.erori]
             continue
-        if not (dg.b > 0 and dg.h > 0):
-            erori.append(f"{et[i]}: secțiunea trebuie să aibă b > 0 și h > 0")
-            continue
+        try:
+            valideaza(dg)
+        except DateInvalide as ex:  # armătura lipsește încă: o propune motorul
+            ex_ = [m for m in ex.erori if not m.startswith("armare ")]
+            if ex_:
+                erori += [f"{et[i]}: {m}" for m in ex_]
+                continue
         Ow = max((float(s[0]) for s in x.get("etrieri") or []), default=8.0)
         e = E_IMPLICIT if dg.e is None else dg.e
         rho = rho_minim(dg)
@@ -415,7 +419,14 @@ def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
 
     crit = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua
     gasite.sort(key=cmp_to_key(lambda a, b: compara(a[0][1], b[0][1], crit, reguli) or (a[1] - b[1])))
-    solutii = [_solutie(model, s, met, ip) for (s, met), ip in gasite[: 1 + max(0, int(reguli.alternative))]]
+    # aceeași armare poate ieși din mai multe profile (cu `oprire_la_primul_profil` oprit): o singură dată
+    unice, vazute = [], set()
+    for (s, met), ip in gasite:
+        cheie = tuple(s[e].cfg for e in sorted(s))
+        if cheie not in vazute:
+            vazute.add(cheie)
+            unice.append(((s, met), ip))
+    solutii = [_solutie(model, s, met, ip) for (s, met), ip in unice[: 1 + max(0, int(reguli.alternative))]]
     prop = Propunere("ok", model, reguli, solutii[0], solutii[1:], diagnostic=diagnostic)
     prop.verificare = verifica(grinda, solutii[0])
     if reguli.permite_redistribuire and any(v.raport < 1 for v in solutii[0].variante.values()):

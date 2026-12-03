@@ -70,6 +70,8 @@ Un lanț ales manual care nu formează o grindă continuă (unghi prea mare, per
 **forțat**: grupurile se pun cap la cap, iar motivul apare cu culoarea de atenționare (vezi
 [grinzi_continue.md](grinzi_continue.md)).
 
+Aceleași operații, fără interfață: [cli.md](cli.md) (`propune`, `raport`, `reguli`).
+
 ## Scurtături
 
 | | |

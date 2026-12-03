@@ -89,6 +89,26 @@ greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. 
 Testele `tests/test_propunere.py` verifică exemplele de alegeri din documente, regulile hard pe soluții, profilele,
 simetria, reazemele comune și separate, secțiunile diferite, redistribuirea, numărul de familii și JSON-ul regulilor.
 
+### Setul de situații (`tests/scenarii.py`)
+
+Peste 50 de situații alese (o deschidere și până la 8; momente zero, doar câmp, doar reazeme, foarte mari, momente
+pozitive pe reazeme; b 200–800, h 300–1000; DCL / DCM / DCH; betoane C20–C50; acoperiri și etrieri diferiți; date
+lipsă; reazeme comune și separate; simetrie forțată, redistribuire, familii, metoda simplificată, liste de diametre și
+profile neobișnuite, criterii dezactivate) și oricâte aleatoare. Pentru fiecare se verifică: nicio excepție; grinda
+nu e modificată de propunere; starea așteptată (ok / insuficient / date); regulile hard pe soluție și pe alternative
+(rânduri, diametre, bare pe rând, încăperea în lățime, rânduri mixte, ρmin, MRd/MEd, regula de 50 %, familii,
+simetrie, reazem comun); alternative distincte; verificarea nucleului trece la încovoiere (fără redistribuire);
+aplicarea și JSON-ul proiectului; raportul fără formule căzute. `tests/test_scenarii.py` rulează situațiile fixe și
+25 aleatoare; rularea completă: `python -m tests.scenarii --aleator 300` (cu raport) sau `--fara-raport`.
+
+Probleme găsite și corectate: alternativele se repetau când `oprire_la_primul_profil` e oprit (aceeași armare din mai
+multe profile); o deschidere cu `L = 0` (sau alte date pe care nucleul le refuză) primea o propunere — acum motorul
+validează datele ca nucleul (fără armătură) și dă starea „date”. Observație: cu `procent_camp` sub 0.5, verificarea
+finală semnalează în continuare regula de 50 % (7.3), fiindcă e cerință de cod, nu doar regulă a motorului.
+Timp: o deschidere ~0.01 s, 5 deschideri ~0.4–1 s pe profil; cu toate profilele comparate, până la ~5 s.
+
+Motorul se poate rula și din linia de comandă: `python -m beam_calculator propune …` ([cli.md](cli.md)).
+
 ## Raportul de calcul
 
 *Fișier → Raport de calcul – grinda curentă…* (Ctrl+P) sau *– tot proiectul…* (Ctrl+Shift+P) generează un document
