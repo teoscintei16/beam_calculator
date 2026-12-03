@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QLocale, Qt
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QDoubleSpinBox, QSpinBox, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDoubleSpinBox, QSpinBox, QWidget
 
 DIAMETRE = (6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32)
-# fundalul / textul valorilor citite din ETABS, pentru tema deschisă și cea închisă
-CULORI_ETABS = {False: ("#dbeafe", "#0f172a"), True: ("#1e3a5f", "#e0f2fe")}
 
 LOCALE = QLocale(QLocale.Language.English, QLocale.Country.UnitedStates)  # punct zecimal, ca în ETABS
 LOCALE.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
@@ -57,8 +55,9 @@ def marcheaza(w: QWidget, sursa: str | None) -> None:
     """Fundal albastru și sursa în tooltip pentru o valoare citită din ETABS; `None` = manual."""
     w.setProperty("din_etabs", bool(sursa))
     if sursa:
-        fundal, text = CULORI_ETABS[tema_inchisa()]
-        w.setStyleSheet(f"background: {fundal}; color: {text};")
+        from .tema import tema
+        c = tema().c
+        w.setStyleSheet(f"background: {c['etabs_fundal']}; color: {c['etabs_text']};")
         w.setToolTip(sursa)
     else:
         w.setStyleSheet("")
@@ -70,8 +69,8 @@ def din_etabs(w: QWidget) -> bool:
 
 
 def tema_inchisa() -> bool:
-    app = QApplication.instance()
-    return bool(app) and app.palette().base().color().lightness() < 128
+    from .tema import tema
+    return tema().inchisa
 
 
 def urmareste_editarea(w: QWidget) -> None:

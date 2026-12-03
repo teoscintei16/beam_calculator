@@ -1,0 +1,382 @@
+"""Formularele unei grinzi: materialele comune (`PanouMateriale`) și datele unei deschideri
+(`PanouDeschidere`: geometrie, eforturi, armare longitudinală, etrieri).
+
+Datele circulă ca în `beam_calculator.proiect`: `seteaza(deschidere)` pune în formular, `scrie_in(deschidere)`
+scrie înapoi. Valorile citite din ETABS au fundal albastru și sursa în tooltip; o modificare manuală
+șterge marcajul.
+"""
+
+from __future__ import annotations
+
+from html import escape
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..date_intrare import C_MIN, E_IMPLICIT, ClasaDuctilitate
+from ..materiale import CLASE_BETON
+from ..proiect import CAPETE, EFORTURI, DeschidereProiect
+from . import widgeturi as w
+
+NUME_CAPETE = {"I": "I (stânga)", "camp": "câmp", "J": "J (dreapta)"}
+NUME_EFORTURI = {"M_max": "M max [kNm]", "M_min": "M min [kNm]", "V_G": "V_G [kN]"}
+SECTIUNI = (("jos", "jos (inferior, câmp)"), ("st", "st (reazem stânga, sus)"), ("dr", "dr (reazem dreapta, sus)"))
+
+
+def _antet(text: str) -> QLabel:
+    e = QLabel(f"<b>{text}</b>")
+    e.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return e
+
+
+def _estompat(text: str) -> QLabel:
+    e = QLabel(text)
+    e.setProperty("rol", "estompat")
+    e.setWordWrap(True)
+    return e
+
+
+def _semnal(camp):
+    if isinstance(camp, QComboBox):
+        return camp.currentIndexChanged
+    if isinstance(camp, QCheckBox):
+        return camp.toggled
+    return camp.valueChanged
+
+
+# ---------------------------------------------------------------- materiale
+
+
+class PanouMateriale(QGroupBox):
+    """Materialele și parametrii comuni tuturor deschiderilor grinzii (introduse manual, D6)."""
+
+    modificat = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__("Materiale și parametri (comuni deschiderilor)", parent)
+        self.cb_beton = QComboBox()
+        self.cb_beton.addItems(list(CLASE_BETON))
+        self.fyk = w.numar(1, 2000, 1, "N/mm²", 500)
+        self.fyd = w.numar(1, 2000, 2, "N/mm²", 435)
+        self.gamma_Rd = w.numar(0.5, 3, 2, "", 1.2)
+        self.c_inf = w.numar(0, 200, 0, "mm", 25)
+        self.c_sup = w.numar(0, 200, 0, "mm", 25)
+        self.e = w.numar(0, 200, 0, "mm", E_IMPLICIT)
+        self.chk_e = QCheckBox(f"e implicit ({E_IMPLICIT:g} mm)")
+        self.chk_e.setChecked(True)
+        self.e.setEnabled(False)
+        self.chk_e.toggled.connect(lambda bifat: self.e.setEnabled(not bifat))
+        self.chk_continua = QCheckBox("Armătura de pe reazemele interioare e comună deschiderilor vecine")
+        self.chk_continua.setToolTip("Modificarea armăturii „dr” a unei deschideri se copiază la „st” a celei următoare "
+                                     "și invers; în ansamblu barele trec peste reazem (și prin pereții traversați).")
+        self.chk_continua.setChecked(True)
+
+        l = QGridLayout(self)
+        campuri = (("Beton", self.cb_beton), ("f_yk", self.fyk), ("f_yd", self.fyd), ("γ_Rd", self.gamma_Rd),
+                   ("c_inf", self.c_inf), ("c_sup", self.c_sup), ("e (rânduri)", self.e))
+        for i, (text, camp) in enumerate(campuri):
+            l.addWidget(QLabel(text), i // 4, 2 * (i % 4))
+            l.addWidget(camp, i // 4, 2 * (i % 4) + 1)
+        l.addWidget(self.chk_e, 1, 6, 1, 2)
+        l.addWidget(self.chk_continua, 2, 0, 1, 6)
+        l.addWidget(_estompat(f"Acoperirile sunt până la etrier; minimul folosit este {C_MIN:g} mm."), 2, 6, 1, 2)
+        for camp in (self.cb_beton, self.fyk, self.fyd, self.gamma_Rd, self.c_inf, self.c_sup, self.e, self.chk_e,
+                     self.chk_continua):
+            _semnal(camp).connect(lambda *_: self.modificat.emit())
+
+    def seteaza(self, m: dict, armare_continua: bool = True) -> None:
+        campuri = (self.cb_beton, self.fyk, self.fyd, self.gamma_Rd, self.c_inf, self.c_sup, self.e, self.chk_e,
+                   self.chk_continua)
+        for c in campuri:
+            c.blockSignals(True)
+        w.seteaza_combo(self.cb_beton, m.get("beton", "C30/37"))
+        for nume in ("fyk", "fyd", "gamma_Rd", "c_inf", "c_sup"):
+            getattr(self, nume).setValue(float(m.get(nume, getattr(self, nume).value())))
+        self.chk_e.setChecked(m.get("e") is None)
+        self.e.setEnabled(m.get("e") is not None)
+        if m.get("e") is not None:
+            self.e.setValue(float(m["e"]))
+        self.chk_continua.setChecked(armare_continua)
+        for c in campuri:
+            c.blockSignals(False)
+
+    def materiale(self) -> dict:
+        return {"beton": self.cb_beton.currentText(), "fyk": self.fyk.value(), "fyd": self.fyd.value(),
+                "gamma_Rd": self.gamma_Rd.value(), "c_inf": self.c_inf.value(), "c_sup": self.c_sup.value(),
+                "e": None if self.chk_e.isChecked() else self.e.value()}
+
+    @property
+    def armare_continua(self) -> bool:
+        return self.chk_continua.isChecked()
+
+
+# ---------------------------------------------------------------- deschidere
+
+
+class PanouDeschidere(QWidget):
+    modificat = Signal()
+    armare_schimbata = Signal(str)  # "jos" / "st" / "dr"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._incarcare = False
+        strat = QVBoxLayout(self)
+        strat.setContentsMargins(4, 4, 4, 4)
+        self.lbl_titlu = QLabel("")
+        self.lbl_titlu.setProperty("rol", "titlu")
+        self.lbl_info = _estompat("")
+        strat.addWidget(self.lbl_titlu)
+        strat.addWidget(self.lbl_info)
+        strat.addWidget(self._grup_geometrie())
+        strat.addWidget(self._grup_eforturi())
+        strat.addWidget(self._grup_armare())
+        strat.addWidget(self._grup_etrieri())
+        strat.addStretch()
+
+    # ------------------------------------------------------------ grupuri
+
+    def _grup_geometrie(self) -> QGroupBox:
+        g = QGroupBox("Geometrie")
+        l = QGridLayout(g)
+        self.b, self.h = w.numar(1, 5000, 0, "mm", 300), w.numar(1, 5000, 0, "mm", 500)
+        self.L = w.numar(0.01, 100, 3, "m", 5.0)
+        self.cb_dc = QComboBox()
+        self.cb_dc.addItem("—", "")  # Qt transformă enum-urile str în str simplu: păstrăm textul
+        for dc in ClasaDuctilitate:
+            self.cb_dc.addItem(dc.value, dc.value)
+        for i, (text, camp) in enumerate((("b", self.b), ("h", self.h), ("L", self.L), ("DC", self.cb_dc))):
+            l.addWidget(QLabel(text), 0, 2 * i)
+            l.addWidget(camp, 0, 2 * i + 1)
+        self.lbl_L = _estompat("")
+        l.addWidget(self.lbl_L, 1, 0, 1, 8)
+        self._campuri = {"b": self.b, "h": self.h, "L": self.L, "dc": self.cb_dc}
+        return g
+
+    def _grup_eforturi(self) -> QGroupBox:
+        g = QGroupBox("Eforturi")
+        l = QVBoxLayout(g)
+        t = QGridLayout()
+        t.addWidget(_antet("stație [m]"), 0, 1)
+        for j, ef in enumerate(EFORTURI):
+            t.addWidget(_antet(NUME_EFORTURI[ef]), 0, 2 + j)
+        self.statii: dict[str, QLabel] = {}
+        for i, c in enumerate(CAPETE):
+            t.addWidget(QLabel(NUME_CAPETE[c]), 1 + i, 0)
+            self.statii[c] = QLabel("—")
+            self.statii[c].setAlignment(Qt.AlignmentFlag.AlignCenter)
+            t.addWidget(self.statii[c], 1 + i, 1)
+            for j, ef in enumerate(EFORTURI):
+                camp = w.numar(-1e6, 1e6, 2)
+                self._campuri[f"{c}.{ef}"] = camp
+                t.addWidget(camp, 1 + i, 2 + j)
+        for ef in ("M_min", "V_G"):  # în câmp algoritmul folosește doar M max
+            camp = self._campuri[f"camp.{ef}"]
+            camp.setEnabled(False)
+            camp.setToolTip("informativ – nu intră în calcul")
+        l.addLayout(t)
+        self.lbl_camp = QLabel("")
+        self.lbl_camp.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_camp.setProperty("rol", "estompat")
+        l.addWidget(self.lbl_camp)
+        self.lbl_avertizari = QLabel("")
+        self.lbl_avertizari.setWordWrap(True)
+        self.lbl_avertizari.setProperty("rol", "avertizare")
+        l.addWidget(self.lbl_avertizari)
+        for camp in self._campuri.values():
+            w.urmareste_editarea(camp)
+            _semnal(camp).connect(self._schimbat)
+        return g
+
+    def _grup_armare(self) -> QGroupBox:
+        g = QGroupBox("Armare longitudinală:  n1 Ø1 + n2 Ø2")
+        l = QGridLayout(g)
+        for j, text in enumerate(("n1", "Ø1", "n2", "Ø2", "rânduri")):
+            l.addWidget(_antet(text), 0, 1 + j)
+        self.armare: dict[str, tuple] = {}
+        for i, (cheie, text) in enumerate(SECTIUNI):
+            campuri = (w.intreg(0, 30, 3), w.diametru(valoare=20), w.intreg(0, 30, 0),
+                       w.diametru(optional=True), w.intreg(1, 2, 1))
+            self.armare[cheie] = campuri
+            l.addWidget(QLabel(text), 1 + i, 0)
+            for j, camp in enumerate(campuri):
+                l.addWidget(camp, 1 + i, 1 + j)
+                _semnal(camp).connect(lambda *_, k=cheie: self._armare_schimbata(k))
+        l.addWidget(_estompat("La 2 rânduri: grupa 1 = rândul exterior, grupa 2 = rândul interior."), 4, 0, 1, 6)
+        return g
+
+    def _grup_etrieri(self) -> QGroupBox:
+        g = QGroupBox("Etrieri (seturi suprapuse)")
+        self._strat_etrieri = QGridLayout()
+        for j, text in enumerate(("Ø_w", "pas s [mm]", "ramuri")):
+            self._strat_etrieri.addWidget(_antet(text), 0, 1 + j)
+        self.etrieri: list[tuple] = []
+        butoane = QHBoxLayout()
+        self.btn_adauga_etrier = QPushButton("+ set")
+        self.btn_sterge_etrier = QPushButton("− set")
+        for b in (self.btn_adauga_etrier, self.btn_sterge_etrier):
+            b.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            butoane.addWidget(b)
+        butoane.addStretch()
+        self.btn_adauga_etrier.clicked.connect(lambda: (self.adauga_etrier(), self._schimbat()))
+        self.btn_sterge_etrier.clicked.connect(lambda: (self.sterge_etrier(), self._schimbat()))
+        l = QVBoxLayout(g)
+        l.addLayout(self._strat_etrieri)
+        l.addLayout(butoane)
+        self.adauga_etrier(8, 100, 2)
+        return g
+
+    def adauga_etrier(self, diametru: float = 8, pas: float = 150, ramuri: int = 2) -> None:
+        i = len(self.etrieri) + 1
+        campuri = (QLabel(f"setul {i}"), w.diametru(valoare=int(diametru)), w.numar(1, 1000, 0, "", pas),
+                   w.intreg(1, 12, int(ramuri)))
+        for j, camp in enumerate(campuri):
+            self._strat_etrieri.addWidget(camp, i, j)
+            if j:
+                _semnal(camp).connect(self._schimbat)
+        self.etrieri.append(campuri)
+        self.btn_sterge_etrier.setEnabled(len(self.etrieri) > 1)
+
+    def sterge_etrier(self) -> None:
+        if len(self.etrieri) <= 1:
+            return
+        for camp in self.etrieri.pop():
+            self._strat_etrieri.removeWidget(camp)
+            camp.deleteLater()
+        self.btn_sterge_etrier.setEnabled(len(self.etrieri) > 1)
+
+    # ------------------------------------------------------------ semnale
+
+    def _schimbat(self, *_) -> None:
+        if not self._incarcare:
+            self.modificat.emit()
+
+    def _armare_schimbata(self, cheie: str) -> None:
+        if not self._incarcare:
+            self.armare_schimbata.emit(cheie)
+            self.modificat.emit()
+
+    # ------------------------------------------------------------ date
+
+    def camp(self, cheie: str):
+        """Câmpul de geometrie / eforturi: "b", "h", "L", "dc", "I.M_max", "camp.M_max", …"""
+        return self._campuri[cheie]
+
+    def seteaza(self, d: DeschidereProiect, titlu: str = "") -> None:
+        self._incarcare = True
+        try:
+            x = d.intrari
+            self.lbl_titlu.setText(titlu or f"Deschiderea {d.index}")
+            surse = x.get("surse", {})
+            valori = {"b": x["b"], "h": x["h"], "L": x["L"]}
+            for c in CAPETE:
+                for e in EFORTURI:
+                    valori[f"{c}.{e}"] = x["eforturi"][c][e]
+            for cheie, v in valori.items():
+                camp = self._campuri[cheie]
+                camp.blockSignals(True)
+                camp.setValue(float(v))
+                camp.blockSignals(False)
+                w.marcheaza(camp, surse.get(cheie))
+            self.cb_dc.blockSignals(True)
+            w.seteaza_combo(self.cb_dc, x.get("dc") or "")
+            self.cb_dc.blockSignals(False)
+            w.marcheaza(self.cb_dc, surse.get("dc"))
+            for c in CAPETE:
+                s = x.get("statii", {}).get(c)
+                self.statii[c].setText("—" if s is None else f"{s:.3f}")
+            for cheie, valori_arm in x["armare"].items():
+                self.seteaza_armare(cheie, valori_arm)
+            while len(self.etrieri) > len(x["etrieri"]) and len(self.etrieri) > 1:
+                self.sterge_etrier()
+            while len(self.etrieri) < len(x["etrieri"]):
+                self.adauga_etrier()
+            for (_, dw, s, n), (dv, sv, nv) in zip(self.etrieri, x["etrieri"]):
+                w.seteaza_combo(dw, int(dv))
+                s.setValue(float(sv))
+                n.setValue(int(nv))
+            self._info(d)
+        finally:
+            self._incarcare = False
+
+    def _info(self, d: DeschidereProiect) -> None:
+        e = d.etabs
+        parti = []
+        if e:
+            parti.append(f"obiect ETABS {escape(str(e.get('nume', '')))} · secțiunea {escape(str(e.get('sectiune', '')))}")
+        parti.append(f"reazeme: {escape(d.reazem_st.get('tip', '?'))} → {escape(d.reazem_dr.get('tip', '?'))}")
+        self.lbl_info.setText(" · ".join(parti))
+        if e:
+            zi, zj = e.get("zona_rigida_i", 0) or 0, e.get("zona_rigida_j", 0) or 0
+            lumina = (e.get("L") or 0) - zi - zj
+            self.lbl_L.setText(f"L între reazeme (axă la axă); zone rigide ETABS: început {zi:.3f} m, sfârșit {zj:.3f} m"
+                               + (f" → lumina {lumina:.3f} m" if zi or zj else ""))
+            self.lbl_camp.setText(_html_detaliu_camp(e))
+            self.lbl_avertizari.setText("\n".join(f"⚠ {a}" for a in e.get("avertizari", [])))
+        else:
+            self.lbl_L.setText("introducere manuală")
+            self.lbl_camp.setText("")
+            self.lbl_avertizari.setText("")
+
+    def scrie_in(self, d: DeschidereProiect) -> None:
+        x = d.intrari
+        x["b"], x["h"], x["L"] = self.b.value(), self.h.value(), self.L.value()
+        x["dc"] = self.cb_dc.currentData() or ""
+        for c in CAPETE:
+            for e in EFORTURI:
+                x["eforturi"][c][e] = self._campuri[f"{c}.{e}"].value()
+        x["surse"] = {k: camp.toolTip() for k, camp in self._campuri.items() if w.din_etabs(camp)}
+        x["armare"] = {k: self.armare_lista(k) for k in self.armare}
+        x["etrieri"] = [[d_.currentData(), s.value(), n.value()] for _, d_, s, n in self.etrieri]
+
+    def armare_lista(self, cheie: str) -> list:
+        n1, d1, n2, d2, r = self.armare[cheie]
+        return [n1.value(), d1.currentData(), n2.value(), d2.currentData(), r.value()]
+
+    def seteaza_armare(self, cheie: str, valori) -> None:
+        campuri = self.armare[cheie]
+        for c in campuri:
+            c.blockSignals(True)
+        n1, d1, n2, d2, r = campuri
+        n1.setValue(int(valori[0]))
+        w.seteaza_combo(d1, int(valori[1]))
+        n2.setValue(int(valori[2]))
+        w.seteaza_combo(d2, int(valori[3]))
+        r.setValue(int(valori[4]))
+        for c in campuri:
+            c.blockSignals(False)
+
+    def clasa_ductilitate(self) -> ClasaDuctilitate | None:
+        return ClasaDuctilitate(self.cb_dc.currentData()) if self.cb_dc.currentData() else None
+
+
+def _html_detaliu_camp(e: dict) -> str:
+    """Rândurile ETABS din stația de câmp, pe element, ca inginerul să le poată verifica."""
+    s = e.get("camp") or {}
+    rs, rg = s.get("randuri_seism", []), s.get("randuri_grav", [])
+    if not rs and not rg:
+        return ""
+    randuri = []
+    for el in dict.fromkeys(r.get("element", "") for r in rs + rg):
+        m = [r["M3"] for r in rs if r.get("element", "") == el]
+        g = [r["V2"] for r in rg if r.get("element", "") == el]
+        celule = [escape(str(el))] + [f"{x:.2f}" if x is not None else "—" for x in
+                                      (max(m, default=None), min(m, default=None), g[0] if g else None)]
+        randuri.append("<tr>" + "".join(f"<td align='right'>&nbsp;&nbsp;{c}&nbsp;&nbsp;</td>" for c in celule) + "</tr>")
+    return (
+        f"Câmp: stația {s.get('statie', 0):.3f} m, cea mai apropiată de L/2 = {(e.get('L') or 0) / 2:.3f} m. "
+        "Rândurile ETABS:"
+        "<table cellspacing='0' cellpadding='2'><tr>"
+        + "".join(f"<th>&nbsp;&nbsp;{h}&nbsp;&nbsp;</th>" for h in ("element", "M3 Max", "M3 Min", "V2 grav."))
+        + f"</tr>{''.join(randuri)}</table>"
+    )

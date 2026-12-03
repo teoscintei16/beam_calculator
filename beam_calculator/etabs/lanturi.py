@@ -14,7 +14,8 @@ Fluxul:
 
 from __future__ import annotations
 
-from collections import defaultdict
+import fnmatch
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
 from . import citire
@@ -42,6 +43,7 @@ from ..date_intrare import ClasaDuctilitate
 TOLERANTA_ZONA = 0.01  # m, diferență semnalată între zona rigidă ETABS și cea din detecție
 UNGHI_MAX = 45.0  # grade: două bare care se întâlnesc sub un unghi mai mare nu sunt niciodată continue
 PERETE_TRAVERSAT_MAX = 3.0  # m: un perete mai lung între două grinzi le desparte (armarea nu mai trece)
+IGNORATE_IMPLICIT = ("dummy*",)  # bare de modelare (centuri peste pereți): legături, nu grinzi de calculat
 
 
 def toleranta(perete_max: float = PERETE_TRAVERSAT_MAX) -> Tolerances:
@@ -62,9 +64,33 @@ class ModelLanturi:
     model: ModelData
     fisier: str = ""
     toleranta: Tolerances = field(default_factory=toleranta)
+    ignorate: list[str] = field(default_factory=lambda: list(IGNORATE_IMPLICIT))
     _detectate: list[Chain] | None = None
     _context: tuple | None = None
     _dupa_eticheta: dict | None = None
+
+    def ignorata(self, bara: str) -> bool:
+        """Bară de modelare (ex. „dummy”): șablonul se potrivește cu secțiunea sau cu eticheta.
+        Rămâne în lanț ca legătură (de exemplu peste un perete), dar nu e grindă de calculat."""
+        f = self.model.frames.get(bara)
+        if f is None or not self.ignorate:
+            return False
+        valori = (f.section.lower(), f.label.lower())
+        return any(fnmatch.fnmatchcase(v, p.strip().lower()) for p in self.ignorate if p.strip() for v in valori)
+
+    def sectiuni_grinzi(self) -> list[tuple[str, int]]:
+        """Secțiunile grinzilor din model, cu numărul de bare (pentru alegerea celor ignorate)."""
+        c = Counter(self.model.frames[b].section for b in self.model.beam_names)
+        return sorted(c.items(), key=lambda x: x[0].lower())
+
+    def etichete_reale(self, lant: Chain) -> list[str]:
+        """Etichetele grinzilor de calculat (fără barele ignorate)."""
+        return [self.eticheta(m.frame) for m in lant.members if not self.ignorata(m.frame)]
+
+    def titlu(self, lant: Chain) -> str:
+        reale = self.etichete_reale(lant)
+        ign = [self.eticheta(m.frame) for m in lant.members if self.ignorata(m.frame)]
+        return " + ".join(reale or self.etichete(lant)) + (f" (legate prin {', '.join(ign)})" if ign and reale else "")
 
     def schimba_perete_max(self, perete_max: float) -> None:
         """Altă limită pentru pereții traversați: detecția se reface la următoarea cerere."""
@@ -201,6 +227,11 @@ def _fara_punti_la_capete(seq, alese: set[str]):
     return seq[idx[0]: idx[-1] + 1] if idx else []
 
 
+def deschideri_de_calcul(ml: ModelLanturi, lant: Chain) -> list[Span]:
+    """Deschiderile care au cel puțin o grindă de calculat (nu doar bare ignorate)."""
+    return [d for d in lant.spans if any(not ml.ignorata(b) for b in d.members)]
+
+
 def lant_care_contine(lanturi: list[Chain], bara: str) -> Chain | None:
     return next((c for c in lanturi if any(m.frame == bara for m in c.members)), None)
 
@@ -230,7 +261,8 @@ def lanturi_etaj(ml: ModelLanturi, etaj: str, reguli=()) -> tuple[list[Chain], s
     care nu folosesc barele lor. Întoarce și id-urile lanțurilor venite din reguli."""
     din_reguli = [c for r in reguli if (c := lant_din_etichete(ml, list(r), etaj)) is not None]
     folosite = {m.frame for c in din_reguli for m in c.members}
-    detectate = [c for c in detecteaza(ml, etaj) if not any(m.frame in folosite for m in c.members)]
+    detectate = [c for c in detecteaza(ml, etaj) if not any(m.frame in folosite for m in c.members)
+                 and any(not ml.ignorata(m.frame) for m in c.members)]  # fără lanțuri doar din bare ignorate
     return din_reguli + detectate, {c.id for c in din_reguli}
 
 
@@ -267,25 +299,29 @@ def citeste_deschidere(
     if d is None:
         raise EtabsError(f"Lanțul {lant.id} nu are deschiderea {index}.")
     membri = membri_deschidere(lant, d)
-    etichete = [ml.eticheta(m.frame) for m in membri]
-    eticheta = "+".join(etichete)
+    reali = [m for m in membri if not ml.ignorata(m.frame)] or membri
+    eticheta = "+".join(ml.eticheta(m.frame) for m in reali)
     avertizari: list[str] = []
     surse: dict[str, str] = {}
 
     if d.cantilever:
         avertizari.append("Deschiderea este o consolă: algoritmul de grindă simplă nu se aplică direct.")
-    if d.section_change:
+    sectiuni = list(dict.fromkeys(m.section for m in reali))
+    if len(sectiuni) > 1:
         avertizari.append(
-            f"Secțiunea se schimbă în deschidere ({', '.join(d.sections)}); s-a folosit secțiunea primei bare."
+            f"Secțiunea se schimbă în deschidere ({', '.join(sectiuni)}); s-a folosit secțiunea primei bare."
         )
+    if len(reali) < len(membri):
+        avertizari.append("Deschiderea conține bare ignorate (" + ", ".join(
+            ml.eticheta(m.frame) for m in membri if m not in reali) + "); eforturile lor sunt incluse.")
 
     with unitati(sap):
-        primul = citire.obiect_frame(sap, membri[0].frame)
+        primul = citire.obiect_frame(sap, reali[0].frame)
         sectiune = citire.sectiune_dreptunghiulara(sap, primul.sectiune)
         surse["b, h"] = f"ETABS: proprietățile secțiunii „{sectiune.nume}” (T2, T3)"
-        surse["L"] = f"detecție: deschiderea {index} a lanțului {'+'.join(ml.etichete(lant))}, între reazeme (axă la axă)"
+        surse["L"] = f"detecție: deschiderea {index} a lanțului {ml.titlu(lant)}, între reazeme (axă la axă)"
 
-        dc_uri = {citire.clasa_ductilitate_ec2(sap, m.frame) for m in membri}
+        dc_uri = {citire.clasa_ductilitate_ec2(sap, m.frame) for m in reali}
         dc, motiv = next(iter(dc_uri))
         if len(dc_uri) > 1:
             avertizari.append("Barele deschiderii au clase de ductilitate diferite în ETABS; DC trebuie ales manual.")
@@ -327,7 +363,7 @@ def citeste_deschidere(
     avertizari += [f"Lanț: {w}" for w in lant.warnings]
 
     return DateEtabs(
-        eticheta=eticheta, etaj=lant.story, nume="+".join(m.frame for m in membri), sectiune=sectiune.nume,
+        eticheta=eticheta, etaj=lant.story, nume="+".join(m.frame for m in reali), sectiune=sectiune.nume,
         b=sectiune.b * 1000, h=sectiune.h * 1000, L=d.length,
         zona_rigida_i=zi, zona_rigida_j=zj,
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
@@ -340,3 +376,76 @@ def descriere_reazem(s: Support | None) -> str:
     if s is None:
         return "capăt liber"
     return TIPURI_REAZEM.get(s.kind, s.kind)
+
+
+# ---------------------------------------------------------------- proiect
+
+
+def _reazem_proiect(s: Support | None, spre: str) -> dict:
+    """Reazemul pentru schița armării: `spre` = "after" la începutul deschiderii, "before" la sfârșit."""
+    if s is None:
+        return {"tip": "liber", "zona": 0.0, "dincolo": 0.0}
+    zona, dincolo = (s.offset_after, s.offset_before) if spre == "after" else (s.offset_before, s.offset_after)
+    return {"tip": descriere_reazem(s), "zona": round(zona, 4), "dincolo": round(dincolo, 4)}
+
+
+def grinda_din_lant(sap, ml: ModelLanturi, lant: Chain, setari: SetariEtabs = SetariEtabs(),
+                    materiale: dict | None = None):
+    """Grinda de proiect pentru lanțul ales: câte o deschidere pentru fiecare deschidere de calcul,
+    cu datele citite din ETABS. Armarea și etrierii pornesc de la valorile implicite."""
+    from ..proiect import MATERIALE_IMPLICITE, DeschidereProiect, GrindaProiect, date_etabs_ca_dict, intrari_din_etabs
+
+    deschideri = []
+    for k, d in enumerate(deschideri_de_calcul(ml, lant), start=1):
+        de = citeste_deschidere(sap, ml, lant, d.index, setari)
+        st, dr = reazeme_deschidere(lant, d)
+        deschideri.append(DeschidereProiect(
+            index=k, eticheta=de.eticheta, nume=de.nume, intrari=intrari_din_etabs(de),
+            reazem_st=_reazem_proiect(st, "after"), reazem_dr=_reazem_proiect(dr, "before"),
+            s0=round(d.s0, 4), etabs=date_etabs_ca_dict(de),
+        ))
+    if not deschideri:
+        raise EtabsError(f"Lanțul {ml.titlu(lant)} nu are deschideri de calculat (doar bare ignorate).")
+    return GrindaProiect(
+        titlu=" + ".join(ml.etichete_reale(lant)) or " + ".join(ml.etichete(lant)), etaj=lant.story,
+        sursa="etabs", lant_id=lant.id, membri=ml.etichete(lant),
+        materiale=dict(materiale or MATERIALE_IMPLICITE), deschideri=deschideri, avertizari=list(lant.warnings),
+    )
+
+
+def lant_grinda(ml: ModelLanturi, g) -> Chain:
+    """Lanțul unei grinzi de proiect, recompus din etichetele ei (numele unice se pot schimba)."""
+    reale = [e for e in g.membri if (b := ml.bara(e, g.etaj)) is not None and not ml.ignorata(b)]
+    lant = lant_din_etichete(ml, reale or list(g.membri), g.etaj)
+    if lant is None:
+        raise EtabsError(f"Grinda {g.titlu} / {g.etaj} nu mai poate fi recompusă din model (etichete lipsă sau "
+                         "bare care nu mai formează o grindă continuă).")
+    return lant
+
+
+def reciteste_grinda(sap, ml: ModelLanturi, g, setari: SetariEtabs = SetariEtabs()) -> None:
+    """Recitește din ETABS geometria, DC și eforturile deschiderilor; armarea și etrierii rămân."""
+    from ..proiect import intrari_din_etabs
+
+    nou = grinda_din_lant(sap, ml, lant_grinda(ml, g), setari, g.materiale)
+    if len(nou.deschideri) != len(g.deschideri):
+        raise EtabsError(f"Grinda {g.titlu} are acum {len(nou.deschideri)} deschideri în model, "
+                         f"nu {len(g.deschideri)}: deschide-o din nou din schiță.")
+    for vechi, d in zip(g.deschideri, nou.deschideri):
+        vechi.intrari = intrari_din_etabs(_DateDinDict(d.etabs), vechi.intrari)
+        vechi.etabs, vechi.reazem_st, vechi.reazem_dr, vechi.s0 = d.etabs, d.reazem_st, d.reazem_dr, d.s0
+        vechi.eticheta, vechi.nume, vechi.rezultat = d.eticheta, d.nume, None
+    g.lant_id, g.membri, g.avertizari = nou.lant_id, nou.membri, nou.avertizari
+
+
+class _DateDinDict:
+    """`DateEtabs` reconstituit dintr-un dicționar (doar ce folosește `intrari_din_etabs`)."""
+
+    def __init__(self, d: dict):
+        from types import SimpleNamespace as NS
+        self.b, self.h, self.L = d["b"], d["h"], d["L"]
+        self.surse = d.get("surse", {})
+        self.capat_i, self.capat_j, self.camp = (NS(**{k: v for k, v in d[c].items() if k in ("statie", "M_max", "M_min", "V_G")})
+                                                 for c in ("capat_i", "capat_j", "camp"))
+        dc = d.get("clasa_ductilitate")
+        self.clasa_ductilitate = ClasaDuctilitate(dc) if dc else None

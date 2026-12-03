@@ -140,11 +140,10 @@ def test_panou_selectie_manuala_si_automata(app):
     p.rb_auto.setChecked(True)
     p.clic_bara(bare[2])
     assert p.lant.id == "+".join(bare) and p.tabel.rowCount() == 3
-    citite = []
-    p.citeste_deschidere.connect(lambda lant, i: citite.append(i))
-    p.tabel.selectRow(1)
+    deschise = []
+    p.deschide_lant.connect(deschise.append)
     p.btn_citeste.click()
-    assert citite == [2]
+    assert [c.id for c in deschise] == [p.lant.id]
 
     p.rb_manual.setChecked(True)  # pornește din lanțul detectat
     assert p.selectie == bare

@@ -24,11 +24,13 @@ from PySide6.QtWidgets import (
 from ..etabs.continuitate.continuity import Chain
 from ..etabs.continuitate.models import COLUMN
 from ..etabs.lanturi import ModelLanturi
+from .tema import tema
 
-CULOARE_GRINDA = QColor("#6b7280")
-CULOARE_SELECTIE = QColor("#2563eb")
-CULOARE_STALP = QColor("#374151")
-CULOARE_PERETE = QColor("#9ca3af")
+
+def _cul(nume: str) -> QColor:
+    return tema().culoare(nume)
+
+
 CULORI_LANTURI = [QColor(c) for c in (
     "#dc2626", "#16a34a", "#d97706", "#9333ea", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#4f46e5", "#0d9488",
 )]
@@ -50,18 +52,25 @@ def _creion(culoare: QColor, grosime: float) -> QPen:
 
 
 class BaraSchita(QGraphicsLineItem):
-    """O grindă din schiță; `nume` = numele unic ETABS."""
+    """O grindă din schiță; `nume` = numele unic ETABS. Barele ignorate (ex. „dummy”) sunt punctate."""
 
-    def __init__(self, nume: str, eticheta: str, p1, p2):
+    def __init__(self, nume: str, eticheta: str, p1, p2, sectiune: str = "", ignorata: bool = False):
         super().__init__(p1.x(), p1.y(), p2.x(), p2.y())
-        self.nume, self.eticheta = nume, eticheta
+        self.nume, self.eticheta, self.ignorata = nume, eticheta, ignorata
         self.setAcceptHoverEvents(True)
-        self.setToolTip(f"{eticheta}  (nume ETABS {nume})")
+        self.setToolTip(f"{eticheta}  ({sectiune}, nume ETABS {nume})"
+                        + ("\nbară ignorată: legătură, nu grindă de calculat" if ignorata else ""))
         self.setZValue(2)
-        self.coloreaza(CULOARE_GRINDA)
+        self.coloreaza(None)
 
-    def coloreaza(self, culoare: QColor, grosime: float = GROSIME) -> None:
-        self.setPen(_creion(culoare, grosime))
+    def coloreaza(self, culoare: QColor | None, grosime: float = GROSIME) -> None:
+        """`None` = culoarea implicită (gri; barele ignorate mai șterse)."""
+        if culoare is None:
+            culoare = _cul("schita_ignorata" if self.ignorata else "schita_grinda")
+        c = _creion(culoare, grosime if not self.ignorata else max(grosime - 1, 1.5))
+        if self.ignorata:
+            c.setStyle(Qt.PenStyle.DashLine)
+        self.setPen(c)
 
     def shape(self):  # zonă de clic mai lată decât linia
         from PySide6.QtGui import QPainterPath, QPainterPathStroker
@@ -78,6 +87,7 @@ class ScenaEtaj(QGraphicsScene):
         self.ml, self.etaj = ml, etaj
         self.bare: dict[str, BaraSchita] = {}
         self._marcaje: list[QGraphicsItem] = []
+        self._pereti, self._stalpi, self._texte = [], [], []
         md = ml.model
         self._puncte = {}
         for f in md.frames.values():
@@ -93,7 +103,7 @@ class ScenaEtaj(QGraphicsScene):
         for nume in md.beam_names:
             f = md.frames[nume]
             if f.story == etaj:
-                self.bare[nume] = BaraSchita(nume, f.label, _xy(f.start), _xy(f.end))
+                self.bare[nume] = BaraSchita(nume, f.label, _xy(f.start), _xy(f.end), f.section, ml.ignorata(nume))
                 self.addItem(self.bare[nume])
         # limitele din desen, înainte de etichete (ele ignoră zoom-ul și ar umfla dreptunghiul)
         self.setSceneRect(self.itemsBoundingRect().adjusted(-1, -1, 1, 1))
@@ -102,12 +112,25 @@ class ScenaEtaj(QGraphicsScene):
             f = md.frames[nume]
             text = QGraphicsSimpleTextItem(f.label)
             text.setFont(font)
-            text.setBrush(QBrush(QColor("#1f2937")))
+            text.setData(0, bara.ignorata)
+            self._texte.append(text)
             text.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
             mijloc = (_xy(f.start) + _xy(f.end)) / 2
             text.setPos(mijloc)
             text.setZValue(3)
             self.addItem(text)
+        self.aplica_tema()
+
+    def aplica_tema(self) -> None:
+        self.setBackgroundBrush(QBrush(_cul("schita_fundal")))
+        for t in self._texte:
+            t.setBrush(QBrush(_cul("schita_ignorata" if t.data(0) else "schita_text")))
+        for p in self._stalpi:
+            p.setPen(_creion(_cul("schita_stalp"), 1))
+            p.setBrush(QBrush(_cul("schita_stalp")))
+        for p in self._pereti:
+            p.setPen(_creion(_cul("schita_perete_contur"), 1))
+            p.setBrush(QBrush(_cul("schita_perete")))
 
     def _stalp(self, f) -> None:
         sec = self.ml.model.sections.get(f.section)
@@ -117,9 +140,10 @@ class ScenaEtaj(QGraphicsScene):
         v = (-math.sin(a) * T2 / 2, math.cos(a) * T2 / 2)  # axa locală 3: lățimea T2
         x, y = f.start[0], f.start[1]
         colturi = [(x + su * u[0] + sv * v[0], y + su * u[1] + sv * v[1]) for su, sv in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
-        p = self.addPolygon(QPolygonF([_xy(c) for c in colturi]), _creion(CULOARE_STALP, 1), QBrush(CULOARE_STALP))
+        p = self.addPolygon(QPolygonF([_xy(c) for c in colturi]))
         p.setToolTip(f"stâlp {f.label} ({f.section})")
         p.setZValue(1)
+        self._stalpi.append(p)
 
     def _perete(self, w) -> None:
         d = w.direction
@@ -130,9 +154,10 @@ class ScenaEtaj(QGraphicsScene):
         h = w.thickness / 2
         colturi = [(d[0] * ti + n[0] * (s + sg * h), d[1] * ti + n[1] * (s + sg * h))
                    for ti, sg in ((min(t), 1), (max(t), 1), (max(t), -1), (min(t), -1))]
-        p = self.addPolygon(QPolygonF([_xy(c) for c in colturi]), _creion(CULOARE_PERETE, 1), QBrush(QColor("#d1d5db")))
+        p = self.addPolygon(QPolygonF([_xy(c) for c in colturi]))
         p.setToolTip(f"perete {w.label} (t = {w.thickness:g} m)")
         p.setZValue(0)
+        self._pereti.append(p)
 
     # ------------------------------------------------------------ colorare
 
@@ -140,12 +165,12 @@ class ScenaEtaj(QGraphicsScene):
         """Lanțurile continue în culori diferite, cele cu o deschidere în gri; None = tot gri.
         Lanțurile din reguli (id-urile din `reguli`) sunt desenate mai groase."""
         for b in self.bare.values():
-            b.coloreaza(CULOARE_GRINDA)
+            b.coloreaza(None)
         if not lanturi:
             return
         k = 0
         for c in lanturi:
-            culoare = CULOARE_GRINDA
+            culoare = None
             if len(c.spans) > 1 or c.id in reguli:
                 culoare = CULORI_LANTURI[k % len(CULORI_LANTURI)]
                 k += 1
@@ -157,7 +182,7 @@ class ScenaEtaj(QGraphicsScene):
         """Barele selectate îngroșate în albastru; reazemele lanțului marcate cu cercuri."""
         for nume in bare:
             if nume in self.bare:
-                self.bare[nume].coloreaza(CULOARE_SELECTIE, GROSIME_SELECTIE)
+                self.bare[nume].coloreaza(_cul("schita_selectie"), GROSIME_SELECTIE)
         for item in self._marcaje:
             self.removeItem(item)
         self._marcaje = []
@@ -169,7 +194,7 @@ class ScenaEtaj(QGraphicsScene):
                 continue
             c = _xy(self._puncte[s.node])
             cerc = QGraphicsEllipseItem(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r))
-            cerc.setPen(_creion(QColor("white"), 2))
+            cerc.setPen(_creion(_cul("schita_fundal"), 2))
             cerc.setBrush(QBrush(QColor(CULORI_REAZEM.get(s.kind, "#111827"))))
             cerc.setToolTip(f"reazem: {s.kind}, la {s.station:.2f} m")
             cerc.setZValue(4)
@@ -189,7 +214,6 @@ class SchitaEtaj(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.setBackgroundBrush(QBrush(QColor("#f9fafb")))
         self.setMouseTracking(True)
         self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         self.scena: ScenaEtaj | None = None
@@ -280,7 +304,7 @@ def exporta_schita(
     """Schița etajului în SVG sau PNG (după extensie), fără fereastră. Necesită o QApplication
     (sau QGuiApplication) creată; pentru rulare fără ecran: QT_QPA_PLATFORM=offscreen."""
     cale = Path(cale)
-    scena = ScenaEtaj(ml, etaj)
+    scena = ScenaEtaj(ml, etaj)  # exportul folosește tema curentă
     scena.coloreaza_lanturi(lanturi)
     if selectie or lant:
         scena.evidentiaza(selectie or [m.frame for m in lant.members], lant)

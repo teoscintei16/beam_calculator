@@ -1,0 +1,511 @@
+"""Schița armării: elevația deschiderii (reazeme, beton, bare, etrieri, cote) și secțiunile
+transversale 1-1 (reazem stânga), 2-2 (câmp), 3-3 (reazem dreapta); ansamblul grinzii continue.
+
+Unități în scenă: mm, cu y în jos (fața de sus a grinzii la y = 0). Textele au mărimea în mm, deci
+desenul se scalează unitar la zoom și la export.
+
+Lungimile barelor sunt schematice: barele de jos se ancorează în reazeme, cele de sus de pe reazeme
+intră în deschidere L₀/3. Ancorarea, înnădirile și zonele critice nu sunt calculate (motorul de
+armare cu continuitate vine ulterior).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPageSize, QPdfWriter
+from PySide6.QtWidgets import QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView
+
+from ..date_intrare import E_IMPLICIT
+from ..proiect import DeschidereProiect, GrindaProiect
+
+TEXT = 110  # mm, înălțimea textului
+TEXT_MIC = 90
+SUS_REAZEM, JOS_REAZEM = 350, 900  # mm, cât se desenează din reazem deasupra / sub grindă
+SCARA_SECTIUNE = 2.0
+NOTA = ("Lungimile barelor sunt schematice: barele de jos ancorate în reazeme, cele de pe reazeme intră L₀/3 "
+        "în deschidere. Ancorarea, înnădirile și zonele critice nu sunt calculate.")
+
+
+# ---------------------------------------------------------------- date
+
+
+class _G:
+    """Geometria de armare a unei deschideri, în mm."""
+
+    def __init__(self, d: DeschidereProiect, materiale: dict):
+        x = d.intrari
+        self.b, self.h, self.L = float(x["b"]), float(x["h"]), float(x["L"]) * 1000
+        self.arm = {k: tuple(v) for k, v in x["armare"].items()}  # (n1, d1, n2, d2, rânduri)
+        self.etrieri = [tuple(e) for e in x["etrieri"]]
+        self.Ow = max((float(e[0]) for e in self.etrieri), default=8.0)
+        self.c_inf, self.c_sup = float(materiale.get("c_inf", 25)), float(materiale.get("c_sup", 25))
+        self.e = float(materiale["e"]) if materiale.get("e") is not None else E_IMPLICIT
+        self.st_in, self.st_out = _reazem_mm(d.reazem_st)  # spre deschidere / dincolo de nod
+        self.dr_in, self.dr_out = _reazem_mm(d.reazem_dr)
+        self.tip_st, self.tip_dr = d.reazem_st.get("tip", "stâlp"), d.reazem_dr.get("tip", "stâlp")
+        self.L0 = max(self.L - self.st_in - self.dr_in, 0.0)
+
+    def y_jos(self, rand: int, a) -> float:
+        n1, d1, n2, d2, r = a
+        y1 = self.h - self.c_inf - self.Ow - (d1 or d2) / 2
+        return y1 if rand == 1 else y1 - (d1 or d2) / 2 - self.e - d2 / 2
+
+    def y_sus(self, rand: int, a) -> float:
+        n1, d1, n2, d2, r = a
+        y1 = self.c_sup + self.Ow + (d1 or d2) / 2
+        return y1 if rand == 1 else y1 + (d1 or d2) / 2 + self.e + d2 / 2
+
+
+def _reazem_mm(r: dict) -> tuple[float, float]:
+    """(spre deschidere, dincolo de nod) în mm; un reazem fără zone rigide se desenează de 250 mm."""
+    if r.get("tip") == "liber":
+        return 0.0, 0.0
+    zona = float(r.get("zona") or 0) * 1000
+    dincolo = float(r.get("dincolo", r.get("zona")) or 0) * 1000
+    if zona + dincolo < 50:
+        zona = dincolo = 125.0
+    return zona, dincolo
+
+
+def text_armare(a) -> str:
+    n1, d1, n2, d2, r = (int(a[0]), float(a[1]), int(a[2]), float(a[3]), int(a[4]))
+    parti = [f"{n1}Ø{d1:g}"] if n1 and d1 else []
+    if n2 and d2:
+        parti.append(f"{n2}Ø{d2:g}")
+    return " + ".join(parti) + (" (2 rânduri)" if r == 2 and n2 and d2 else "") if parti else "—"
+
+
+def text_etrieri(etrieri) -> str:
+    return " + ".join(f"Ø{float(d):g}/{float(s):g} ({int(n)} ram.)" for d, s, n in etrieri) or "—"
+
+
+# ---------------------------------------------------------------- primitive
+
+
+class _Desen:
+    def __init__(self, scena: QGraphicsScene, c: dict, k: float = 1.0):
+        self.s, self.c = scena, c
+        self.k = k  # scara textului (ansamblul unei grinzi lungi se vede mai de departe)
+
+    def creion(self, culoare: str, grosime: float, stil=Qt.PenStyle.SolidLine) -> QPen:
+        p = QPen(QColor(self.c[culoare]), grosime)
+        p.setStyle(stil)
+        p.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        return p
+
+    def text(self, text: str, x: float, y: float, culoare: str = "cota", marime: float = TEXT,
+             ancora: str = "stanga", bold: bool = False, z: float = 5) -> QGraphicsSimpleTextItem:
+        t = QGraphicsSimpleTextItem(text)
+        f = QFont("Segoe UI")
+        f.setPixelSize(max(1, int(marime * self.k)))
+        f.setBold(bold)
+        t.setFont(f)
+        t.setBrush(QBrush(QColor(self.c[culoare])))
+        r = t.boundingRect()
+        dx = {"stanga": 0, "centru": -r.width() / 2, "dreapta": -r.width()}[ancora]
+        t.setPos(x + dx, y - r.height() / 2)
+        t.setZValue(z)
+        self.s.addItem(t)
+        return t
+
+    def linie(self, x1, y1, x2, y2, culoare: str, grosime: float, z: float = 3, stil=Qt.PenStyle.SolidLine):
+        l = self.s.addLine(x1, y1, x2, y2, self.creion(culoare, grosime, stil))
+        l.setZValue(z)
+        return l
+
+    def cale(self, puncte, culoare: str, grosime: float, z: float = 3):
+        p = QPainterPath(QPointF(*puncte[0]))
+        for q in puncte[1:]:
+            p.lineTo(QPointF(*q))
+        item = self.s.addPath(p, self.creion(culoare, grosime))
+        item.setZValue(z)
+        return item
+
+    def cota(self, x1: float, x2: float, y: float, text: str) -> None:
+        t = 60
+        self.linie(x1, y, x2, y, "cota", 6, z=4)
+        for x in (x1, x2):
+            self.linie(x, y - t, x, y + t, "cota", 6, z=4)
+            self.linie(x - t / 2, y + t / 2, x + t / 2, y - t / 2, "cota", 8, z=4)  # tick oblic
+        self.text(text, (x1 + x2) / 2, y - 110 * self.k, "cota", TEXT_MIC, "centru")
+
+    def reazem(self, x1: float, x2: float, h: float, tip: str) -> None:
+        if tip == "liber":  # capătul liber al unei console
+            return
+        if "grind" in tip:  # grindă care reazemă: secțiunea ei, pe înălțimea grinzii
+            r = QRectF(x1, -40, x2 - x1, h + 80)
+            perie = QBrush(QColor(self.c["reazem"]), Qt.BrushStyle.DiagCrossPattern)
+        elif "perete" in tip:
+            r = QRectF(x1, -SUS_REAZEM, x2 - x1, SUS_REAZEM + h + JOS_REAZEM)
+            perie = QBrush(QColor(self.c["reazem"]), Qt.BrushStyle.BDiagPattern)
+        else:
+            r = QRectF(x1, -SUS_REAZEM, x2 - x1, SUS_REAZEM + h + JOS_REAZEM)
+            col = QColor(self.c["reazem"])
+            col.setAlpha(110)
+            perie = QBrush(col)
+        item = self.s.addRect(r, self.creion("beton_contur", 6), perie)
+        item.setZValue(0)
+        item.setToolTip(f"reazem: {tip}, {x2 - x1:.0f} mm")
+
+    def beton(self, x1: float, x2: float, h: float) -> None:
+        item = self.s.addRect(QRectF(x1, 0, x2 - x1, h), self.creion("beton_contur", 8),
+                              QBrush(QColor(self.c["beton"])))
+        item.setZValue(1)
+
+
+# ---------------------------------------------------------------- elevație
+
+
+ANCORARE_MAX = 600  # mm, cât se desenează bara dincolo de fața reazemului
+
+
+def _bare_jos(D: _Desen, g: _G, x0: float) -> None:
+    a = g.arm["jos"]
+    n1, d1, n2, d2, r = a
+    x1 = x0 + g.st_in - min(g.st_in + g.st_out - 60, ANCORARE_MAX)
+    x2 = x0 + g.L - g.dr_in + min(g.dr_in + g.dr_out - 60, ANCORARE_MAX)
+    carlig = 150
+    randuri = [(1, max(float(d1), float(d2)))] + ([(2, float(d2))] if int(r) == 2 and n2 and d2 else [])
+    for rand, d in randuri:
+        y = g.y_jos(rand, a)
+        D.cale([(x1, y - carlig), (x1, y), (x2, y), (x2, y - carlig)], "armatura", max(d, 14))
+
+
+def _bare_sus(D: _Desen, g: _G, cheie: str, x_fata: float, ancorare: float, spre: int, lungime: float) -> None:
+    """Barele de pe reazem: ancorate `ancorare` dincolo de fața reazemului, `lungime` în deschidere
+    (spre = +1 pentru reazemul din stânga, −1 pentru cel din dreapta)."""
+    a = g.arm[cheie]
+    n1, d1, n2, d2, r = a
+    carlig = 150
+    xa = x_fata - spre * min(ancorare, ANCORARE_MAX)
+    xb = x_fata + spre * lungime
+    randuri = [(1, max(float(d1), float(d2)))] + ([(2, float(d2))] if int(r) == 2 and n2 and d2 else [])
+    for rand, d in randuri:
+        y = g.y_sus(rand, a)
+        D.cale([(xa, y + carlig), (xa, y), (xb, y)], "armatura", max(d, 14))
+
+
+def _etrieri(D: _Desen, g: _G, x1: float, x2: float) -> None:
+    if not g.etrieri:
+        return
+    s = max(float(g.etrieri[0][1]), 30.0)
+    y1, y2 = g.c_sup, g.h - g.c_inf
+    x = x1 + 50
+    while x <= x2 - 50 + 1e-6:
+        D.linie(x, y1, x, y2, "etrier", max(g.Ow, 6), z=2)
+        x += s
+
+
+def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale: dict, c: dict,
+                         titlu: str = "", rezultat: dict | None = None) -> None:
+    """Elevația unei deschideri și cele trei secțiuni transversale."""
+    D = _Desen(scena, c)
+    g = _G(d, materiale)
+    x0 = 0.0
+    f_st, f_dr = x0 + g.st_in, x0 + g.L - g.dr_in
+    D.reazem(x0 - g.st_out, f_st, g.h, g.tip_st)
+    D.reazem(f_dr, x0 + g.L + g.dr_out, g.h, g.tip_dr)
+    D.beton(f_st, f_dr, g.h)
+    _etrieri(D, g, f_st, f_dr)
+    _bare_jos(D, g, x0)
+    l_sus = g.L0 / 3
+    _bare_sus(D, g, "st", f_st, g.st_in + g.st_out - 60, +1, l_sus)
+    _bare_sus(D, g, "dr", f_dr, g.dr_in + g.dr_out - 60, -1, l_sus)
+
+    # etichete bare
+    D.text(f"st: {text_armare(g.arm['st'])}", f_st + 60, -170, "armatura", TEXT, "stanga", True)
+    D.text(f"dr: {text_armare(g.arm['dr'])}", f_dr - 60, -170, "armatura", TEXT, "dreapta", True)
+    D.text(f"jos: {text_armare(g.arm['jos'])}", (f_st + f_dr) / 2, g.h + 430, "armatura", TEXT, "centru", True)
+    D.text(f"etrieri: {text_etrieri(g.etrieri)}", (f_st + f_dr) / 2, g.h + 590, "etrier", TEXT_MIC, "centru")
+
+    # cote
+    y_cota = g.h + JOS_REAZEM + 200
+    D.cota(x0, x0 + g.L, y_cota + 260, f"L = {g.L / 1000:.3f} m (axă la axă)")
+    D.cota(f_st, f_dr, y_cota, f"L₀ = {g.L0 / 1000:.3f} m (lumina desenată)")
+    stanga = x0 - g.st_out
+    D.text(f"h = {g.h:.0f}", stanga - 80, g.h / 2, "cota", TEXT_MIC, "dreapta")
+
+    # secțiuni (marcate sub grindă)
+    poz = [f_st + max(g.h * 0.6, 250), (f_st + f_dr) / 2, f_dr - max(g.h * 0.6, 250)]
+    for i, x in enumerate(poz, start=1):
+        D.linie(x, g.h + 60, x, g.h + 220, "cota", 8, z=4)
+        D.text(str(i), x, g.h + 290, "cota", TEXT_MIC, "centru", True)
+
+    if titlu:
+        D.text(titlu, stanga, -SUS_REAZEM - 260, "cota", TEXT * 1.4, "stanga", True)
+        D.text(f"b × h = {g.b:.0f} × {g.h:.0f} mm · {materiale.get('beton', '')} · "
+               f"c_sup / c_inf = {g.c_sup:g} / {g.c_inf:g} mm",
+               stanga, -SUS_REAZEM - 90, "cota", TEXT_MIC)
+
+    S = SCARA_SECTIUNE
+    y_sec = y_cota + 900
+    latime_sec = g.b * S
+    pas = max(g.L / 3, latime_sec + 900)
+    centru = x0 + g.L / 2
+    rez = (rezultat or {}).get("sectiuni", {})
+    for i, (nume, sus, cheie_rez) in enumerate((("1–1  reazem stânga", "st", "st"), ("2–2  câmp", None, "jos"),
+                                                ("3–3  reazem dreapta", "dr", "dr"))):
+        cx = centru + (i - 1) * pas
+        _sectiune(D, g, cx, y_sec, S, nume, g.arm[sus] if sus else None, g.arm["jos"], rez.get(cheie_rez), cheie_rez)
+    D.text(NOTA, stanga, y_sec + g.h * S + 700, "cota", TEXT_MIC * 0.9)
+
+
+def _diametre_rand(n1: int, d1: float, n2: int, d2: float) -> list[float]:
+    """Barele unui rând, de la stânga la dreapta: grupa 1 la colțuri, grupa 2 printre ele."""
+    g1, g2 = [d1] * n1, [d2] * n2
+    if not g1:
+        return g2
+    if len(g1) == 1:
+        return g2[: len(g2) // 2] + g1 + g2[len(g2) // 2:]
+    mijloc = g1[1:-1]
+    out = [g1[0]]
+    while mijloc or g2:  # alternează
+        if g2:
+            out.append(g2.pop())
+        if mijloc:
+            out.append(mijloc.pop())
+    return out + [g1[-1]]
+
+
+def _rand_bare(D: _Desen, g: _G, cx: float, y: float, S: float, diametre: list[float]) -> None:
+    if not diametre:
+        return
+    c_lat = max(g.c_sup, g.c_inf)
+    dmax = max(diametre)
+    xs, xd = c_lat + g.Ow + dmax / 2, g.b - c_lat - g.Ow - dmax / 2
+    n = len(diametre)
+    for k, d in enumerate(diametre):
+        x = (xs + xd) / 2 if n == 1 else xs + k * (xd - xs) / (n - 1)
+        r = d / 2 * S
+        X, Y = cx - g.b * S / 2 + x * S, y
+        cerc = D.s.addEllipse(QRectF(X - r, Y - r, 2 * r, 2 * r), D.creion("armatura", 2),
+                              QBrush(QColor(D.c["armatura"])))
+        cerc.setZValue(4)
+        cerc.setToolTip(f"Ø{d:g}")
+
+
+def _sectiune(D: _Desen, g: _G, cx: float, y0: float, S: float, titlu: str, sus, jos, rez: dict | None,
+              cheie: str) -> None:
+    b, h = g.b * S, g.h * S
+    x0 = cx - b / 2
+    item = D.s.addRect(QRectF(x0, y0, b, h), D.creion("beton_contur", 8), QBrush(QColor(D.c["beton"])))
+    item.setZValue(1)
+    c_lat = max(g.c_sup, g.c_inf)
+    et = QRectF(x0 + (c_lat + g.Ow / 2) * S, y0 + (g.c_sup + g.Ow / 2) * S,
+                b - 2 * (c_lat + g.Ow / 2) * S, h - (g.c_sup + g.c_inf + g.Ow) * S)
+    cale = QPainterPath()
+    cale.addRoundedRect(et, 3 * g.Ow * S / 2, 3 * g.Ow * S / 2)
+    e = D.s.addPath(cale, D.creion("etrier", max(g.Ow * S, 8)))
+    e.setZValue(2)
+
+    for arm, y_rand in ((jos, g.y_jos), (sus, g.y_sus)):
+        if arm is None:
+            continue
+        n1, d1, n2, d2, r = int(arm[0]), float(arm[1]), int(arm[2]), float(arm[3]), int(arm[4])
+        if r == 2 and n2 and d2:
+            _rand_bare(D, g, cx, y0 + y_rand(1, arm) * S, S, [d1] * n1)
+            _rand_bare(D, g, cx, y0 + y_rand(2, arm) * S, S, [d2] * n2)
+        else:
+            _rand_bare(D, g, cx, y0 + y_rand(1, arm) * S, S, _diametre_rand(n1, d1, n2, d2))
+
+    D.text(titlu, cx, y0 - 170, "cota", TEXT, "centru", True)
+    D.text(f"{g.b:.0f}", cx, y0 + h + 110, "cota", TEXT_MIC, "centru")
+    D.text(f"{g.h:.0f}", x0 - 60, y0 + h / 2, "cota", TEXT_MIC, "dreapta")
+    rand = y0 + h + 280
+    D.text(f"sus: {text_armare(sus) if sus is not None else 'nedefinită'}", cx, rand, "armatura", TEXT_MIC, "centru")
+    D.text(f"jos: {text_armare(jos)}", cx, rand + 140, "armatura", TEXT_MIC, "centru")
+    if rez and rez.get("raport") is not None:
+        ok = bool(rez.get("ok"))
+        D.text(f"M_Rd / M_Ed ({cheie}) = {rez['raport']:.2f}  {'✔' if ok else '✘'}", cx, rand + 300,
+               "ok" if ok else "eroare", TEXT_MIC, "centru", True)
+
+
+# ---------------------------------------------------------------- ansamblu
+
+
+def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: str = "") -> None:
+    """Grinda continuă întreagă: reazemele, betonul, barele de jos pe deschideri, barele de pe reazeme
+    (continue peste reazemele interioare – și prin pereții traversați – când armătura e aceeași),
+    etrierii și cotele. Deschiderile stau la abscisa lor pe lanț (`s0`), deci pereții dintre ele se văd."""
+    if not g.deschideri:
+        _Desen(scena, c).text("Grinda nu are deschideri.", 0, 0)
+        return
+    geo = [_G(d, g.materiale) for d in g.deschideri]
+    xs, x = [], 0.0
+    for d, x_ in zip(g.deschideri, geo):
+        x = d.s0 * 1000 if d.s0 is not None else x
+        xs.append(x)
+        x += x_.L
+    k = min(max((xs[-1] + geo[-1].L - xs[0]) / 7000, 1.0), 2.5)  # textul crește cu lungimea grinzii
+    D = _Desen(scena, c, k)
+    h_max = max(x_.h for x_ in geo)
+    desenate = set()
+    for x0, x_ in zip(xs, geo):
+        for a, b, tip in ((x0 - x_.st_out, x0 + x_.st_in, x_.tip_st),
+                          (x0 + x_.L - x_.dr_in, x0 + x_.L + x_.dr_out, x_.tip_dr)):
+            cheie = (round(a / 50), round(b / 50))
+            if cheie not in desenate:
+                desenate.add(cheie)
+                D.reazem(a, b, h_max, tip)
+    for i, (x0, x_) in enumerate(zip(xs, geo)):
+        f_st, f_dr = x0 + x_.st_in, x0 + x_.L - x_.dr_in
+        D.beton(f_st, f_dr, x_.h)
+        _etrieri(D, x_, f_st, f_dr)
+        _bare_jos(D, x_, x0)
+        d = g.deschideri[i]
+        nume = f"D{d.index}" + (f" · {d.eticheta}" if d.eticheta != f"D{d.index}" else "")
+        D.text(nume, (f_st + f_dr) / 2, -SUS_REAZEM - 110 * k, "cota", TEXT, "centru", True)
+        D.text(f"jos: {text_armare(x_.arm['jos'])}", (f_st + f_dr) / 2, x_.h + 170 * k, "armatura", TEXT_MIC,
+               "centru")
+        D.cota(x0, x0 + x_.L, h_max + JOS_REAZEM + 250, f"{x_.L / 1000:.3f} m")
+    # barele de pe reazeme: capetele lanțului și perechile de deschideri vecine
+    n = len(geo)
+    for i in range(n + 1):
+        st = geo[i - 1] if i > 0 else None  # deschiderea din stânga (armătura ei „dr”)
+        dr = geo[i] if i < n else None
+        f_st = xs[i - 1] + st.L - st.dr_in if st else None  # fața dreaptă a deschiderii din stânga
+        f_dr = xs[i] + dr.st_in if dr else None  # fața stângă a deschiderii din dreapta
+        comuna = st is not None and dr is not None and g.armare_continua and st.arm["dr"] == dr.arm["st"]
+        if comuna:
+            a = st.arm["dr"]
+            for rand in ([1, 2] if int(a[4]) == 2 and a[2] and a[3] else [1]):
+                y = st.y_sus(rand, a)
+                D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura",
+                       max(float(a[1]), float(a[3]), 14))
+            D.text(text_armare(a), (f_st + f_dr) / 2, -170 * k, "armatura", TEXT_MIC, "centru", True)
+            continue
+        if st is not None:
+            _bare_sus(D, st, "dr", f_st, st.dr_in + st.dr_out - 60, -1, st.L0 / 3)
+            D.text(text_armare(st.arm["dr"]), f_st - 40, -170 * k, "armatura", TEXT_MIC, "dreapta", True)
+        if dr is not None:
+            _bare_sus(D, dr, "st", f_dr, dr.st_in + dr.st_out - 60, +1, dr.L0 / 3)
+            D.text(text_armare(dr.arm["st"]), f_dr + 40, -170 * k, "armatura", TEXT_MIC, "stanga", True)
+    stanga = xs[0] - geo[0].st_out
+    total = xs[-1] + geo[-1].L - xs[0]
+    y_total = h_max + JOS_REAZEM + 250 + 310 * k
+    D.cota(xs[0], xs[-1] + geo[-1].L, y_total, f"L total = {total / 1000:.3f} m")
+    if titlu:
+        D.text(titlu, stanga, -SUS_REAZEM - 420 * k, "cota", TEXT * 1.4, "stanga", True)
+    D.text(NOTA, stanga, y_total + 340 * k, "cota", TEXT_MIC * 0.9)
+
+
+# ---------------------------------------------------------------- vedere și export
+
+
+class VedereDesen(QGraphicsView):
+    """Desen cu zoom (rotița) și deplasare (tragere), cu cursorul obișnuit."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        self._deplasare = None
+        self._potrivita = True
+
+    def seteaza(self, scena: QGraphicsScene, pastreaza_vederea: bool = False) -> None:
+        t = self.transform() if pastreaza_vederea and not self._potrivita else None
+        self.setScene(scena)
+        if t is None:
+            self.potriveste()
+        else:
+            self.setTransform(t)
+
+    def potriveste(self) -> None:
+        if self.scene():
+            self.fitInView(self.scene().itemsBoundingRect().marginsAdded(QMarginsF(300, 300, 300, 300)),
+                           Qt.AspectRatioMode.KeepAspectRatio)
+            self._potrivita = True
+
+    def resizeEvent(self, ev) -> None:
+        super().resizeEvent(ev)
+        if self._potrivita:
+            self.potriveste()
+
+    def wheelEvent(self, ev) -> None:
+        f = 1.2 if ev.angleDelta().y() > 0 else 1 / 1.2
+        self.scale(f, f)
+        self._potrivita = False
+
+    def mousePressEvent(self, ev) -> None:
+        if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+            self._deplasare = (ev.position().toPoint(), self.horizontalScrollBar().value(),
+                               self.verticalScrollBar().value())
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:
+        if self._deplasare is not None:
+            p0, h, v = self._deplasare
+            p = ev.position().toPoint()
+            self.horizontalScrollBar().setValue(h - (p.x() - p0.x()))
+            self.verticalScrollBar().setValue(v - (p.y() - p0.y()))
+            self._potrivita = False
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:
+        self._deplasare = None
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        super().mouseReleaseEvent(ev)
+
+    def mouseDoubleClickEvent(self, ev) -> None:
+        self.potriveste()
+
+
+def exporta(scena: QGraphicsScene, cale: str | Path, latime: int = 2400, fundal: str = "#ffffff") -> Path:
+    """Desenul în PNG, SVG sau PDF (după extensie)."""
+    cale = Path(cale)
+    r = scena.itemsBoundingRect().marginsAdded(QMarginsF(300, 300, 300, 300))
+    inaltime = max(1, int(latime * r.height() / max(r.width(), 1e-9)))
+    ext = cale.suffix.lower()
+    if ext == ".svg":
+        from PySide6.QtSvg import QSvgGenerator
+        gen = QSvgGenerator()
+        gen.setFileName(str(cale))
+        gen.setSize(QSize(latime, inaltime))
+        gen.setViewBox(QRectF(0, 0, latime, inaltime))
+        p = QPainter(gen)
+        tinta = QRectF(0, 0, latime, inaltime)
+    elif ext == ".pdf":
+        pdf = QPdfWriter(str(cale))
+        pdf.setPageSize(QPageSize(QPageSize.PageSizeId.A3))
+        from PySide6.QtGui import QPageLayout
+        pdf.setPageOrientation(QPageLayout.Orientation.Landscape)
+        pdf.setResolution(300)
+        p = QPainter(pdf)
+        tinta = QRectF(0, 0, pdf.width(), pdf.height())
+    else:
+        img = QImage(latime, inaltime, QImage.Format.Format_ARGB32)
+        img.fill(QColor(fundal))
+        p = QPainter(img)
+        tinta = QRectF(0, 0, latime, inaltime)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.fillRect(tinta, QColor(fundal))
+    scena.render(p, tinta, r, Qt.AspectRatioMode.KeepAspectRatio)
+    p.end()
+    if ext not in (".svg", ".pdf"):
+        img.save(str(cale))
+    return cale
+
+
+def scena_deschidere(d: DeschidereProiect, materiale: dict, c: dict, titlu: str = "",
+                     rezultat: dict | None = None) -> QGraphicsScene:
+    s = QGraphicsScene()
+    s.setBackgroundBrush(QBrush(QColor(c["desen_fundal"])))
+    deseneaza_deschidere(s, d, materiale, c, titlu, rezultat)
+    return s
+
+
+def scena_ansamblu(g: GrindaProiect, c: dict, titlu: str = "") -> QGraphicsScene:
+    s = QGraphicsScene()
+    s.setBackgroundBrush(QBrush(QColor(c["desen_fundal"])))
+    deseneaza_ansamblu(s, g, c, titlu)
+    return s
+

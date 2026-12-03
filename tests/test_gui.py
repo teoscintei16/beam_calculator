@@ -1,4 +1,4 @@
-"""Interfața, rulată fără ecran (QT_QPA_PLATFORM=offscreen) pe ETABS-ul simulat."""
+"""Interfața, rulată fără ecran (QT_QPA_PLATFORM=offscreen), pe ETABS-ul și geometria simulate."""
 
 import os
 
@@ -10,13 +10,26 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from beam_calculator import ClasaDuctilitate, calculeaza  # noqa: E402
+from beam_calculator import calculeaza  # noqa: E402
 from beam_calculator.etabs import citeste_model, grinzi_pe_etaj  # noqa: E402
+from beam_calculator.etabs.lanturi import deschideri_de_calcul, detecteaza, lant_care_contine  # noqa: E402
 from beam_calculator.gui import widgeturi as w  # noqa: E402
 from beam_calculator.gui.fereastra import FereastraPrincipala  # noqa: E402
+from beam_calculator.gui.tema import tema  # noqa: E402
+from beam_calculator.proiect import (  # noqa: E402
+    GrindaProiect,
+    Proiect,
+    date_grinda,
+    deschideri_manuale,
+    intrari_implicite,
+)
 from tests.etabs_simulat import Model, SapSimulat  # noqa: E402
+from tests.test_lanturi import _grinda_E8, perete_intre_grinzi  # noqa: E402
 
 APROX = dict(abs=0.06)
+MATERIALE_E8 = {"beton": "C35/45", "fyk": 500.0, "fyd": 435.0, "gamma_Rd": 1.2, "c_inf": 25.0, "c_sup": 25.0,
+                "e": None}
+ARMARE_E8 = {"jos": [4, 20, 2, 20, 1], "st": [4, 25, 2, 16, 1], "dr": [4, 25, 0, 0, 1]}
 
 
 @pytest.fixture(scope="module")
@@ -27,29 +40,42 @@ def app():
 @pytest.fixture
 def fereastra(app, tmp_path):
     f = FereastraPrincipala(QSettings(str(tmp_path / "setari.ini"), QSettings.Format.IniFormat))
+    f.intreaba_la_inchidere = False
     yield f
     f.close()
+    tema().aplica("deschisa")
 
 
-def completeaza_E8(i) -> None:
-    """Materialele, armarea și etrierii din exemplul E8."""
-    w.seteaza_combo(i.cb_beton, "C35/45")
-    i.fyk.setValue(500)
-    i.fyd.setValue(435)
-    i.gamma_Rd.setValue(1.2)
-    i.c_inf.setValue(25)
-    i.c_sup.setValue(25)
-    for k, (n1, d1, n2, d2) in {"jos": (4, 20, 2, 20), "st": (4, 25, 2, 16), "dr": (4, 25, 0, 0)}.items():
-        c = i.armare[k]
-        c[0].setValue(n1)
-        w.seteaza_combo(c[1], d1)
-        c[2].setValue(n2)
-        w.seteaza_combo(c[3], d2)
-    i.adauga_etrier(8, 150, 2)
-    _, d, s, n = i.etrieri[0]
+def intrari_E8() -> dict:
+    x = intrari_implicite()
+    x.update(b=400.0, h=650.0, L=4.95, dc="DCH", armare={k: list(v) for k, v in ARMARE_E8.items()},
+             etrieri=[[8, 100, 2], [8, 150, 2]])
+    x["eforturi"] = {"I": {"M_max": 321.44, "M_min": -568.27, "V_G": -100.51},
+                     "camp": {"M_max": 150.0, "M_min": -20.0, "V_G": 5.0},
+                     "J": {"M_max": 462.50, "M_min": -421.88, "V_G": 33.34}}
+    return x
+
+
+def verifica_E8(r) -> None:
+    assert r.sectiuni["jos"].M_Rd == pytest.approx(461.7, **APROX)
+    assert r.forte_taietoare.V_A1 == pytest.approx(328.1, **APROX)
+    assert r.forte_taietoare.V_Rd_s == pytest.approx(396.5, **APROX)
+
+
+def completeaza_E8(tab, i: int = 0) -> None:
+    """Materialele, armarea și etrierii din exemplul E8, introduse în formulare."""
+    tab.materiale.seteaza(MATERIALE_E8, armare_continua=False)
+    f = tab.deschideri[i].formular
+    for k, v in ARMARE_E8.items():
+        f.seteaza_armare(k, v)
+    f.adauga_etrier(8, 150, 2)  # E8: Ø8/100 + Ø8/150, câte 2 ramuri
+    _, d, s, n = f.etrieri[0]
     w.seteaza_combo(d, 8)
     s.setValue(100)
     n.setValue(2)
+
+
+# ---------------------------------------------------------------- proiect (fără interfață)
 
 
 def test_listari_model():
@@ -60,74 +86,178 @@ def test_listari_model():
     assert grinzi_pe_etaj(sap, "Story3") == ["B2", "B10", "B12"]  # sortare naturală, fără stâlpul C1
 
 
+def test_datele_proiectului_reproduc_E8():
+    verifica_E8(calculeaza(date_grinda(intrari_E8(), MATERIALE_E8, "E8")))
+
+
+def test_proiectul_se_salveaza_si_se_citeste_identic(tmp_path):
+    g = GrindaProiect(titlu="B28 + B48", etaj="P", sursa="manual", materiale=dict(MATERIALE_E8),
+                      deschideri=deschideri_manuale(2, 6.35))
+    g.deschideri[0].intrari = intrari_E8()
+    p = Proiect(model_etabs="model.EDB", combinatie_seismica="ENVE", ignorate=["dummy*"], reguli=[["B28", "B48"]],
+                grinzi=[g], note="test")
+    cale = p.salveaza(tmp_path / "p.grinzi")
+    assert not (tmp_path / "p.grinzi.tmp").exists()
+    q = Proiect.incarca(cale)
+    assert q.ca_dict() == p.ca_dict()
+    verifica_E8(calculeaza(date_grinda(q.grinzi[0].deschideri[0].intrari, q.grinzi[0].materiale)))
+
+
+def test_barele_ignorate_raman_legaturi_dar_nu_se_calculeaza():
+    ml, bare = perete_intre_grinzi()
+    ml.model.frames[bare["S1", "B47"]].section = "dummy40"
+    lant = lant_care_contine(detecteaza(ml, "S1"), bare["S1", "B28"])
+    assert ml.ignorata(bare["S1", "B47"]) and not ml.ignorata(bare["S1", "B28"])
+    assert ml.titlu(lant) == "B28 + B48 (legate prin B47)"
+    assert [d.members for d in deschideri_de_calcul(ml, lant)] == [[bare["S1", "B28"]], [bare["S1", "B48"]]]
+    ml.ignorate = ["B4?"]  # șablon pe etichetă: B47 și B48
+    assert ml.ignorata(bare["S1", "B48"]) and not ml.ignorata(bare["S1", "B28"])
+
+
+# ---------------------------------------------------------------- fereastra
+
+
+def deschide_E8(f, model: Model | None = None):
+    """Conectare la ETABS-ul simulat, geometria (fără tabele în simulator) pusă direct, grinda aleasă în schiță."""
+    ml, lant, sap = _grinda_E8(inversata=False)
+    if model is not None:
+        model.nume = sap.m.nume
+        sap = SapSimulat(model)
+    f.conecteaza(sap)
+    assert "Geometria nu a putut fi citită" in f.lant.lbl_info.text()  # fără fereastră de dialog
+    f.model_lanturi = ml
+    f.lant.seteaza_model(ml, lant.story)
+    f.lant.clic_bara(lant.members[0].frame)
+    f.lant.btn_citeste.click()
+    return f.taburi.currentWidget()
+
+
 def test_flux_complet_E8(fereastra):
-    f, i = fereastra, fereastra.intrari
-    f.conecteaza(SapSimulat())
-    assert f.sap is not None and i.cb_etaj.currentText() == "Story3"
-    # toate combinațiile la seism (alegere liberă), implicit înfășurătoarea
-    assert [i.cb_seism.itemText(k) for k in range(i.cb_seism.count())] == ["ENVE", "GS", "ULS"]
-    assert i.cb_seism.currentText() == "ENVE" and i.cb_grav.currentText() == "GS"
-    # simulatorul nu are tabele de geometrie: schița arată eroarea, fără fereastră de dialog
-    assert "Geometria nu a putut fi citită" in f.lant.lbl_info.text()
-    assert [i.cb_grinda.itemText(k) for k in range(i.cb_grinda.count())] == ["B2", "B10", "B12"]
-    i.cb_grinda.setCurrentText("B12")
-    f.citeste()
+    f = fereastra
+    tab = deschide_E8(f)
+    assert [f.cb_seism.itemText(k) for k in range(f.cb_seism.count())] == ["ENVE", "GS", "ULS"]
+    assert f.cb_seism.currentText() == "ENVE" and f.cb_grav.currentText() == "GS"
+    assert len(tab.deschideri) == 1 and f.proiect.grinzi == [tab.g] and f.modificat
+    d = tab.deschideri[0].formular
+    assert d.b.value() == 400 and d.h.value() == 650 and d.L.value() == pytest.approx(4.95)
+    assert d.camp("J.M_max").value() == pytest.approx(462.50)
+    assert d.cb_dc.currentData() == "DCH"
+    assert w.din_etabs(d.b) and w.din_etabs(d.camp("I.M_min"))
 
-    assert i.b.value() == 400 and i.h.value() == 650 and i.L.value() == pytest.approx(4.95)
-    assert i.eforturi["J", "M_max"].value() == pytest.approx(462.50)
-    assert i.clasa_ductilitate() is ClasaDuctilitate.DCH
-    assert w.din_etabs(i.b) and w.din_etabs(i.eforturi["I", "M_min"])
-    assert "125-2" in i.lbl_camp.text()
+    completeaza_E8(tab)
+    assert tab.calculeaza_deschiderea(0) is not None
+    verifica_E8(tab.rezultate[0])
+    assert tab.g.deschideri[0].rezultat["sectiuni"]["jos"]["M_Rd"] == pytest.approx(461.7, **APROX)
+    assert "Încovoiere" in tab.deschideri[0].rezultate.toHtml()
+    assert f.arbore.topLevelItemCount() == 1 and f.arbore.topLevelItem(0).childCount() == 1
 
-    completeaza_E8(i)
-    g = i.date_grinda()
-    assert g.clasa_ductilitate is ClasaDuctilitate.DCH
-    r = calculeaza(g)
-    assert r.sectiuni["jos"].M_Rd == pytest.approx(461.7, **APROX)
-    assert r.forte_taietoare.V_A1 == pytest.approx(328.1, **APROX)
-    assert r.forte_taietoare.V_Rd_s == pytest.approx(396.5, **APROX)
-
-    f.calculeaza()
-    html = f.rezultate.toHtml()
-    assert "Încovoiere" in html and "B12 / Story3" in html
+    # aceeași grindă aleasă din nou: același tab
+    f.lant.btn_citeste.click()
+    assert f.taburi.currentWidget() is tab and len(f.proiect.grinzi) == 1
 
 
-def test_editarea_scoate_marcajul_etabs(fereastra):
-    fereastra.conecteaza(SapSimulat())
-    fereastra.intrari.cb_grinda.setCurrentText("B12")
-    fereastra.citeste()
-    camp = fereastra.intrari.L
+def test_editarea_scoate_marcajul_etabs_si_invalideaza_rezultatul(fereastra):
+    tab = deschide_E8(fereastra)
+    completeaza_E8(tab)
+    tab.calculeaza_deschiderea(0)
+    camp = tab.deschideri[0].formular.L
     camp.setValue(4.2)
     assert not w.din_etabs(camp)
-    assert fereastra.intrari.date_grinda().L == 4.2
+    assert tab.g.deschideri[0].rezultat is None and tab.stare(0) is None
+    d = tab.sincronizeaza().deschideri[0]
+    assert d.intrari["L"] == 4.2 and "L" not in d.intrari["surse"] and "b" in d.intrari["surse"]
+
+
+def test_recitirea_pastreaza_armarea(fereastra):
+    tab = deschide_E8(fereastra)
+    completeaza_E8(tab)
+    tab.deschideri[0].formular.L.setValue(4.2)
+    fereastra.reciteste_grinda(tab)
+    x = tab.g.deschideri[0].intrari
+    assert x["L"] == pytest.approx(4.95) and x["armare"]["st"] == ARMARE_E8["st"]
+    assert w.din_etabs(tab.deschideri[0].formular.L)
 
 
 def test_dc_lipsa_afiseaza_eroare(fereastra):
-    fereastra.conecteaza(SapSimulat(Model(framing_type=0)))
-    fereastra.intrari.cb_grinda.setCurrentText("B12")
-    fereastra.citeste()
-    assert fereastra.intrari.clasa_ductilitate() is None
-    fereastra.calculeaza()
-    assert "ductilitate" in fereastra.rezultate.toPlainText()
+    tab = deschide_E8(fereastra, Model(framing_type=0))
+    assert tab.deschideri[0].formular.clasa_ductilitate() is None
+    assert tab.calculeaza_deschiderea(0) is None
+    assert "ductilitate" in tab.deschideri[0].rezultate.toPlainText()
 
 
-def test_erori_de_validare_sunt_afisate(fereastra):
-    i = fereastra.intrari
-    w.seteaza_combo(i.cb_dc, "DCM")
-    i.armare["st"][0].setValue(0)  # secțiune fără armare
-    fereastra.calculeaza()
-    assert "Datele nu pot fi calculate" in fereastra.rezultate.toPlainText()
+def test_armatura_comuna_pe_reazemele_interioare(fereastra):
+    tab = fereastra.adauga_grinda_manuala("G", "P", 3, 5.0)
+    assert tab.materiale.armare_continua
+    tab.deschideri[0].formular.seteaza_armare("dr", [5, 25, 2, 16, 1])
+    tab.deschideri[0].formular._armare_schimbata("dr")
+    assert tab.deschideri[1].formular.armare_lista("st") == [5, 25, 2, 16, 1]
+    tab.deschideri[2].formular.armare["st"][0].setValue(6)  # semnalul vine din câmp
+    assert tab.deschideri[1].formular.armare_lista("dr")[0] == 6
+    tab.materiale.chk_continua.setChecked(False)
+    tab.deschideri[2].formular.armare["st"][0].setValue(7)
+    assert tab.deschideri[1].formular.armare_lista("dr")[0] == 6
 
 
-def test_setarile_se_pastreaza(app, tmp_path):
+def test_proiectul_salvat_se_redeschide_cu_rezultatele(fereastra, tmp_path):
+    f = fereastra
+    tab = deschide_E8(f)
+    completeaza_E8(tab)
+    tab.calculeaza_deschiderea(0)
+    manuala = f.adauga_grinda_manuala("Manuală", "P", 2, 4.0)
+    manuala.deschideri[1].formular.b.setValue(350)
+    cale = tmp_path / "proiect.grinzi"
+    assert f.salveaza(cale=cale) and not f.modificat and "proiect.grinzi" in f.windowTitle()
+
+    f.proiect_nou()
+    assert f.taburi.count() == 1 and not f.proiect.grinzi
+    assert f.deschide_proiect(cale)
+    assert f.taburi.count() == 3 and [g.titlu for g in f.proiect.grinzi] == [tab.g.titlu, "Manuală"]
+    nou = f.taburi_grinzi[f.proiect.grinzi[0].id]
+    verifica_E8(nou.rezultate[0])  # recalculată la deschidere
+    assert w.din_etabs(nou.deschideri[0].formular.b)  # sursele ETABS se păstrează
+    assert f.taburi_grinzi[f.proiect.grinzi[1].id].deschideri[1].formular.b.value() == 350
+    assert not f.modificat
+
+
+def test_tabul_inchis_se_redeschide_din_lista(fereastra):
+    f = fereastra
+    tab = f.adauga_grinda_manuala("G", "P", 2)
+    tab.deschideri[1].formular.h.setValue(700)
+    f._inchide_tab(f.taburi.indexOf(tab))
+    assert f.taburi.count() == 1 and len(f.proiect.grinzi) == 1
+    f._element_ales(f.arbore.topLevelItem(0).child(1))
+    nou = f.taburi.currentWidget()
+    assert nou is not tab and nou.taburi.currentIndex() == 2
+    assert nou.deschideri[1].formular.h.value() == 700
+
+
+def test_exportul_schitei_armarii(fereastra, tmp_path):
+    tab = fereastra.adauga_grinda_manuala("G", "P", 2)
+    for ext in ("png", "svg", "pdf"):
+        tab.exporta(str(tmp_path / f"a.{ext}"))
+        assert (tmp_path / f"a.{ext}").stat().st_size > 1000
+    tab.exporta(str(tmp_path / "d2.png"), 1)
+    assert (tmp_path / "d2.png").stat().st_size > 1000
+
+
+def test_tema_si_barele_ignorate_se_pastreaza(app, tmp_path):
     fisier = str(tmp_path / "setari.ini")
     f = FereastraPrincipala(QSettings(fisier, QSettings.Format.IniFormat))
-    w.seteaza_combo(f.intrari.cb_beton, "C40/50")
-    f.intrari.fyd.setValue(434.78)
-    f.intrari.chk_e.setChecked(False)
+    f.schimba_tema("inchisa")
+    assert tema().inchisa and app.palette().window().color().lightness() < 100
+    f.seteaza_ignorate(["dummy*", "rigid*"])
+    tab = f.adauga_grinda_manuala("G")
+    tab.materiale.seteaza({**MATERIALE_E8, "beton": "C40/50"})
+    f.intreaba_la_inchidere = False
     f.close()
+    tema().aplica("deschisa")
+
     g = FereastraPrincipala(QSettings(fisier, QSettings.Format.IniFormat))
-    assert g.intrari.cb_beton.currentText() == "C40/50"
-    assert g.intrari.fyd.value() == pytest.approx(434.78)
-    assert not g.intrari.chk_e.isChecked()
+    assert tema().inchisa and g.proiect.ignorate == ["dummy*", "rigid*"]
+    assert [a.data() for a in g._actiuni_tema.actions() if a.isChecked()] == ["inchisa"]
+    assert g.adauga_grinda_manuala("H").materiale.cb_beton.currentText() == "C40/50"
+    g.comuta_tema()
+    assert not tema().inchisa and app.palette().window().color().lightness() > 150
+    g.intreaba_la_inchidere = False
     g.close()
+    tema().aplica("deschisa")

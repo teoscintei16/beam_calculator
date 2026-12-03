@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QRadioButton,
     QTableWidget,
@@ -30,6 +31,7 @@ from ..etabs.lanturi import (
     PERETE_TRAVERSAT_MAX,
     ModelLanturi,
     descriere_reazem,
+    deschideri_de_calcul,
     etaje_regula,
     lant_care_contine,
     lant_din_bare,
@@ -37,13 +39,14 @@ from ..etabs.lanturi import (
     reazeme_deschidere,
 )
 from .schita import ScenaEtaj, SchitaEtaj, exporta_schita
+from .tema import tema
 
 COLOANE = ("Nr.", "Bare", "L [m]", "Lumina [m]", "Reazem început", "Reazem sfârșit", "Secțiuni")
 
 
 class PanouLant(QWidget):
     cere_model = Signal()  # utilizatorul vrea geometria recitită din ETABS
-    citeste_deschidere = Signal(object, int)  # (lanț, indexul deschiderii)
+    deschide_lant = Signal(object)  # lanțul ales → tab de grindă
     etaj_schimbat = Signal(str)  # etajul ales în panou (fereastra își sincronizează lista)
     reguli_schimbate = Signal(list)  # [[etichete], …] – fereastra le salvează pentru modelul curent
     perete_schimbat = Signal(float)
@@ -95,6 +98,11 @@ class PanouLant(QWidget):
         sus.addWidget(QLabel("Perete traversat ≤"))
         sus.addWidget(self.sb_perete)
         sus.addStretch()
+        self.txt_cauta = QLineEdit()
+        self.txt_cauta.setPlaceholderText("Caută eticheta (ex. B57) + Enter")
+        self.txt_cauta.setClearButtonEnabled(True)
+        self.txt_cauta.setMaximumWidth(240)
+        sus.addWidget(self.txt_cauta)
 
         # rândul 2: acțiuni
         self.btn_goleste = QPushButton("Golește selecția")
@@ -124,7 +132,11 @@ class PanouLant(QWidget):
         self.tabel.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.tabel.horizontalHeader().setStretchLastSection(True)
         self.tabel.setMaximumHeight(180)
-        self.btn_citeste = QPushButton("Citește deschiderea selectată în formular")
+        self.btn_citeste = QPushButton("Deschide grinda  →")
+        self.btn_citeste.setProperty("primar", True)
+        self.btn_citeste.setMinimumHeight(34)
+        self.btn_citeste.setToolTip("Citește din ETABS toate deschiderile lanțului ales și le deschide într-un tab "
+                                    "(câte un sub-tab pentru fiecare deschidere).")
 
         l = QVBoxLayout(self)
         l.addLayout(sus)
@@ -148,6 +160,8 @@ class PanouLant(QWidget):
         self.vedere.clic_bara.connect(self.clic_bara)
         self.btn_citeste.clicked.connect(self._citeste)
         self.tabel.cellDoubleClicked.connect(lambda *_: self._citeste())
+        self.txt_cauta.returnPressed.connect(self.cauta)
+        tema().schimbata.connect(self._tema)
         self._actualizeaza_butoane()
 
     # ------------------------------------------------------------ model și etaje
@@ -261,7 +275,8 @@ class PanouLant(QWidget):
         if self.lant is None or len(self.lant.spans) < 2 or self.ml is None:
             return
         alese = set(self.selectie) or {m.frame for m in self.lant.members}
-        etichete = tuple(self.ml.eticheta(m.frame) for m in self.lant.members if m.frame in alese)
+        etichete = tuple(self.ml.eticheta(m.frame) for m in self.lant.members
+                         if m.frame in alese and not self.ml.ignorata(m.frame))
         folosite = set(etichete)
         self.reguli = [r for r in self.reguli if not (set(r) & folosite)] + [etichete]
         self._dupa_reguli()
@@ -293,6 +308,10 @@ class PanouLant(QWidget):
             return
         if nume in self.selectie:
             self.selectie.remove(nume)
+        elif self.ml.ignorata(nume):
+            self._redeseneaza(eroare=f"{self.ml.eticheta(nume)} ({self.ml.model.frames[nume].section}) e în lista barelor "
+                                     "ignorate: se adaugă singură ca legătură peste perete, nu se alege.")
+            return
         else:
             self.selectie.append(nume)
         self.alege_bare(self.selectie)
@@ -320,11 +339,11 @@ class PanouLant(QWidget):
         self._completeaza_tabel()
         regula = self.regula_curenta()
         if eroare:
-            self.lbl_info.setText(f"<span style='color:#b91c1c'>{eroare}</span>")
+            self.lbl_info.setText(f"<span style='color:{tema().c['eroare']}'>{eroare}</span>")
         elif self.lant:
-            etichete = " + ".join(self.ml.etichete(self.lant))
-            text = (f"<b>Grindă continuă:</b> {etichete} — {len(self.lant.spans)} deschideri, "
-                    f"L = {self.lant.length:.2f} m")
+            n = len(deschideri_de_calcul(self.ml, self.lant))
+            text = (f"<b>{'Grindă continuă' if n > 1 else 'Grindă'}:</b> {self.ml.titlu(self.lant)} — "
+                    f"{n} {'deschideri' if n != 1 else 'deschidere'}, L = {self.lant.length:.2f} m")
             if regula:
                 text += f"<br>Regulă pe etichete, aplicată pe etajele: {', '.join(etaje_regula(self.ml, list(regula)))}"
             if self.lant.warnings:
@@ -346,13 +365,15 @@ class PanouLant(QWidget):
         self.tabel.setRowCount(0)
         if not self.lant:
             return
-        for d in self.lant.spans:
+        for d in deschideri_de_calcul(self.ml, self.lant):
             st, dr = reazeme_deschidere(self.lant, d)
             valori = (
                 str(d.index), " + ".join(self.ml.eticheta(b) for b in d.members), f"{d.length:.3f}",
                 f"{d.clear_length:.3f}", _reazem(descriere_reazem(st), st, "after"),
                 _reazem(descriere_reazem(dr), dr, "before"), ", ".join(d.sections) + (" (consolă)" if d.cantilever else ""),
             )
+            valori = (valori[0], " + ".join(self.ml.eticheta(b) for b in d.members if not self.ml.ignorata(b))
+                      or valori[1], *valori[2:])
             r = self.tabel.rowCount()
             self.tabel.insertRow(r)
             for c, v in enumerate(valori):
@@ -365,21 +386,47 @@ class PanouLant(QWidget):
     def _actualizeaza_butoane(self) -> None:
         are_model = self.ml is not None
         for w in (self.cb_etaj, self.btn_sus, self.btn_jos, self.rb_manual, self.rb_auto, self.sb_perete,
-                  self.btn_goleste, self.btn_potriveste, self.btn_export, self.btn_incarca):
+                  self.btn_goleste, self.btn_potriveste, self.btn_export, self.btn_incarca, self.txt_cauta):
             w.setEnabled(are_model)
         regula = self.regula_curenta() if are_model else None
         self.btn_regula.setEnabled(self.lant is not None and len(self.lant.spans) > 1 and regula is None)
         self.btn_sterge_regula.setEnabled(regula is not None)
-        self.btn_citeste.setEnabled(self.lant is not None)
+        self.btn_citeste.setEnabled(self.lant is not None and bool(deschideri_de_calcul(self.ml, self.lant)))
 
     def deschidere_selectata(self) -> int | None:
         r = self.tabel.currentRow()
         return int(self.tabel.item(r, 0).text()) if r >= 0 and self.tabel.item(r, 0) else None
 
     def _citeste(self) -> None:
-        index = self.deschidere_selectata()
-        if self.lant is not None and index is not None:
-            self.citeste_deschidere.emit(self.lant, index)
+        if self.lant is not None:
+            self.deschide_lant.emit(self.lant)
+
+    def cauta(self) -> None:
+        """Alege grinda cu eticheta scrisă, pe etajul curent, și o aduce în centrul vederii."""
+        text = self.txt_cauta.text().strip()
+        if not text or self.ml is None:
+            return
+        nume = self.ml.bara(text, self.etaj) or self.ml.bara(text.upper(), self.etaj)
+        if nume is None or self.scena is None or nume not in self.scena.bare:
+            self.lbl_info.setText(f"<span style='color:{tema().c['eroare']}'>Eticheta {text} nu e o grindă "
+                                  f"pe etajul {self.etaj}.</span>")
+            return
+        if nume not in self.selectie or self.automat:
+            self.clic_bara(nume)
+        self.vedere.centerOn(self.scena.bare[nume])
+
+    def seteaza_ignorate(self, sabloane: list[str]) -> None:
+        """Altă listă de bare ignorate: schițele și lanțurile se refac."""
+        if self.ml is None:
+            return
+        self.ml.ignorate = list(sabloane)
+        etaj = self.etaj
+        self.seteaza_model(self.ml, etaj, self.reguli)
+
+    def _tema(self) -> None:
+        for sc in self.scene.values():
+            sc.aplica_tema()
+        self._redeseneaza()
 
     def _exporta(self) -> None:
         if self.ml is None:

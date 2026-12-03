@@ -24,9 +24,20 @@ Copiată din [etabs-beam-extract](https://github.com/teoscintei16/etabs-beam-ext
 
 `lant_din_bare(ml, bare)`: barele alese de utilizator, în orice ordine, trebuie să fie grinzi legate cap la cap (sub cel mult ±45°), pe același etaj; altfel eroare cu grupurile găsite. Două grinzi despărțite de un perete se leagă automat prin bara de peste perete (grindă sau centură „dummy”), dacă peretele nu depășește limita; altfel eroare cu lungimea peretelui. Reazemele se determină față de tot modelul, ca la detecția automată. Sensul lanțului este același ca la detecție (de la x, y mic la mare), deci un lanț manual identic are același id.
 
+### Bare ignorate
+
+`ModelLanturi.ignorate` (implicit `["dummy*"]`, editabil în interfață): șabloane `fnmatch`, fără diferență între litere mari și mici, potrivite cu **secțiunea sau eticheta** barei (`ignorata(bara)`). În modelul real, B47 și B167 pe P au secțiunea `dummy40` (823 de bare `dummy40`, 45 `dummy30`). O bară ignorată:
+
+- rămâne în lanț ca legătură (de exemplu centura de peste un perete), deci B28 + B48 se leagă tot prin B47;
+- nu e deschidere de calcul: `deschideri_de_calcul(ml, lant)` le sare pe deschiderile formate numai din bare ignorate; o deschidere mixtă folosește eticheta, secțiunea și DC ale barelor reale și primește avertizare;
+- nu se poate alege în modul manual și apare punctată în schiță; lanțurile formate numai din bare ignorate nu apar;
+- titlul lanțului le arată separat: `ml.titlu(lant)` → „B28 + B48 (legate prin B47)”.
+
+`grinda_din_lant(sap, ml, lant, setari, materiale)` dă grinda de proiect (`beam_calculator.proiect.GrindaProiect`) cu toate deschiderile de calcul citite din ETABS; `reciteste_grinda` o actualizează păstrând armarea. Vezi [proiect.md](proiect.md).
+
 ### Reguli pe etichete
 
-Etichetele se păstrează de la un etaj la altul (numele unice diferă). Un lanț stabilit pe un etaj se poate salva ca **regulă** (etichetele alese, de exemplu `B28, B48`): pe orice etaj unde există aceleași etichete și formează o grindă continuă, lanțul se compune la fel (`lant_din_etichete`, `etaje_regula`). `lanturi_etaj(ml, etaj, reguli)` dă întâi lanțurile din reguli, apoi pe cele detectate care nu le folosesc barele. Interfața salvează regulile pe fișierul modelului.
+Etichetele se păstrează de la un etaj la altul (numele unice diferă). Un lanț stabilit pe un etaj se poate salva ca **regulă** (etichetele alese, de exemplu `B28, B48`): pe orice etaj unde există aceleași etichete și formează o grindă continuă, lanțul se compune la fel (`lant_din_etichete`, `etaje_regula`). `lanturi_etaj(ml, etaj, reguli)` dă întâi lanțurile din reguli, apoi pe cele detectate care nu le folosesc barele. Interfața salvează regulile pe fișierul modelului și în proiect; barele ignorate nu intră în reguli.
 
 ## 3. Eforturi pe deschidere
 

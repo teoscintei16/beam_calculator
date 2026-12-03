@@ -1,0 +1,322 @@
+"""Tabul unei grinzi: materialele comune, „Ansamblu” (schița armării întregii grinzi și tabelul
+deschiderilor) și câte un tab pentru fiecare deschidere (formular, schița armării, rezultate)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..calcul import RezultatGrinda, calculeaza
+from ..date_intrare import DateInvalide
+from ..proiect import GrindaProiect, date_grinda, rezumat
+from .armare_schita import VedereDesen, exporta, scena_ansamblu, scena_deschidere
+from .panou_deschidere import PanouDeschidere, PanouMateriale
+from .rezultate import PanouRezultate
+from .tema import CULORI, tema
+
+SIMBOL = {None: "○", True: "✔", False: "✘"}
+COLOANE_ANSAMBLU = ("Deschiderea", "Bare", "L [m]", "b × h [mm]", "M_Rd/M_Ed st", "M_Rd/M_Ed câmp",
+                    "M_Rd/M_Ed dr", "V_Rd,s/V_etr", "Stare")
+
+
+class TabDeschidere(QWidget):
+    """O deschidere: formularul în stânga; schița armării și rezultatele în dreapta."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.formular = PanouDeschidere()
+        self.btn_calcul = QPushButton("Calculează deschiderea  (F5)")
+        self.btn_calcul.setProperty("primar", True)
+        self.btn_calcul.setMinimumHeight(34)
+        stanga = QWidget()
+        ls = QVBoxLayout(stanga)
+        ls.setContentsMargins(0, 0, 0, 0)
+        ls.addWidget(self.formular)
+        ls.addWidget(self.btn_calcul)
+        scroll = QScrollArea()
+        scroll.setWidget(stanga)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setMinimumWidth(stanga.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width() + 6)
+
+        self.desen = VedereDesen()
+        self.rezultate = PanouRezultate()
+        self.dreapta = QTabWidget()
+        self.dreapta.addTab(self.desen, "Schița armării")
+        self.dreapta.addTab(self.rezultate, "Rezultate")
+        imparte = QSplitter(Qt.Orientation.Horizontal)
+        imparte.addWidget(scroll)
+        imparte.addWidget(self.dreapta)
+        imparte.setStretchFactor(1, 1)
+        l = QVBoxLayout(self)
+        l.setContentsMargins(6, 6, 6, 6)
+        l.addWidget(imparte)
+
+
+class TabGrinda(QWidget):
+    modificat = Signal()
+    cere_recitire = Signal(object)  # TabGrinda: recitește eforturile din ETABS
+    stare_schimbata = Signal()  # un calcul s-a terminat (lista proiectului își actualizează simbolurile)
+
+    def __init__(self, g: GrindaProiect, parent=None):
+        super().__init__(parent)
+        self.g = g
+        self.rezultate: dict[int, RezultatGrinda] = {}  # index deschidere → ultimul calcul (în memorie)
+        self._redesenare = QTimer(self)
+        self._redesenare.setSingleShot(True)
+        self._redesenare.setInterval(250)
+        self._redesenare.timeout.connect(self.actualizeaza_desene)
+
+        # antet
+        self.lbl_titlu = QLabel()
+        self.lbl_titlu.setProperty("rol", "titlu")
+        self.lbl_info = QLabel()
+        self.lbl_info.setProperty("rol", "estompat")
+        self.lbl_info.setWordWrap(True)
+        self.btn_calcul_toate = QPushButton("Calculează toate deschiderile")
+        self.btn_calcul_toate.setProperty("primar", True)
+        self.btn_recitire = QPushButton("Recitește din ETABS")
+        self.btn_recitire.setToolTip("Recitește geometria, DC și eforturile; armarea și etrierii rămân.")
+        self.btn_export = QPushButton("Exportă schița…")
+        antet = QHBoxLayout()
+        texte = QVBoxLayout()
+        texte.addWidget(self.lbl_titlu)
+        texte.addWidget(self.lbl_info)
+        antet.addLayout(texte, 1)
+        for b in (self.btn_recitire, self.btn_export, self.btn_calcul_toate):
+            antet.addWidget(b)
+
+        self.materiale = PanouMateriale()
+
+        # ansamblu
+        self.desen_ansamblu = VedereDesen()
+        self.tabel = QTableWidget(0, len(COLOANE_ANSAMBLU))
+        self.tabel.setHorizontalHeaderLabels(COLOANE_ANSAMBLU)
+        self.tabel.verticalHeader().setVisible(False)
+        self.tabel.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabel.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tabel.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.tabel.horizontalHeader().setStretchLastSection(True)
+        self.tabel.cellDoubleClicked.connect(lambda r, _: self.taburi.setCurrentIndex(r + 1))
+        ansamblu = QSplitter(Qt.Orientation.Vertical)
+        ansamblu.addWidget(self.desen_ansamblu)
+        ansamblu.addWidget(self.tabel)
+        ansamblu.setStretchFactor(0, 3)
+        ansamblu.setStretchFactor(1, 1)
+
+        self.taburi = QTabWidget()
+        self.taburi.setDocumentMode(True)
+        self.taburi.addTab(ansamblu, "Ansamblu")
+        self.deschideri: list[TabDeschidere] = []
+        for i, d in enumerate(g.deschideri):
+            t = TabDeschidere()
+            t.formular.seteaza(d, self._titlu_deschidere(d))
+            t.formular.modificat.connect(lambda i=i: self._modificat_deschidere(i))
+            t.formular.armare_schimbata.connect(lambda cheie, i=i: self._sincronizeaza_armare(i, cheie))
+            t.btn_calcul.clicked.connect(lambda _=False, i=i: self.calculeaza_deschiderea(i))
+            self.deschideri.append(t)
+            self.taburi.addTab(t, "")
+
+        l = QVBoxLayout(self)
+        l.setContentsMargins(8, 8, 8, 8)
+        l.addLayout(antet)
+        l.addWidget(self.materiale)
+        l.addWidget(self.taburi, 1)
+
+        self.materiale.seteaza(g.materiale, g.armare_continua)
+        self.materiale.modificat.connect(self._modificat_materiale)
+        self.btn_calcul_toate.clicked.connect(self.calculeaza_toate)
+        self.btn_recitire.clicked.connect(lambda: self.cere_recitire.emit(self))
+        self.btn_recitire.setVisible(g.sursa == "etabs")
+        self.btn_export.clicked.connect(self._exporta)
+        tema().schimbata.connect(self.actualizeaza_desene)
+        self._actualizeaza_antet()
+        self._actualizeaza_taburi()
+        self.actualizeaza_desene()
+
+    # ------------------------------------------------------------ date
+
+    def _titlu_deschidere(self, d) -> str:
+        return f"Deschiderea {d.index} · {d.eticheta}" + (f" · {self.g.etaj}" if self.g.etaj else "")
+
+    def sincronizeaza(self) -> GrindaProiect:
+        """Scrie formularele în `self.g` și îl întoarce."""
+        self.g.materiale = self.materiale.materiale()
+        self.g.armare_continua = self.materiale.armare_continua
+        for t, d in zip(self.deschideri, self.g.deschideri):
+            t.formular.scrie_in(d)
+        return self.g
+
+    def reincarca(self) -> None:
+        """După ce `self.g` a fost modificat din afară (de exemplu recitit din ETABS)."""
+        for t, d in zip(self.deschideri, self.g.deschideri):
+            t.formular.seteaza(d, self._titlu_deschidere(d))
+        self.rezultate.clear()
+        for d in self.g.deschideri:
+            d.rezultat = None
+        self._actualizeaza_antet()
+        self._actualizeaza_taburi()
+        self.actualizeaza_desene()
+
+    def _modificat_deschidere(self, i: int) -> None:
+        d = self.g.deschideri[i]
+        if d.rezultat is not None or i in self.rezultate:
+            d.rezultat = None
+            self.rezultate.pop(i, None)
+            self.deschideri[i].rezultate.goleste(vechi=True)
+            self._actualizeaza_taburi()
+        self._redesenare.start()
+        self.modificat.emit()
+
+    def _modificat_materiale(self) -> None:
+        for i in range(len(self.deschideri)):
+            self._modificat_deschidere(i)
+        if not self.deschideri:
+            self.modificat.emit()
+
+    def _sincronizeaza_armare(self, i: int, cheie: str) -> None:
+        """Armătura comună pe reazemele interioare: „dr” al deschiderii i = „st” al deschiderii i+1."""
+        if not self.materiale.armare_continua:
+            return
+        sursa = self.deschideri[i].formular
+        if cheie == "dr" and i + 1 < len(self.deschideri):
+            self.deschideri[i + 1].formular.seteaza_armare("st", sursa.armare_lista("dr"))
+            self._modificat_deschidere(i + 1)
+        elif cheie == "st" and i > 0:
+            self.deschideri[i - 1].formular.seteaza_armare("dr", sursa.armare_lista("st"))
+            self._modificat_deschidere(i - 1)
+
+    # ------------------------------------------------------------ calcul
+
+    def calculeaza_deschiderea(self, i: int, arata: bool = True) -> bool | None:
+        """Calculează deschiderea i; întoarce True / False (verificări) sau None (date invalide)."""
+        self.sincronizeaza()
+        d, t = self.g.deschideri[i], self.deschideri[i]
+        try:
+            r = calculeaza(date_grinda(d.intrari, self.g.materiale, f"{d.eticheta} / {self.g.etaj} – D{d.index}"))
+        except DateInvalide as e:
+            d.rezultat = None
+            self.rezultate.pop(i, None)
+            t.rezultate.afiseaza_erori(e.erori)
+            if arata:
+                t.dreapta.setCurrentWidget(t.rezultate)
+            self._dupa_calcul()
+            return None
+        self.rezultate[i] = r
+        d.rezultat = rezumat(r)
+        t.rezultate.afiseaza(r, (d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari])
+        if arata:
+            t.dreapta.setCurrentWidget(t.rezultate)
+        self._dupa_calcul()
+        return r.ok
+
+    def calculeaza_toate(self) -> None:
+        for i in range(len(self.deschideri)):
+            self.calculeaza_deschiderea(i, arata=False)
+        self.taburi.setCurrentIndex(0)
+
+    def calculeaza_curent(self) -> None:
+        """F5: deschiderea afișată, sau toate dacă e afișat ansamblul."""
+        i = self.taburi.currentIndex() - 1
+        if i < 0:
+            self.calculeaza_toate()
+        else:
+            self.calculeaza_deschiderea(i)
+
+    def _dupa_calcul(self) -> None:
+        self._actualizeaza_taburi()
+        self.actualizeaza_desene()
+        self.stare_schimbata.emit()
+
+    # ------------------------------------------------------------ afișare
+
+    def stare(self, i: int) -> bool | None:
+        r = self.g.deschideri[i].rezultat
+        return None if r is None else bool(r.get("ok"))
+
+    def _actualizeaza_antet(self) -> None:
+        g = self.g
+        self.lbl_titlu.setText(g.titlu + (f"  ·  etaj {g.etaj}" if g.etaj else ""))
+        n = len(g.deschideri)
+        info = [f"{n} {'deschidere' if n == 1 else 'deschideri'}", f"L total {g.lungime:.2f} m",
+                "din ETABS" if g.sursa == "etabs" else "introdusă manual"]
+        if g.membri:
+            info.append("bare: " + " + ".join(g.membri))
+        self.lbl_info.setText(" · ".join(info) + ("<br>⚠ " + "; ".join(g.avertizari) if g.avertizari else ""))
+
+    def _actualizeaza_taburi(self) -> None:
+        for i, d in enumerate(self.g.deschideri):
+            s = self.stare(i)
+            self.taburi.setTabText(i + 1, f"{SIMBOL[s]}  D{d.index} · {d.eticheta}")
+            self.taburi.setTabToolTip(i + 1, {None: "necalculată (sau date modificate)", True: "toate verificările OK",
+                                              False: "există verificări neîndeplinite"}[s])
+        self._completeaza_tabel()
+
+    def _completeaza_tabel(self) -> None:
+        self.tabel.setRowCount(0)
+        for i, d in enumerate(self.g.deschideri):
+            r = d.rezultat or {}
+            sec = r.get("sectiuni", {})
+
+            def raport(k):
+                v = sec.get(k, {}).get("raport")
+                return "—" if v is None and not sec else ("∞" if v is None else f"{v:.2f}")
+
+            v = "—"
+            if r:
+                v = f"{r['V_Rd_s'] / r['V_etr']:.2f}" if r.get("V_etr") else "∞"
+            x = d.intrari
+            valori = (f"D{d.index}", d.eticheta, f"{x['L']:.3f}", f"{x['b']:.0f} × {x['h']:.0f}",
+                      raport("st"), raport("jos"), raport("dr"), v,
+                      {None: "necalculată", True: "✔ OK", False: "✘ neîndeplinit"}[self.stare(i)])
+            self.tabel.insertRow(i)
+            for j, text in enumerate(valori):
+                item = QTableWidgetItem(text)
+                if 2 <= j <= 7:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if j == 8 and self.stare(i) is not None:
+                    item.setForeground(tema().culoare("ok" if self.stare(i) else "eroare"))
+                self.tabel.setItem(i, j, item)
+
+    def actualizeaza_desene(self) -> None:
+        self.sincronizeaza()
+        c = tema().c
+        titlu = self.g.titlu + (f" · etaj {self.g.etaj}" if self.g.etaj else "")
+        self.desen_ansamblu.seteaza(scena_ansamblu(self.g, c, titlu), pastreaza_vederea=True)
+        for t, d in zip(self.deschideri, self.g.deschideri):
+            t.desen.seteaza(scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat),
+                            pastreaza_vederea=True)
+
+    def _exporta(self) -> None:
+        i = self.taburi.currentIndex() - 1
+        nume = self.g.titlu.replace(" ", "").replace("+", "_") + (f"_D{i + 1}" if i >= 0 else "")
+        cale, _ = QFileDialog.getSaveFileName(self, "Exportă schița armării", f"armare_{nume}.pdf",
+                                              "PDF (*.pdf);;Imagine PNG (*.png);;Desen SVG (*.svg)")
+        if cale:
+            self.exporta(cale, i)
+
+    def exporta(self, cale: str, i: int = -1) -> None:
+        """Exportă ansamblul (i < 0) sau deschiderea i, pe fundal alb (tema deschisă)."""
+        self.sincronizeaza()
+        c = CULORI["deschisa"]
+        titlu = self.g.titlu + (f" · etaj {self.g.etaj}" if self.g.etaj else "")
+        if i < 0:
+            scena = scena_ansamblu(self.g, c, titlu)
+        else:
+            d = self.g.deschideri[i]
+            scena = scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat)
+        exporta(scena, cale, fundal=c["desen_fundal"])

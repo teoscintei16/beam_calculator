@@ -3,40 +3,92 @@
 | | |
 |---|---|
 | **Pornire** | `python -m beam_calculator.gui` |
-| **Cod** | `beam_calculator/gui/` – `fereastra.py` (fereastra și legătura cu ETABS), `formular.py` (datele de intrare), `rezultate.py` (sumarul HTML), `widgeturi.py` (câmpuri comune) |
-| **Teste** | `tests/test_gui.py`, fără ecran (`QT_QPA_PLATFORM=offscreen`), pe ETABS-ul simulat |
+| **Cod** | `beam_calculator/gui/` – vezi [Module](#module) |
+| **Teste** | `tests/test_gui.py`, fără ecran (`QT_QPA_PLATFORM=offscreen`), pe ETABS-ul și geometria simulate |
+
+![Grinda continuă B28 + B48, tema deschisă](interfata_grinda.png)
+
+## Fereastra
+
+- **Bara de sus**: Nou / Deschide / Salvează proiectul; **Conectează la ETABS**, modelul deschis, combinația pentru M (**M din**) și pentru V_G (**V_G din**); ambele liste conțin toate combinațiile modelului. În dreapta, **Temă**.
+- **Stânga – Proiect**: grinzile proiectului și deschiderile lor, cu starea verificărilor (○ necalculată, ✔ OK, ✘ neîndeplinită). Clic pe o grindă sau o deschidere deschide tabul ei.
+- **Centru – taburi**:
+  - **Schița etajului** (fix): alegerea grinzilor simple sau continue, detalii în [grinzi_continue.md](grinzi_continue.md);
+  - câte un tab pentru fiecare **grindă** deschisă (se închide cu × sau Ctrl+W; grinda rămâne în proiect).
 
 ## Fluxul
 
-1. **Conectează la ETABS** – se atașează la instanța deschisă și citește etajele și combinațiile. Lista „Înfășurătoare seismică” conține toate combinațiile modelului; implicit e aleasă o înfășurătoare care conține „SEISM”. Tot la conectare se citește geometria (~1 s) și se pregătesc schițele tuturor etajelor.
-2. Alegi **etajul**; lista **grinzilor** se completează cu obiectele de pe etaj care sunt grinzi (sortate natural: B2, B10, …). Eticheta se poate și scrie.
-3. **Citește grinda** – completează geometria, DC și eforturile. Valorile din ETABS au **fundal albastru**, iar sursa apare în tooltip. Dacă modifici o valoare, marcajul dispare: valoarea devine manuală. Sub tabel apar rândurile ETABS din stația de câmp și avertizările (zone rigide etc.).
-4. Introduci **materialele** (clasa betonului, $f_{yk}$, $f_{yd}$), $\gamma_{Rd}$, acoperirile, $e$, **armarea** și **etrierii** (seturi suprapuse, „+ set” / „− set”).
-5. **Calculează** (F5) – în dreapta apare sumarul: încovoiere, forță tăietoare, etrieri, grindă de cuplare, mesaje. Erorile de date apar ca listă.
+1. **Conectează la ETABS** – combinațiile se completează (implicit înfășurătoarea care conține „SEISM” și combinația simplă care conține „GS”), geometria se citește (~1.5 s) și se pregătesc schițele tuturor etajelor.
+2. În **Schița etajului** alegi grinda: clic pe grinzile care o formează (manual) sau pe un lanț detectat (automat); **Caută eticheta** + Enter o găsește pe etajul curent.
+3. **Deschide grinda →** – se citesc din ETABS toate deschiderile de calcul ale lanțului (geometrie, DC, eforturi) și se deschide tabul grinzii. Dacă grinda e deja în proiect, se trece la tabul ei.
+4. În tabul grinzii:
+   - antetul: titlul („B28 + B48”), numărul de deschideri, lungimea, barele lanțului, avertizările; **Recitește din ETABS** (eforturile și geometria se actualizează, armarea rămâne), **Exportă schița…**, **Calculează toate deschiderile**;
+   - **Materiale și parametri**, comuni deschiderilor: beton, $f_{yk}$, $f_{yd}$, $\gamma_{Rd}$, acoperiri, $e$; bifa **armătura de pe reazemele interioare e comună** copiază armătura „dr” a unei deschideri în „st” a următoarei (și invers);
+   - **Ansamblu**: desenul armării întregii grinzi (deschiderile la abscisa lor, pereții traversați vizibili, barele de sus continue peste reazemele interioare) și tabelul cu rapoartele $M_{Rd}/M_{Ed}$, $V_{Rd,s}/V_{etr}$ pe deschideri;
+   - **D1 · B28**, **D2 · B48**, … – un sub-tab pe deschidere: formularul (geometrie, eforturi pe I / câmp / J cu stațiile, armare, etrieri) și, în dreapta, **Schița armării** și **Rezultate**. **Calculează deschiderea (F5)**.
+5. Valorile citite din ETABS au fundal albastru și sursa în tooltip; dacă modifici o valoare, marcajul dispare. Orice modificare invalidează rezultatul deschiderii (simbolul revine la ○).
+6. **Salvează** (Ctrl+S) – proiectul într-un fișier `*.grinzi`, vezi [proiect.md](proiect.md).
 
-Fără ETABS, toate câmpurile se pot completa manual.
+Fără ETABS: **Grindă → Grindă nouă, introdusă manual…** (Ctrl+M) – titlu, etaj, număr de deschideri, lungime.
 
-## Grindă continuă (schița etajului)
+## Schița armării
 
-Tabul din dreapta „Grindă continuă” – detalii în [grinzi_continue.md](grinzi_continue.md):
+![Deschiderea 1 a grinzii B28 + B48](armare_B28_D1.png)
 
-1. Schițele tuturor etajelor sunt pregătite la conectare; **Etaj** (sau săgețile, PgUp / PgDn) schimbă etajul instantaneu și e sincronizat cu etajul din formular. Grinzi cu etichete, stâlpi, pereți. Cursorul e cel obișnuit: clic pe (sau lângă) o grindă o alege; tragerea pe spațiul gol sau cu butonul din mijloc deplasează desenul; rotița = zoom. **Recitește geometria** după modificări în model.
-2. **Selecție manuală** – clic pe grinzile care formează grinda continuă (clic din nou o scoate). Programul verifică dacă sunt legate cap la cap (sub cel mult ±45°) și găsește reazemele. Grinzile despărțite de un perete (de exemplu B28 și B48 pe P) se leagă prin bara de peste perete, dacă peretele nu e mai lung decât **Perete traversat ≤** (implicit 3.00 m).
-3. **Detectare automată** – lanțurile continue apar colorate; clic pe o grindă alege tot lanțul ei. Trecând înapoi pe manual, selecția pornește din lanțul detectat (se poate corecta).
-4. **Aplică pe toate etajele** – salvează lanțul ales ca regulă pe etichete: pe orice etaj cu aceleași etichete se formează aceeași grindă continuă. La schimbarea etajului, lanțul ales rămâne ales (după etichete), dacă există și acolo. Lanțurile din reguli apar colorate și mai groase; **Șterge regula** o scoate. Regulile se salvează pe fișierul modelului.
-5. Tabelul arată deschiderile, cu reazemele și zonele rigide; **Citește deschiderea selectată în formular** (sau dublu clic) aduce deschiderea în formular, apoi **Calculează**.
-6. **Exportă schița…** – PNG sau SVG, cu selecția curentă.
+- elevația deschiderii: reazemele (stâlp, perete, grindă; asimetrice – spre deschidere și dincolo de nod), betonul, barele de jos ancorate în reazeme, barele de pe reazeme pe $L_0/3$ în deschidere, etrierii la pasul introdus;
+- secțiunile 1-1, 2-2, 3-3 la scara 2, cu barele pe rânduri și rezultatul verificării pe fiecare secțiune;
+- cote: lumina desenată $L_0$ și $L$ ax la ax;
+- **Exportă schița…** (Ctrl+E): PDF (A3 landscape, 300 dpi), PNG sau SVG, pe fundal alb indiferent de temă. Exportă ansamblul sau deschiderea afișată.
 
-![Schița etajului P](grinda_continua_P.png)
+Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu sunt calculate (vor veni cu motorul de armare automată).
+
+![Ansamblul B28 + B48](armare_B28_B48.png)
+
+## Tema
+
+**Vizualizare → Temă**: Automată (ca Windows), Deschisă, Închisă; Ctrl+T comută între deschisă și închisă. Se aplică întregii ferestre, schițelor etajelor și desenelor armării.
+
+![Tema închisă](interfata_inchisa.png)
+
+## Bare ignorate
+
+**Setări → Bare ignorate (dummy)…**: șabloane (ex. `dummy*`, `*rigid*`) potrivite cu secțiunea sau eticheta barei și lista secțiunilor grinzilor din model, de bifat. Barele ignorate nu se calculează și nu se pot alege, dar rămân legături în lanț (centurile de peste pereți). În schiță apar punctate. Implicit: `dummy*`.
+
+## Scurtături
+
+| | |
+|---|---|
+| Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | proiect nou / deschide / salvează / salvează ca |
+| Ctrl+M | grindă nouă introdusă manual |
+| F5 / Shift+F5 | calculează deschiderea afișată (sau toată grinda, din Ansamblu) / toate grinzile |
+| Ctrl+E | exportă schița |
+| Ctrl+W | închide tabul grinzii |
+| Ctrl+T | comută tema |
+| PgUp / PgDn | etajul următor / anterior în schița etajului |
 
 ## Ce se păstrează între sesiuni
 
-Prin `QSettings` (în registrul Windows, `beam_calculator/Grinzi`): combinațiile alese, clasa betonului, $f_{yk}$, $f_{yd}$, $\gamma_{Rd}$, acoperirile, $e$, limita peretelui traversat, regulile de grinzi continue (pe fișierul modelului) și poziția ferestrei.
+În proiect: tot ce ține de grinzi (vezi [proiect.md](proiect.md)), plus combinațiile, barele ignorate, limita peretelui și regulile de lanț.
 
-Implicit, la prima conectare: înfășurătoarea care conține „SEISM” și combinația simplă care conține „GS”.
+Prin `QSettings` (registrul Windows, `beam_calculator/Grinzi`): tema, combinațiile alese, barele ignorate implicite, materialele ultimei grinzi (implicite pentru grinzile noi), limita peretelui traversat, regulile de grinzi continue pe fișierul modelului, ultimul director de proiect și poziția ferestrei.
+
+## Module
+
+| Fișier | Conținut |
+|---|---|
+| `fereastra.py` | fereastra principală: bara de sus, lista proiectului, taburile, meniurile, legătura cu ETABS, salvarea |
+| `panou_lant.py`, `schita.py` | schița etajului și alegerea lanțului |
+| `tab_grinda.py` | tabul unei grinzi: antet, materiale, Ansamblu, sub-taburile deschiderilor |
+| `panou_deschidere.py` | formularul unei deschideri și panoul materialelor |
+| `armare_schita.py` | desenele armării (deschidere, ansamblu), vederea cu zoom și exportul PNG / SVG / PDF |
+| `rezultate.py` | sumarul HTML al calculului |
+| `dialoguri.py` | barele ignorate, grinda manuală |
+| `tema.py` | temele deschisă / închisă (paletă, foaie de stil, culorile desenelor) |
+| `widgeturi.py` | câmpuri comune, marcajul ETABS |
+
+Datele grinzilor sunt în `beam_calculator/proiect.py`, independent de interfață.
 
 ## Observații
 
 - Numerele folosesc punctul zecimal, ca ETABS.
-- Culorile se adaptează la tema Windows (deschisă / închisă).
-- Sumarul din dreapta e provizoriu; raportul complet este faza 3 (prelucrătorul de ieșire).
+- Sumarul din tabul Rezultate e provizoriu; raportul complet este faza 3 (prelucrătorul de ieșire).

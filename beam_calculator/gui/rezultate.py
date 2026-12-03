@@ -7,24 +7,31 @@ from html import escape
 from PySide6.QtWidgets import QTextBrowser
 
 from ..calcul import RezultatGrinda
+from .tema import tema
 
-VERDE, ROSU, PORTOCALIU = "#15803d", "#b91c1c", "#c2410c"
 NUME_SECTIUNI = {"jos": "jos (inferior)", "st": "st (reazem stânga)", "dr": "dr (reazem dreapta)"}
 
-STIL = """
+
+def _c() -> dict:
+    return tema().c
+
+
+def stil() -> str:
+    c = _c()
+    return f"""
 <style>
-  body { font-family: 'Segoe UI', sans-serif; font-size: 10pt; }
-  h3 { margin: 12px 0 4px 0; }
-  table { border-collapse: collapse; }
-  th { background: #e5e7eb; color: #111827; padding: 3px 8px; font-weight: 600; }
-  td { padding: 3px 8px; border-bottom: 1px solid #9ca3af; }
-  td.n { text-align: right; }
+  body {{ font-family: 'Segoe UI', sans-serif; font-size: 10pt; color: {c['text']}; }}
+  h3 {{ margin: 14px 0 4px 0; }}
+  table {{ border-collapse: collapse; }}
+  th {{ background: {c['suprafata2']}; color: {c['text']}; padding: 4px 9px; font-weight: 600; }}
+  td {{ padding: 3px 9px; border-bottom: 1px solid {c['bordura']}; }}
+  td.n {{ text-align: right; }}
 </style>
 """
 
 
 def _stare(ok: bool, text_ok: str = "OK", text_nu: str = "NU") -> str:
-    return f"<b style='color:{VERDE if ok else ROSU}'>{text_ok if ok else text_nu}</b>"
+    return f"<b style='color:{_c()['ok'] if ok else _c()['eroare']}'>{text_ok if ok else text_nu}</b>"
 
 
 def _tabel(antet: list[str], randuri: list[list[str]]) -> str:
@@ -38,12 +45,13 @@ def _tabel(antet: list[str], randuri: list[list[str]]) -> str:
 
 def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
     f, cup = r.forte_taietoare, r.cuplare
+    c = _c()
     if r.ok:
-        banner = f"<p style='font-size:13pt; color:{VERDE}'><b>✔ Toate verificările sunt îndeplinite</b></p>"
+        banner = f"<p style='font-size:13pt; color:{c['ok']}'><b>✔ Toate verificările sunt îndeplinite</b></p>"
     else:
-        banner = f"<p style='font-size:13pt; color:{ROSU}'><b>✘ Există verificări neîndeplinite</b></p>"
+        banner = f"<p style='font-size:13pt; color:{c['eroare']}'><b>✘ Există verificări neîndeplinite</b></p>"
     if cup.activa:
-        banner += f"<p style='color:{PORTOCALIU}'><b>⚠ Posibilă grindă de cuplare</b> (pasul 14)</p>"
+        banner += f"<p style='color:{c['atentie']}'><b>⚠ Posibilă grindă de cuplare</b> (pasul 14)</p>"
 
     titlu = f"<h2 style='margin:0'>{escape(r.date.nume or 'Grindă')}</h2>"
     general = (
@@ -98,7 +106,7 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
     lista = "".join(f"<li>{escape(m)}</li>" for m in mesaje)
 
     return (
-        STIL + titlu + banner + general
+        stil() + titlu + banner + general
         + "<h3>Încovoiere (pașii 1–7)</h3>" + incovoiere + completare
         + "<h3>Forță tăietoare la capete (pașii 8–10)</h3>" + capete
         + "<h3>Etrieri (pașii 11–13)</h3>" + etrieri
@@ -109,20 +117,33 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
 
 def html_erori(erori: list[str]) -> str:
     lista = "".join(f"<li>{escape(e)}</li>" for e in erori)
-    return f"{STIL}<p style='font-size:13pt; color:{ROSU}'><b>Datele nu pot fi calculate</b></p><ul>{lista}</ul>"
+    return f"{stil()}<p style='font-size:13pt; color:{_c()['eroare']}'><b>Datele nu pot fi calculate</b></p><ul>{lista}</ul>"
 
 
 class PanouRezultate(QTextBrowser):
+    """Sumarul calculului; se redesenează la schimbarea temei."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setOpenLinks(False)
+        self._ultimul = ("gol", None)
+        tema().schimbata.connect(self._reafiseaza)
         self.goleste()
 
-    def goleste(self) -> None:
-        self.setHtml(f"{STIL}<p style='color:gray'>Completează datele și apasă <b>Calculează</b>.</p>")
+    def _reafiseaza(self) -> None:
+        tip, date = self._ultimul
+        {"gol": lambda _: self.goleste(), "rez": lambda d: self.afiseaza(*d), "err": self.afiseaza_erori,
+         "vechi": lambda _: self.goleste(vechi=True)}[tip](date)
+
+    def goleste(self, vechi: bool = False) -> None:
+        self._ultimul = ("vechi" if vechi else "gol", None)
+        text = ("Datele s-au modificat după ultimul calcul." if vechi else "Completează datele și apasă")
+        self.setHtml(f"{stil()}<p style='color:{_c()['estompat']}'>{text} <b>Calculează</b> (F5).</p>")
 
     def afiseaza(self, r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> None:
+        self._ultimul = ("rez", (r, list(avertizari_etabs)))
         self.setHtml(html_rezultat(r, avertizari_etabs))
 
     def afiseaza_erori(self, erori: list[str]) -> None:
+        self._ultimul = ("err", list(erori))
         self.setHtml(html_erori(erori))
