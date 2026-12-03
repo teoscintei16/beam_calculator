@@ -16,6 +16,18 @@
 
 Fără ETABS, toate câmpurile se pot completa manual.
 
+## Grindă continuă (schița etajului)
+
+Tabul din dreapta „Grindă continuă” – detalii în [grinzi_continue.md](grinzi_continue.md):
+
+1. **Încarcă schița etajului** – citește geometria modelului (o dată pe conexiune, ~11 s pe modelul de test) și desenează etajul ales: grinzi cu etichete, stâlpi, pereți. Rotița = zoom, tragerea = deplasare.
+2. **Selecție manuală** – clic pe grinzile care formează grinda continuă (clic din nou o scoate). Programul verifică dacă sunt coliniare și legate cap la cap și găsește reazemele.
+3. **Detectare automată** – lanțurile continue apar colorate; clic pe o grindă alege tot lanțul ei. Trecând înapoi pe manual, selecția pornește din lanțul detectat (se poate corecta).
+4. Tabelul arată deschiderile, cu reazemele și zonele rigide; **Citește deschiderea selectată în formular** (sau dublu clic) aduce deschiderea în formular, apoi **Calculează**.
+5. **Exportă schița…** – PNG sau SVG, cu selecția curentă.
+
+![Schița etajului P](grinda_continua_P.png)
+
 ## Ce se păstrează între sesiuni
 
 Prin `QSettings` (în registrul Windows, `beam_calculator/Grinzi`): combinațiile alese, clasa betonului, $f_{yk}$, $f_{yd}$, $\gamma_{Rd}$, acoperirile, $e$ și poziția ferestrei.
