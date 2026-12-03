@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from contextlib import contextmanager
 
 from PySide6.QtCore import QSettings, Qt
@@ -51,8 +53,12 @@ class FereastraPrincipala(QMainWindow):
         i.cb_etaj.currentTextChanged.connect(self.schimba_etaj)
         i.btn_citire.clicked.connect(self.citeste)
         i.btn_calcul.clicked.connect(lambda: self.calculeaza())
-        self.lant.cere_model.connect(self.incarca_schita)
+        self.lant.cere_model.connect(lambda: self.incarca_schita(recitire=True))
         self.lant.citeste_deschidere.connect(self.citeste_deschidere)
+        self.lant.etaj_schimbat.connect(self._etaj_din_schita)
+        self.lant.reguli_schimbate.connect(self._salveaza_reguli)
+        self.lant.perete_schimbat.connect(lambda v: self.setari.setValue("lant/perete_max", v))
+        self.lant.sb_perete.setValue(float(self.setari.value("lant/perete_max", lanturi.PERETE_TRAVERSAT_MAX)))
         calcul = QAction("Calculează", self)
         calcul.setShortcut(QKeySequence("F5"))
         calcul.triggered.connect(self.calculeaza)
@@ -81,6 +87,7 @@ class FereastraPrincipala(QMainWindow):
 
     def conecteaza(self, sap=None) -> None:
         """Se atașează la ETABS-ul deschis (`sap` permite testarea fără ETABS)."""
+        conectat = False
         with self._lucru_etabs("Conectarea la ETABS a eșuat"):
             if sap is None:
                 from ..etabs.conexiune import ataseaza
@@ -94,11 +101,14 @@ class FereastraPrincipala(QMainWindow):
             )
             self.schimba_etaj(self.intrari.cb_etaj.currentText())
             self.statusBar().showMessage(f"ETABS: conectat la {model.fisier}")
+            conectat = True
+        if conectat:
+            self.incarca_schita(tacut=True)
 
     def schimba_etaj(self, etaj: str) -> None:
         if self.sap is None or not etaj:
             return
-        if self.model_lanturi is not None:
+        if self.model_lanturi is not None and etaj != self.lant.etaj:
             self.lant.seteaza_etaj(etaj)
         with self._lucru_etabs("Lista grinzilor nu a putut fi citită"):
             self.intrari.seteaza_grinzi(grinzi_pe_etaj(self.sap, etaj))
@@ -114,18 +124,54 @@ class FereastraPrincipala(QMainWindow):
             self.rezultate.goleste()
             self.statusBar().showMessage(f"ETABS: citit {eticheta} / {etaj}")
 
-    def incarca_schita(self) -> None:
-        """Citește geometria modelului (o dată pe conexiune) și desenează etajul ales."""
+    def incarca_schita(self, recitire: bool = False, tacut: bool = False) -> None:
+        """Citește geometria modelului (~1 s, o dată pe conexiune) și pregătește schițele tuturor etajelor.
+        `tacut`: la conectare, o eroare apare în panou, nu într-o fereastră de dialog."""
         if self.sap is None:
             QMessageBox.information(self, "ETABS", "Conectează-te întâi la ETABS.")
             return
+        if tacut:
+            try:
+                self._incarca_schita(recitire)
+            except Exception as e:  # noqa: BLE001 – geometria e opțională pentru grinzile simple
+                self.lant.lbl_info.setText(f"<span style='color:#b91c1c'>Geometria nu a putut fi citită: {e}</span>"
+                                           " – încearcă „Recitește geometria”.")
+                self.lant.btn_incarca.setEnabled(True)
+            return
         with self._lucru_etabs("Citirea geometriei modelului a eșuat"):
-            if self.model_lanturi is None:
+            self._incarca_schita(recitire)
+
+    def _incarca_schita(self, recitire: bool) -> None:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            if self.model_lanturi is None or recitire:
                 self.statusBar().showMessage("ETABS: se citește geometria modelului…")
                 QApplication.processEvents()
                 self.model_lanturi = lanturi.citeste_model_lanturi(self.sap)
-            self.lant.seteaza_model(self.model_lanturi, self.intrari.cb_etaj.currentText())
-            self.statusBar().showMessage(f"ETABS: schița etajului {self.intrari.cb_etaj.currentText()}")
+            self.lant.seteaza_model(self.model_lanturi, self.intrari.cb_etaj.currentText(), self._reguli())
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.statusBar().showMessage(
+            f"ETABS: geometria citită, {len(self.lant.scene)} etaje în schiță"
+            + (f", {len(self.lant.reguli)} reguli de grinzi continue" if self.lant.reguli else "")
+        )
+
+    def _etaj_din_schita(self, etaj: str) -> None:
+        if self.intrari.cb_etaj.findText(etaj) >= 0:
+            self.intrari.cb_etaj.setCurrentText(etaj)
+
+    def _cheie_reguli(self) -> str:
+        fisier = (self.model_lanturi.fisier if self.model_lanturi else "").lower()
+        return "reguli_lanturi/" + hashlib.md5(fisier.encode("utf-8")).hexdigest()[:16]
+
+    def _reguli(self) -> list[list[str]]:
+        try:
+            return json.loads(str(self.setari.value(self._cheie_reguli(), "[]")))
+        except (ValueError, TypeError):
+            return []
+
+    def _salveaza_reguli(self, reguli: list) -> None:
+        self.setari.setValue(self._cheie_reguli(), json.dumps(reguli, ensure_ascii=False))
 
     def citeste_deschidere(self, lant, index: int) -> None:
         i = self.intrari

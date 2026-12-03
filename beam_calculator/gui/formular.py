@@ -243,8 +243,8 @@ class PanouIntrari(QWidget):
         self.lbl_model.setToolTip(model.fisier)
         simple = [c for c in model.combinatii if c not in model.infasuratori]
         for cb, lista, ales in (
-            (self.cb_seism, model.infasuratori or model.combinatii,
-             seism or _primul(model.infasuratori, "SEISM")),
+            (self.cb_seism, model.combinatii,  # toate combinațiile; implicit o înfășurătoare seismică
+             seism or _primul(model.infasuratori or model.combinatii, "SEISM")),
             (self.cb_grav, model.combinatii, grav or _primul(simple, "GS")),
         ):
             cb.clear()

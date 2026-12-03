@@ -32,26 +32,22 @@ def build_area_elements(table, cache: dict) -> pd.DataFrame:
 
 
 def build_walls(table, cache: dict) -> dict[str, WallInfo]:
-    """Peretii (arii cu proprietate de tip Wall): grosime, directie in plan, poligon dreptunghic in plan si nodurile-obiect."""
+    """Peretii (arii cu proprietate de tip Wall): grosime, directie in plan, poligon dreptunghic in plan si nodurile-obiect.
+
+    Varfurile se iau din tabelele de obiecte ("Wall Object Connectivity" + "Point Object Connectivity", ~0.3 s);
+    daca lipsesc, din reteaua de elemente finite ("Objects and Elements", ~9 s pe un model mare)."""
     if "walls" in cache:
         return cache["walls"]
     sp, sec = table("Area Assignments - Section Properties"), table("Area Section Property Definitions - Summary")
-    e = build_area_elements(table, cache)
     walls: dict[str, WallInfo] = {}
-    if sp.empty or e.empty:
-        cache["walls"] = walls
+    cache["walls"] = walls
+    if sp.empty:
         return walls
     thick = {str(r["Name"]): float(r["TotalThick"]) for _, r in sec.iterrows()} if not sec.empty else {}
     w = sp[sp["PropType"].astype(str) == "Wall"]
     meta = {sname(r["UniqueName"]): r for _, r in w.iterrows()}
-    ew = e[e["ObjName"].isin(meta)]
-    xs = np.stack([ew[f"X{k}"].to_numpy() for k in range(1, 5)], axis=1)
-    ys = np.stack([ew[f"Y{k}"].to_numpy() for k in range(1, 5)], axis=1)
-    zs = np.stack([ew[f"Z{k}"].to_numpy() for k in range(1, 5)], axis=1)
-    js = ew[["J1", "J2", "J3", "J4"]].to_numpy(dtype=object)
-    idx = ew.groupby("ObjName", sort=False).indices
-    for name, rows in idx.items():
-        x, y, z = xs[rows].ravel(), ys[rows].ravel(), zs[rows].ravel()
+    puncte = _varfuri_obiecte(table, meta) or _varfuri_retea(table, cache, meta)
+    for name, (x, y, z, names) in puncte.items():
         ok = ~np.isnan(x)
         x, y, z = x[ok], y[ok], z[ok]
         if len(x) < 3:
@@ -71,9 +67,45 @@ def build_walls(table, cache: dict) -> dict[str, WallInfo]:
         p1 = c + d * tmax
         poly = [(float(p0[0]), float(p0[1]), zmin), (float(p1[0]), float(p1[1]), zmin),
                 (float(p1[0]), float(p1[1]), zmax), (float(p0[0]), float(p0[1]), zmax)]
-        names = sorted({str(j) for j in js[rows].ravel() if isinstance(j, str) and j != "nan" and not j.startswith("~")})
         r = meta[name]
         walls[name] = WallInfo(name, thick.get(str(r["SectProp"]), 0.0), (float(d[0]), float(d[1])), poly, names, zmin, zmax,
                                str(r["Label"]), str(r["Story"]))
-    cache["walls"] = walls
     return walls
+
+
+def _varfuri_obiecte(table, meta) -> dict:
+    """{perete: (x, y, z, nume_puncte)} din tabelele de obiecte; {} daca tabelele lipsesc."""
+    wc, pc = table("Wall Object Connectivity"), table("Point Object Connectivity")
+    if wc.empty or pc.empty or "UniqueName" not in wc.columns:
+        return {}
+    xyz = {sname(r["UniqueName"]): (float(r["X"]), float(r["Y"]), float(r["Z"])) for _, r in pc.iterrows()}
+    cols = [c for c in wc.columns if str(c).startswith("UniquePt")]
+    out = {}
+    for _, r in wc.iterrows():
+        name = sname(r["UniqueName"])
+        if name not in meta:
+            continue
+        names = [sname(r[c]) for c in cols if str(r[c]) not in ("", "nan")]
+        names = [n for n in names if n in xyz]
+        if not names:
+            continue
+        a = np.array([xyz[n] for n in names], dtype=float)
+        out[name] = (a[:, 0], a[:, 1], a[:, 2], sorted(set(names)))
+    return out
+
+
+def _varfuri_retea(table, cache, meta) -> dict:
+    """{perete: (x, y, z, nume_noduri)} din reteaua de elemente finite (varianta lenta)."""
+    e = build_area_elements(table, cache)
+    if e.empty:
+        return {}
+    ew = e[e["ObjName"].isin(meta)]
+    xs = np.stack([ew[f"X{k}"].to_numpy() for k in range(1, 5)], axis=1)
+    ys = np.stack([ew[f"Y{k}"].to_numpy() for k in range(1, 5)], axis=1)
+    zs = np.stack([ew[f"Z{k}"].to_numpy() for k in range(1, 5)], axis=1)
+    js = ew[["J1", "J2", "J3", "J4"]].to_numpy(dtype=object)
+    out = {}
+    for name, rows in ew.groupby("ObjName", sort=False).indices.items():
+        names = sorted({str(j) for j in js[rows].ravel() if isinstance(j, str) and j != "nan" and not j.startswith("~")})
+        out[name] = (xs[rows].ravel(), ys[rows].ravel(), zs[rows].ravel(), names)
+    return out

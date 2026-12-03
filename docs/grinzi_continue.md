@@ -10,8 +10,9 @@
 
 Copiată din [etabs-beam-extract](https://github.com/teoscintei16/etabs-beam-extract), commit `04e880f`. Conform convenției proiectelor, codul comun se copiază ca fiecare proiect să funcționeze separat. Ce s-a schimbat față de sursă e listat în `beam_calculator/etabs/continuitate/__init__.py`.
 
-- Geometria se citește din tabele ETABS (`GetAllFrames` + tabele în bloc): **~11 s** pe modelul de test (2145 bare, 1297 pereți). Detecția propriu-zisă durează 0.1 s. Interfața citește geometria o singură dată pe conexiune.
-- Lanț = bare coliniare (±10°) legate în noduri, fără articulații; continuitatea nu se întrerupe la schimbarea secțiunii. Porțiunile peste pereți lungi (> 0.80 m) nu au continuitate.
+- Geometria se citește din tabele ETABS (`GetAllFrames` + tabele în bloc): **~1 s** pe modelul de test (2145 bare, 1297 pereți). Pereții se iau din tabelele de obiecte („Wall Object Connectivity” + „Point Object Connectivity”), nu din rețeaua de elemente finite (164 000 de elemente, ~9 s); pe modelul de test lanțurile rezultate sunt identice (520). Detecția propriu-zisă durează 0.1 s.
+- Lanț = bare legate în noduri, fără articulații, sub un unghi de **cel mult ±45°** (regula de aur: peste 45° nu sunt niciodată continue; sub 45° se acceptă clădirile curbe). La un nod cu mai multe bare se leagă perechea cea mai coliniară. Continuitatea nu se întrerupe la schimbarea secțiunii.
+- **Pereți**: un perete în planul grinzii mai lung de 0.80 m e reazem de tip perete, iar porțiunea de grindă de peste el e zonă rigidă, nu deschidere. Între două grinzi, un perete de cel mult **3.00 m** (reglabil în interfață, „Perete traversat ≤”) **nu rupe continuitatea**: armarea trece prin perete (de exemplu B28 + B47 „dummy40” + B48 pe P, perete de 1.80 m). Un perete mai lung desparte grinzile. Porțiunile de grindă de la capete aflate în întregime peste un perete lung rămân în afara lanțului. Pe lanțurile curbe, zonele de perete se calculează pe fiecare porțiune dreaptă (±10°).
 - Reazeme: stâlp, perete, stâlp + perete, reazem, grindă (grinda care se termină pe altă grindă de înălțime mai mare / egală). Deschiderile sunt între reazeme, axă la axă; console la capete fără reazem.
 - Zona rigidă din detecție: jumătate din dimensiunea stâlpului paralelă cu grinda; porțiunea peste perete.
 
@@ -21,7 +22,11 @@ Copiată din [etabs-beam-extract](https://github.com/teoscintei16/etabs-beam-ext
 
 ## 2. Lanț manual
 
-`lant_din_bare(ml, bare)`: barele alese de utilizator, în orice ordine, trebuie să fie grinzi coliniare, legate cap la cap, pe același etaj; altfel eroare cu grupurile găsite. Reazemele se determină față de tot modelul, ca la detecția automată. Sensul lanțului este același ca la detecție (de la x, y mic la mare), deci un lanț manual identic are același id.
+`lant_din_bare(ml, bare)`: barele alese de utilizator, în orice ordine, trebuie să fie grinzi legate cap la cap (sub cel mult ±45°), pe același etaj; altfel eroare cu grupurile găsite. Două grinzi despărțite de un perete se leagă automat prin bara de peste perete (grindă sau centură „dummy”), dacă peretele nu depășește limita; altfel eroare cu lungimea peretelui. Reazemele se determină față de tot modelul, ca la detecția automată. Sensul lanțului este același ca la detecție (de la x, y mic la mare), deci un lanț manual identic are același id.
+
+### Reguli pe etichete
+
+Etichetele se păstrează de la un etaj la altul (numele unice diferă). Un lanț stabilit pe un etaj se poate salva ca **regulă** (etichetele alese, de exemplu `B28, B48`): pe orice etaj unde există aceleași etichete și formează o grindă continuă, lanțul se compune la fel (`lant_din_etichete`, `etaje_regula`). `lanturi_etaj(ml, etaj, reguli)` dă întâi lanțurile din reguli, apoi pe cele detectate care nu le folosesc barele. Interfața salvează regulile pe fișierul modelului.
 
 ## 3. Eforturi pe deschidere
 
@@ -43,4 +48,4 @@ Verificat: pentru grinzi cu o singură bară (B9 / P, B57 / P) rezultatul e iden
 
 - Redistribuirea momentelor pe reazeme și armarea cu continuitate folosesc lanțurile (`Chain.spans`, `Chain.supports`).
 - CLI-ul pentru AI (ramura `feature/cli-ai`): comenzi pentru lanțuri și export al schiței.
-- Citirea geometriei (~11 s) blochează interfața; se poate muta pe un fir separat dacă devine supărătoare.
+- **Corecția axelor stâlpului** trebuie dusă și în etabs-beam-extract.

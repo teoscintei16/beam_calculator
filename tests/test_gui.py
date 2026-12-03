@@ -64,6 +64,11 @@ def test_flux_complet_E8(fereastra):
     f, i = fereastra, fereastra.intrari
     f.conecteaza(SapSimulat())
     assert f.sap is not None and i.cb_etaj.currentText() == "Story3"
+    # toate combinațiile la seism (alegere liberă), implicit înfășurătoarea
+    assert [i.cb_seism.itemText(k) for k in range(i.cb_seism.count())] == ["ENVE", "GS", "ULS"]
+    assert i.cb_seism.currentText() == "ENVE" and i.cb_grav.currentText() == "GS"
+    # simulatorul nu are tabele de geometrie: schița arată eroarea, fără fereastră de dialog
+    assert "Geometria nu a putut fi citită" in f.lant.lbl_info.text()
     assert [i.cb_grinda.itemText(k) for k in range(i.cb_grinda.count())] == ["B2", "B10", "B12"]
     i.cb_grinda.setCurrentText("B12")
     f.citeste()

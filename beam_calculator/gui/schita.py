@@ -136,8 +136,9 @@ class ScenaEtaj(QGraphicsScene):
 
     # ------------------------------------------------------------ colorare
 
-    def coloreaza_lanturi(self, lanturi: list[Chain] | None) -> None:
-        """Lanțurile continue în culori diferite, cele cu o deschidere în gri; None = tot gri."""
+    def coloreaza_lanturi(self, lanturi: list[Chain] | None, reguli: set[str] = frozenset()) -> None:
+        """Lanțurile continue în culori diferite, cele cu o deschidere în gri; None = tot gri.
+        Lanțurile din reguli (id-urile din `reguli`) sunt desenate mai groase."""
         for b in self.bare.values():
             b.coloreaza(CULOARE_GRINDA)
         if not lanturi:
@@ -145,12 +146,12 @@ class ScenaEtaj(QGraphicsScene):
         k = 0
         for c in lanturi:
             culoare = CULOARE_GRINDA
-            if len(c.spans) > 1:
+            if len(c.spans) > 1 or c.id in reguli:
                 culoare = CULORI_LANTURI[k % len(CULORI_LANTURI)]
                 k += 1
             for m in c.members:
                 if m.frame in self.bare:
-                    self.bare[m.frame].coloreaza(culoare)
+                    self.bare[m.frame].coloreaza(culoare, GROSIME + 1.5 if c.id in reguli else GROSIME)
 
     def evidentiaza(self, bare: list[str], lant: Chain | None = None) -> None:
         """Barele selectate îngroșate în albastru; reazemele lanțului marcate cu cercuri."""
@@ -177,22 +178,37 @@ class ScenaEtaj(QGraphicsScene):
 
 
 class SchitaEtaj(QGraphicsView):
-    """Vederea interactivă. Emite `clic_bara(nume)` la clic pe o grindă."""
+    """Vederea interactivă, cu cursorul obișnuit. Clic stânga pe (sau lângă) o grindă o alege și emite
+    `clic_bara(nume)`; tragerea pe spațiul gol sau cu butonul din mijloc deplasează desenul; rotița face zoom."""
 
     clic_bara = Signal(str)
+    PIXELI_CLIC = 10  # o grindă se alege și cu clic la câțiva pixeli de linie
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setBackgroundBrush(QBrush(QColor("#f9fafb")))
+        self.setMouseTracking(True)
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         self.scena: ScenaEtaj | None = None
+        self._vederi: dict[int, object] = {}  # transformarea și poziția fiecărei scene (la revenirea pe etaj)
+        self._deplasare = None
 
     def afiseaza(self, scena: ScenaEtaj) -> None:
+        if self.scena is not None:
+            self._vederi[id(self.scena)] = (self.transform(), self.horizontalScrollBar().value(),
+                                            self.verticalScrollBar().value())
         self.scena = scena
         self.setScene(scena)
-        self.potriveste()
+        vedere = self._vederi.get(id(scena))
+        if vedere is None:
+            self.potriveste()
+        else:
+            self.setTransform(vedere[0])
+            self.horizontalScrollBar().setValue(vedere[1])
+            self.verticalScrollBar().setValue(vedere[2])
 
     def potriveste(self) -> None:
         if self.scena:
@@ -202,14 +218,59 @@ class SchitaEtaj(QGraphicsView):
         f = 1.2 if ev.angleDelta().y() > 0 else 1 / 1.2
         self.scale(f, f)
 
+    def bara_la(self, poz) -> "BaraSchita | None":
+        """Grinda cea mai apropiată de punctul din vedere, la cel mult PIXELI_CLIC pixeli."""
+        if self.scena is None or not self.scena.bare:
+            return None
+        p = self.mapToScene(poz)
+        t = self.transform()
+        tol = self.PIXELI_CLIC / max(math.hypot(t.m11(), t.m12()), 1e-9)
+        best, dist = None, tol
+        for b in self.scena.bare.values():
+            d = _distanta(p, b.line().p1(), b.line().p2())
+            if d <= dist:
+                best, dist = b, d
+        return best
+
     def mousePressEvent(self, ev) -> None:
+        poz = ev.position().toPoint()
         if ev.button() == Qt.MouseButton.LeftButton:
-            item = next((i for i in self.items(ev.position().toPoint()) if isinstance(i, BaraSchita)), None)
-            if item is not None:
-                self.clic_bara.emit(item.nume)
+            bara = self.bara_la(poz)
+            if bara is not None:
+                self.clic_bara.emit(bara.nume)
                 ev.accept()
                 return
+        if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+            self._deplasare = (poz, self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            ev.accept()
+            return
         super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:
+        poz = ev.position().toPoint()
+        if self._deplasare is not None:
+            p0, h, v = self._deplasare
+            self.horizontalScrollBar().setValue(h - (poz.x() - p0.x()))
+            self.verticalScrollBar().setValue(v - (poz.y() - p0.y()))
+            return
+        peste = self.bara_la(poz) is not None
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if peste else Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:
+        if self._deplasare is not None:
+            self._deplasare = None
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        super().mouseReleaseEvent(ev)
+
+
+def _distanta(p: QPointF, a: QPointF, b: QPointF) -> float:
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / L2))
+    return math.hypot(p.x() - a.x() - t * dx, p.y() - a.y() - t * dy)
 
 
 def exporta_schita(

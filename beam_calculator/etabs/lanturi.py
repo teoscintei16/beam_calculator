@@ -26,10 +26,12 @@ from .continuitate.continuity import (
     ChainMember,
     Span,
     Support,
+    _belt_on_wall,
     _build_member_chains,
     _make_chain,
     _pair_at_nodes,
     _seq_ends,
+    _split_on_wall,
     build_all,
 )
 from .continuitate.geometry import end_on_beam_hits
@@ -38,6 +40,14 @@ from .furnizor import DateEtabs, SetariEtabs, _eforturi_statii, _verifica_combin
 from ..date_intrare import ClasaDuctilitate
 
 TOLERANTA_ZONA = 0.01  # m, diferență semnalată între zona rigidă ETABS și cea din detecție
+UNGHI_MAX = 45.0  # grade: două bare care se întâlnesc sub un unghi mai mare nu sunt niciodată continue
+PERETE_TRAVERSAT_MAX = 3.0  # m: un perete mai lung între două grinzi le desparte (armarea nu mai trece)
+
+
+def toleranta(perete_max: float = PERETE_TRAVERSAT_MAX) -> Tolerances:
+    """Toleranțele detecției pentru calculul grinzilor: coliniaritate până la ±45° (clădiri curbe),
+    continuitate peste pereții de cel mult `perete_max` m dintre două grinzi."""
+    return Tolerances(angle_deg=UNGHI_MAX, wall_max_cross=perete_max)
 
 TIPURI_REAZEM = {
     "column": "stâlp", "wall": "perete", "column+wall": "stâlp + perete", "restraint": "reazem",
@@ -51,11 +61,23 @@ class ModelLanturi:
 
     model: ModelData
     fisier: str = ""
-    toleranta: Tolerances = field(default_factory=Tolerances)
+    toleranta: Tolerances = field(default_factory=toleranta)
     _detectate: list[Chain] | None = None
+    _context: tuple | None = None
+    _dupa_eticheta: dict | None = None
+
+    def schimba_perete_max(self, perete_max: float) -> None:
+        """Altă limită pentru pereții traversați: detecția se reface la următoarea cerere."""
+        self.toleranta = replace(self.toleranta, wall_max_cross=perete_max)
+        self._detectate = None
 
     def etaje_cu_grinzi(self) -> list[str]:
-        return sorted({self.model.frames[b].story for b in self.model.beam_names})
+        """Etajele cu grinzi, de sus în jos (ca în ETABS)."""
+        cota: dict[str, float] = {}
+        for b in self.model.beam_names:
+            f = self.model.frames[b]
+            cota[f.story] = max(cota.get(f.story, -1e9), f.start[2], f.end[2])
+        return sorted(cota, key=lambda e: -cota[e])
 
     def eticheta(self, bara: str) -> str:
         return self.model.frames[bara].label
@@ -63,9 +85,17 @@ class ModelLanturi:
     def etichete(self, lant: Chain) -> list[str]:
         return [self.eticheta(m.frame) for m in lant.members]
 
+    def bara(self, eticheta: str, etaj: str) -> str | None:
+        """Numele unic ETABS al grinzii cu eticheta dată pe etaj (eticheta + etaj identifică grinda, D5)."""
+        if self._dupa_eticheta is None:
+            md = self.model
+            self._dupa_eticheta = {(md.frames[b].label, md.frames[b].story): b
+                                   for b in (*md.belt_names, *md.beam_names)}
+        return self._dupa_eticheta.get((eticheta, etaj))
 
-def citeste_model_lanturi(sap, toleranta: Tolerances | None = None) -> ModelLanturi:
-    tol = toleranta or Tolerances()
+
+def citeste_model_lanturi(sap, tol: Tolerances | None = None) -> ModelLanturi:
+    tol = tol or toleranta()
     sesiune = EtabsSession(sap)
     return ModelLanturi(_read(sesiune, tol), str(sap.GetModelFilename()), tol)
 
@@ -80,8 +110,10 @@ def detecteaza(ml: ModelLanturi, etaj: str | None = None) -> list[Chain]:
 def lant_din_bare(ml: ModelLanturi, bare: list[str]) -> Chain:
     """Lanțul format din barele alese de utilizator (nume unice ETABS, în orice ordine).
 
-    Barele trebuie să fie grinzi coliniare legate cap la cap. Reazemele se determină față de tot
-    modelul (stâlpi, pereți, grinzile care trec prin noduri), ca la detecția automată."""
+    Barele trebuie să fie grinzi legate cap la cap, sub un unghi de cel mult ±45°. Două grinzi
+    despărțite de un perete se leagă prin bara de peste perete (grindă sau centură „dummy”), adăugată
+    automat, dacă peretele nu e mai lung decât limita (`toleranta.wall_max_cross`). Reazemele se
+    determină față de tot modelul (stâlpi, pereți, grinzile care trec prin noduri), ca la detecție."""
     md, tol = ml.model, ml.toleranta
     necunoscute = [b for b in bare if b not in md.beam_names]
     if necunoscute:
@@ -89,33 +121,117 @@ def lant_din_bare(ml: ModelLanturi, bare: list[str]) -> Chain:
     if len({md.frames[b].story for b in bare}) > 1:
         raise EtabsError("Grinzile selectate sunt pe etaje diferite.")
 
-    _, pereche = _pair_at_nodes(md, list(bare), tol)
-    secvente, bucle = _build_member_chains(list(bare), pereche)
+    alese = list(dict.fromkeys(bare))
+    toate = alese + _punti_peste_pereti(ml, alese)
+    _, pereche = _pair_at_nodes(md, toate, tol)
+    secvente, bucle = _build_member_chains(toate, pereche)
     if bucle:
         raise EtabsError("Grinzile selectate formează o buclă închisă.")
+    secvente = [_fara_punti_la_capete(s, set(alese)) for s in secvente]
+    secvente = [s for s in secvente if s]
     if len(secvente) != 1:
         grupuri = [" + ".join(ml.eticheta(b) for b, _ in s) for s in secvente]
         raise EtabsError(
-            "Grinzile selectate nu formează o singură grindă continuă (coliniară, legată cap la cap): "
-            + " | ".join(grupuri)
+            "Grinzile selectate nu formează o singură grindă continuă (legate cap la cap, sau printr-un perete, "
+            f"sub un unghi de cel mult ±{tol.angle_deg:g}°): " + " | ".join(grupuri)
         )
     seq = secvente[0]
     p0, p1 = _seq_ends(md, seq)
     if (round(p0[0], 3), round(p0[1], 3)) > (round(p1[0], 3), round(p1[1], 3)):
         seq = [(b, not inv) for b, inv in reversed(seq)]  # același sens ca detecția automată
 
-    toate = md.beam_names
-    incident, partener = _pair_at_nodes(md, toate, tol)
-    tee: dict[str, list[str]] = defaultdict(list)
-    for _f, p, g in end_on_beam_hits(md, toate):
-        tee[p].append(g)
-    lant = _make_chain(md, seq, incident, partener, tol, "beam", True, frozenset(), tee, None)
+    portiuni, pe_perete = _split_on_wall(md, seq, tol)
+    if len(portiuni) != 1:
+        lung = max((p.wall_length for p in pe_perete), default=0.0)
+        raise EtabsError(
+            f"Grinzile sunt despărțite de un perete de {lung:.2f} m, mai lung decât limita de "
+            f"{tol.wall_max_cross:.2f} m peste care se consideră că armarea trece: nu formează o grindă continuă."
+        )
+    seq, fortate = portiuni[0]
+    lipsa = [b for b in alese if b not in {x for x, _ in seq}]
+    if lipsa:
+        raise EtabsError(f"Grinzile {', '.join(ml.eticheta(b) for b in lipsa)} sunt în întregime peste un perete.")
+
+    incident, partener, tee, tee_centuri = _context(ml)
+    lant = _make_chain(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri)
     lant.id = "+".join(m.frame for m in lant.members)
     return lant
 
 
+def _context(ml: ModelLanturi):
+    """Perechile din noduri și grinzile traversate, pentru tot modelul (calculate o dată)."""
+    if ml._context is None or ml._context[0] is not ml.toleranta:
+        md, tol = ml.model, ml.toleranta
+        incident, partener = _pair_at_nodes(md, md.beam_names, tol)
+        tee: dict[str, list[str]] = defaultdict(list)
+        for _f, p, g in end_on_beam_hits(md, md.beam_names):
+            tee[p].append(g)
+        tee_centuri: dict[str, list[str]] = defaultdict(list)
+        if md.belt_names:
+            for _f, p, g in end_on_beam_hits(md, md.beam_names, targets=md.belt_names):
+                tee_centuri[p].append(g)
+        ml._context = (ml.toleranta, (incident, partener, tee, tee_centuri))
+    return ml._context[1]
+
+
+def _punti_peste_pereti(ml: ModelLanturi, alese: list[str]) -> list[str]:
+    """Barele de peste pereți (grinzi sau centuri) legate de capetele barelor alese, din aproape în aproape."""
+    md, tol = ml.model, ml.toleranta
+    etaj = md.frames[alese[0]].story
+    candidati = [b for b in (*md.beam_names, *md.belt_names)
+                 if b not in alese and md.frames[b].story == etaj]
+    noduri = {p for b in alese for p in (md.frames[b].p1, md.frames[b].p2)}
+    punti: list[str] = []
+    gasit = True
+    while gasit:
+        gasit = False
+        for b in candidati:
+            f = md.frames[b]
+            if b in punti or not ({f.p1, f.p2} & noduri) or not _belt_on_wall(md, b, tol):
+                continue
+            punti.append(b)
+            noduri |= {f.p1, f.p2}
+            gasit = True
+    return punti
+
+
+def _fara_punti_la_capete(seq, alese: set[str]):
+    """Scoate punțile de la capetele secvenței (rămân doar cele dintre două bare alese)."""
+    idx = [i for i, (b, _) in enumerate(seq) if b in alese]
+    return seq[idx[0]: idx[-1] + 1] if idx else []
+
+
 def lant_care_contine(lanturi: list[Chain], bara: str) -> Chain | None:
     return next((c for c in lanturi if any(m.frame == bara for m in c.members)), None)
+
+
+# ---------------------------------------------------------------- reguli pe etichete
+
+
+def lant_din_etichete(ml: ModelLanturi, etichete: list[str], etaj: str) -> Chain | None:
+    """Lanțul unei reguli pe etajul dat: aceleași etichete (numele unice diferă de la etaj la etaj).
+    None dacă una din etichete lipsește pe etaj sau barele nu formează acolo o grindă continuă."""
+    bare = [ml.bara(e, etaj) for e in etichete]
+    if not bare or None in bare:
+        return None
+    try:
+        return lant_din_bare(ml, bare)
+    except EtabsError:
+        return None
+
+
+def etaje_regula(ml: ModelLanturi, etichete: list[str]) -> list[str]:
+    """Etajele pe care regula formează o grindă continuă."""
+    return [e for e in ml.etaje_cu_grinzi() if lant_din_etichete(ml, etichete, e) is not None]
+
+
+def lanturi_etaj(ml: ModelLanturi, etaj: str, reguli=()) -> tuple[list[Chain], set[str]]:
+    """Lanțurile etajului: cele din reguli (etichetele alese de utilizator), apoi cele detectate automat
+    care nu folosesc barele lor. Întoarce și id-urile lanțurilor venite din reguli."""
+    din_reguli = [c for r in reguli if (c := lant_din_etichete(ml, list(r), etaj)) is not None]
+    folosite = {m.frame for c in din_reguli for m in c.members}
+    detectate = [c for c in detecteaza(ml, etaj) if not any(m.frame in folosite for m in c.members)]
+    return din_reguli + detectate, {c.id for c in din_reguli}
 
 
 # ---------------------------------------------------------------- deschideri

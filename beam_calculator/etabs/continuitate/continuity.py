@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .geometry import end_on_beam_hits
 from .models import COLUMN, Frame, ModelData, Tolerances, warn
@@ -297,6 +297,54 @@ def _build(model, tol, names, kind, walls):
     return chains, on_wall
 
 
+def _straight_runs(model, seq, tol):
+    """Imparte o secventa (posibil curba, pana la angle_deg intre bare) in portiuni drepte:
+    [(i, j, abscisa_de_inceput)], cu abaterea fata de directia primei bare <= straight_deg."""
+    runs, i, s = [], 0, 0.0
+    cos_lim = math.cos(math.radians(tol.straight_deg))
+    while i < len(seq):
+        d0 = _unit_xy(_oriented_dir(model, seq[i]))
+        j, L = i + 1, model.frames[seq[i][0]].length
+        while j < len(seq):
+            d = _unit_xy(_oriented_dir(model, seq[j]))
+            if d0[0] * d[0] + d0[1] * d[1] < cos_lim:
+                break
+            L += model.frames[seq[j][0]].length
+            j += 1
+        runs.append((i, j, s))
+        s += L
+        i = j
+    return runs
+
+
+def _oriented_dir(model, item):
+    d = model.frames[item[0]].direction
+    return tuple(-c for c in d) if item[1] else d
+
+
+def _zones(model, seq, tol, check):
+    """Zonele de perete in abscisa lantului, calculate pe fiecare portiune dreapta (lanturi curbe)."""
+    runs = _straight_runs(model, seq, tol)
+    out: list[Zone] = []
+    for k, (i, j, s0) in enumerate(runs):
+        part = seq[i:j]
+        p0, p1 = _seq_ends(model, part)
+        L = sum(model.frames[b].length for b, _ in part)
+        for z in chain_zones(model, p0, p1, tol, check=check, ref=[b for b, _ in part]):
+            a = z.a if k == 0 else max(z.a, 0.0)
+            b = z.b if k == len(runs) - 1 else min(z.b, L)
+            if b - a <= tol.eps:
+                continue
+            if out and a + s0 <= out[-1].b + tol.wall_gap_tol and k > 0 and a <= tol.wall_gap_tol:
+                prev = out[-1]          # zona continua peste frangerea lantului
+                out[-1] = replace(prev, b=max(prev.b, b + s0), walls=sorted({*prev.walls, *z.walls}),
+                                  belt_frames=sorted({*prev.belt_frames, *z.belt_frames}))
+                continue
+            out.append(replace(z, a=a + s0, b=b + s0))
+    out.sort(key=lambda z: z.a)
+    return out
+
+
 def _first_xyz(model, c: Chain):
     f = model.frames[c.members[0].frame]
     p = f.end if c.members[0].reversed else f.start
@@ -307,8 +355,7 @@ def _split_on_wall(model, seq, tol):
     """Rupe lantul in portiunile de grinda aflate peste pereti lungi (> wall_min_length).
 
     Intoarce ([(secventa, noduri_taiate)], [OnWall]); nodurile taiate devin reazem de tip perete."""
-    p0, p1 = _seq_ends(model, seq)
-    zones = chain_zones(model, p0, p1, tol, ref=[b for b, _ in seq])
+    zones = _zones(model, seq, tol, check=True)
     long = [z for z in zones if z.length > tol.wall_min_length + 1e-9]
     if not long:
         return [(seq, frozenset())], []
@@ -326,25 +373,46 @@ def _split_on_wall(model, seq, tol):
         flags.append(frac >= tol.wall_member_frac)
         s += L
 
-    runs, removed = [], []
-    i, n = 0, len(seq)
+    # segmente consecutive cu acelasi statut (pe perete / nu)
+    segs, i, n = [], 0, len(seq)
     while i < n:
         j = i
         while j < n and flags[j] == flags[i]:
             j += 1
-        part = seq[i:j]
-        if flags[i]:
-            fr = [model.frames[b] for b, _ in part]
-            removed.append(OnWall([f.name for f in fr], sorted({f.section for f in fr}), fr[0].story,
-                                  sum(f.length for f in fr), max(z.length for z in long)))
-        else:
-            forced = set()
-            if i > 0:
-                forced.add(_node_start(model, part[0]))
-            if j < n:
-                forced.add(_node_end(model, part[-1]))
-            runs.append((part, frozenset(forced)))
+        segs.append((i, j, flags[i]))
         i = j
+
+    def zone_len(i, j):
+        a = sum(model.frames[b].length for b, _ in seq[:i])
+        b_ = a + sum(model.frames[b].length for b, _ in seq[i:j])
+        return max((z.length for z in long if min(z.b, b_) - max(z.a, a) > 1e-9), default=0.0)
+
+    # un perete intre doua portiuni de grinda, nu mai lung decat wall_max_cross, e traversat (continuitate)
+    cross = {k for k, (i, j, fl) in enumerate(segs)
+             if fl and 0 < k < len(segs) - 1 and zone_len(i, j) <= tol.wall_max_cross + 1e-9}
+
+    runs, removed = [], []
+    k = 0
+    while k < len(segs):
+        i, j, fl = segs[k]
+        if fl and k not in cross:
+            fr = [model.frames[b] for b, _ in seq[i:j]]
+            removed.append(OnWall([f.name for f in fr], sorted({f.section for f in fr}), fr[0].story,
+                                  sum(f.length for f in fr), zone_len(i, j)))
+            k += 1
+            continue
+        m = k
+        while m + 2 < len(segs) and (m + 1) in cross:
+            m += 2                                  # grinda - perete traversat - grinda
+        j = segs[m][1]
+        part = seq[i:j]
+        forced = set()
+        if i > 0:
+            forced.add(_node_start(model, part[0]))
+        if j < n:
+            forced.add(_node_end(model, part[-1]))
+        runs.append((part, frozenset(forced)))
+        k = m + 1
     return runs, removed
 
 
@@ -371,8 +439,7 @@ def _make_chain(model, seq, incident, partner, tol, kind="beam", walls=True, for
 
     zones: list[Zone] = []
     if walls:
-        p0, p1 = _seq_ends(model, seq)
-        zones = chain_zones(model, p0, p1, tol, check=False)
+        zones = _zones(model, seq, tol, check=False)
 
     chain_beams = {b for b, _ in seq}
     belt_set = set(model.belt_names)
@@ -449,7 +516,17 @@ def _make_spans(chain: Chain) -> list[Span]:
     total = chain.length
     spans: list[Span] = []
 
+    def peste_perete(s0, s1):
+        g = 0.05
+        return next((z for z in chain.wall_zones if z["a"] - g <= s0 and s1 <= z["b"] + g), None)
+
     def add(a, b, s0, s1, n0, n1, cant):
+        z = peste_perete(s0, s1)
+        if z is not None:       # portiune peste perete (traversat sau la capat): zona rigida, nu deschidere
+            if not cant:
+                chain.warnings.append(f"Grinda traverseaza un perete de {z['length']:.2f} m "
+                                      f"(abscisa {s0:.2f}-{s1:.2f} m): continuitate pastrata, armarea trece prin perete")
+            return
         fs0 = s0 + (a.offset_after if a else 0.0)
         fs1 = s1 - (b.offset_before if b else 0.0)
         mem = [m for m in chain.members if m.s1 > s0 + 1e-9 and m.s0 < s1 - 1e-9]

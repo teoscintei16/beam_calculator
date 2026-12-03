@@ -77,10 +77,13 @@ class ModelData:
 @dataclass
 class Tolerances:
     angle_deg: float = 10.0        # abatere max de la coliniaritate [deg]
+    straight_deg: float = 10.0     # abatere max intr-o portiune considerata dreapta (zonele de perete) [deg]
     max_slope: float = 0.15        # |dz|/L peste care o bara nu mai e grinda (fallback geometric)
     belt_sections: list = field(default_factory=list)   # sabloane sectiuni "centura" (ex. "dummy*")
     # --- pereti ---
-    wall_min_length: float = 0.80  # [m] perete in planul grinzii mai lung -> fara continuitate peste el
+    wall_min_length: float = 0.80  # [m] perete in planul grinzii mai lung -> reazem de tip perete (nu stalp)
+    wall_max_cross: float = 0.80   # [m] perete intre doua grinzi pana la aceasta lungime: armarea trece prin el,
+                                   #     grinda ramane continua; peste ea lantul se rupe (ca in etabs-beam-extract)
     wall_plane_tol: float = 0.10   # [m] abatere max a axei grinzii fata de planul peretelui
     wall_top_tol: float = 0.15     # [m] |cota varf perete - cota grinda|
     wall_gap_tol: float = 0.05     # [m] shell-uri/centuri alaturate care se unesc intr-un singur perete

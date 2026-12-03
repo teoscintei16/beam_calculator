@@ -1,5 +1,7 @@
-"""Panoul „Grindă continuă”: schița etajului, selecția manuală sau detecția automată a lanțului,
-lista deschiderilor și trimiterea unei deschideri în formular."""
+"""Panoul „Grindă continuă”: schițele etajelor (pregătite toate la încărcare, schimbate din listă),
+selecția manuală sau detecția automată a lanțului, regulile pe etichete (un lanț stabilit pe un etaj
+se aplică pe toate etajele cu aceleași etichete), lista deschiderilor și trimiterea unei deschideri
+în formular."""
 
 from __future__ import annotations
 
@@ -7,6 +9,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
+    QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -15,6 +19,7 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -22,11 +27,13 @@ from PySide6.QtWidgets import (
 from ..etabs.conexiune import EtabsError
 from ..etabs.continuitate.continuity import Chain
 from ..etabs.lanturi import (
+    PERETE_TRAVERSAT_MAX,
     ModelLanturi,
     descriere_reazem,
-    detecteaza,
+    etaje_regula,
     lant_care_contine,
     lant_din_bare,
+    lanturi_etaj,
     reazeme_deschidere,
 )
 from .schita import ScenaEtaj, SchitaEtaj, exporta_schita
@@ -35,8 +42,11 @@ COLOANE = ("Nr.", "Bare", "L [m]", "Lumina [m]", "Reazem început", "Reazem sfâ
 
 
 class PanouLant(QWidget):
-    cere_model = Signal()  # utilizatorul vrea schița: fereastra citește geometria din ETABS
+    cere_model = Signal()  # utilizatorul vrea geometria recitită din ETABS
     citeste_deschidere = Signal(object, int)  # (lanț, indexul deschiderii)
+    etaj_schimbat = Signal(str)  # etajul ales în panou (fereastra își sincronizează lista)
+    reguli_schimbate = Signal(list)  # [[etichete], …] – fereastra le salvează pentru modelul curent
+    perete_schimbat = Signal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -45,25 +55,65 @@ class PanouLant(QWidget):
         self.selectie: list[str] = []
         self.lant: Chain | None = None
         self.scena: ScenaEtaj | None = None
+        self.scene: dict[str, ScenaEtaj] = {}
+        self.reguli: list[tuple[str, ...]] = []
+        self._lanturi: dict[str, tuple[list[Chain], set[str]]] = {}  # cache pe etaj
 
-        self.btn_incarca = QPushButton("Încarcă schița etajului")
-        self.btn_incarca.setToolTip("Citește geometria întregului model din ETABS (~10 s), o singură dată pe conexiune.")
+        # rândul 1: etaj, mod, limita peretelui
+        self.cb_etaj = QComboBox()
+        self.cb_etaj.setMinimumContentsLength(6)
+        self.btn_sus, self.btn_jos = QToolButton(), QToolButton()
+        self.btn_sus.setArrowType(Qt.ArrowType.UpArrow)
+        self.btn_jos.setArrowType(Qt.ArrowType.DownArrow)
+        self.btn_sus.setToolTip("Etajul de deasupra (Page Up)")
+        self.btn_jos.setToolTip("Etajul de dedesubt (Page Down)")
+        self.btn_sus.setShortcut("PgUp")
+        self.btn_jos.setShortcut("PgDown")
         self.rb_manual = QRadioButton("Selecție manuală")
         self.rb_auto = QRadioButton("Detectare automată")
         self.rb_manual.setChecked(True)
         self._mod = QButtonGroup(self)
         self._mod.addButton(self.rb_manual)
         self._mod.addButton(self.rb_auto)
-        self.btn_goleste = QPushButton("Golește selecția")
-        self.btn_potriveste = QPushButton("Încadrează")
-        self.btn_export = QPushButton("Exportă schița…")
+        self.sb_perete = QDoubleSpinBox()
+        self.sb_perete.setRange(0.0, 50.0)
+        self.sb_perete.setDecimals(2)
+        self.sb_perete.setSingleStep(0.1)
+        self.sb_perete.setSuffix(" m")
+        self.sb_perete.setValue(PERETE_TRAVERSAT_MAX)
+        self.sb_perete.setToolTip(
+            "Două grinzi despărțite de un perete cel mult atât de lung rămân continue (armarea trece prin perete).\n"
+            "Un perete mai lung le desparte. Bare care se întâlnesc sub un unghi de peste ±45° nu sunt niciodată continue."
+        )
         sus = QHBoxLayout()
-        for w in (self.btn_incarca, self.rb_manual, self.rb_auto, self.btn_goleste, self.btn_potriveste, self.btn_export):
+        for w in (QLabel("Etaj:"), self.cb_etaj, self.btn_sus, self.btn_jos):
             sus.addWidget(w)
+        sus.addSpacing(12)
+        for w in (self.rb_manual, self.rb_auto):
+            sus.addWidget(w)
+        sus.addSpacing(12)
+        sus.addWidget(QLabel("Perete traversat ≤"))
+        sus.addWidget(self.sb_perete)
         sus.addStretch()
 
+        # rândul 2: acțiuni
+        self.btn_goleste = QPushButton("Golește selecția")
+        self.btn_regula = QPushButton("Aplică pe toate etajele")
+        self.btn_regula.setToolTip("Salvează lanțul ales ca regulă pe etichete: pe orice etaj cu aceleași etichete "
+                                   "grinzile formează aceeași grindă continuă.")
+        self.btn_sterge_regula = QPushButton("Șterge regula")
+        self.btn_potriveste = QPushButton("Încadrează")
+        self.btn_export = QPushButton("Exportă schița…")
+        self.btn_incarca = QPushButton("Recitește geometria")
+        self.btn_incarca.setToolTip("Recitește geometria modelului din ETABS (după modificări în model).")
+        actiuni = QHBoxLayout()
+        for w in (self.btn_goleste, self.btn_regula, self.btn_sterge_regula, self.btn_potriveste, self.btn_export):
+            actiuni.addWidget(w)
+        actiuni.addStretch()
+        actiuni.addWidget(self.btn_incarca)
+
         self.vedere = SchitaEtaj()
-        self.lbl_info = QLabel("Conectează-te la ETABS și încarcă schița etajului.")
+        self.lbl_info = QLabel("Conectează-te la ETABS: schițele etajelor se pregătesc automat.")
         self.lbl_info.setWordWrap(True)
         self.tabel = QTableWidget(0, len(COLOANE))
         self.tabel.setHorizontalHeaderLabels(COLOANE)
@@ -78,14 +128,21 @@ class PanouLant(QWidget):
 
         l = QVBoxLayout(self)
         l.addLayout(sus)
+        l.addLayout(actiuni)
         l.addWidget(self.vedere, 1)
         l.addWidget(self.lbl_info)
         l.addWidget(self.tabel)
         l.addWidget(self.btn_citeste)
 
+        self.cb_etaj.currentTextChanged.connect(self._etaj_ales)
+        self.btn_sus.clicked.connect(lambda: self._pas_etaj(-1))
+        self.btn_jos.clicked.connect(lambda: self._pas_etaj(+1))
         self.btn_incarca.clicked.connect(self.cere_model)
         self.rb_auto.toggled.connect(self._schimba_mod)
+        self.sb_perete.editingFinished.connect(self._perete_modificat)
         self.btn_goleste.clicked.connect(self.goleste)
+        self.btn_regula.clicked.connect(self.salveaza_regula)
+        self.btn_sterge_regula.clicked.connect(self.sterge_regula)
         self.btn_potriveste.clicked.connect(self.vedere.potriveste)
         self.btn_export.clicked.connect(self._exporta)
         self.vedere.clic_bara.connect(self.clic_bara)
@@ -93,27 +150,93 @@ class PanouLant(QWidget):
         self.tabel.cellDoubleClicked.connect(lambda *_: self._citeste())
         self._actualizeaza_butoane()
 
-    # ------------------------------------------------------------ stare
+    # ------------------------------------------------------------ model și etaje
 
     @property
     def automat(self) -> bool:
         return self.rb_auto.isChecked()
 
-    def seteaza_model(self, ml: ModelLanturi | None, etaj: str = "") -> None:
+    def seteaza_model(self, ml: ModelLanturi | None, etaj: str = "", reguli=()) -> None:
+        """Pregătește schițele tuturor etajelor; după aceea schimbarea etajului e instantanee."""
         self.ml = ml
-        self.seteaza_etaj(etaj or self.etaj)
-
-    def seteaza_etaj(self, etaj: str) -> None:
-        self.etaj = etaj
-        self.selectie, self.lant = [], None
-        if self.ml is None or not etaj:
+        self.reguli = [tuple(r) for r in reguli]
+        self._lanturi = {}
+        self.scene = {}
+        self.selectie, self.lant, self.scena = [], None, None
+        self.cb_etaj.blockSignals(True)
+        self.cb_etaj.clear()
+        if ml is not None:
+            ml.schimba_perete_max(self.sb_perete.value())
+            etaje = ml.etaje_cu_grinzi()
+            self.scene = {e: ScenaEtaj(ml, e) for e in etaje}
+            self.cb_etaj.addItems(etaje)
+        self.cb_etaj.blockSignals(False)
+        if ml is None:
+            self.vedere.setScene(None)
+            self.vedere.scena = None
+            self.tabel.setRowCount(0)
+            self.lbl_info.setText("Conectează-te la ETABS: schițele etajelor se pregătesc automat.")
             self._actualizeaza_butoane()
             return
-        self.scena = ScenaEtaj(self.ml, etaj)
+        self.seteaza_etaj(etaj if etaj in self.scene else (self.cb_etaj.itemText(0) if self.scene else ""))
+
+    def seteaza_etaj(self, etaj: str) -> None:
+        """Arată schița etajului. Lanțul ales se păstrează după etichete, dacă există și pe noul etaj."""
+        if etaj == self.etaj and self.scena is not None and self.scena is self.scene.get(etaj):
+            return
+        etichete = [self.ml.eticheta(b) for b in self.selectie] if self.ml and self.selectie else []
+        self.etaj = etaj
+        if self.cb_etaj.currentText() != etaj and self.cb_etaj.findText(etaj) >= 0:
+            self.cb_etaj.blockSignals(True)
+            self.cb_etaj.setCurrentText(etaj)
+            self.cb_etaj.blockSignals(False)
+        self.selectie, self.lant = [], None
+        self.scena = self.scene.get(etaj)
+        if self.scena is None:
+            self._actualizeaza_butoane()
+            if self.ml is not None and etaj:
+                self.lbl_info.setText(f"Etajul {etaj} nu are grinzi.")
+            return
         self.vedere.afiseaza(self.scena)
+        bare = [self.ml.bara(e, etaj) for e in etichete]
+        if bare and None not in bare:
+            if self.automat:
+                self.lant = lant_care_contine(self.lanturi(), bare[0])
+                self.selectie = [m.frame for m in self.lant.members] if self.lant else []
+            else:
+                self.alege_bare(bare)
+                return
         self._redeseneaza()
-        if not self.scena.bare:
-            self.lbl_info.setText(f"Etajul {etaj} nu are grinzi.")
+
+    def _etaj_ales(self, etaj: str) -> None:
+        self.seteaza_etaj(etaj)
+        self.etaj_schimbat.emit(etaj)
+
+    def _pas_etaj(self, pas: int) -> None:
+        i = self.cb_etaj.currentIndex() + pas
+        if 0 <= i < self.cb_etaj.count():
+            self.cb_etaj.setCurrentIndex(i)
+
+    def lanturi(self, etaj: str | None = None) -> list[Chain]:
+        return self._lanturi_etaj(etaj or self.etaj)[0]
+
+    def _lanturi_etaj(self, etaj: str) -> tuple[list[Chain], set[str]]:
+        if etaj not in self._lanturi:
+            self._lanturi[etaj] = lanturi_etaj(self.ml, etaj, self.reguli)
+        return self._lanturi[etaj]
+
+    def _perete_modificat(self) -> None:
+        if self.ml is None or abs(self.ml.toleranta.wall_max_cross - self.sb_perete.value()) < 1e-9:
+            return
+        self.ml.schimba_perete_max(self.sb_perete.value())
+        self._lanturi = {}
+        self.perete_schimbat.emit(self.sb_perete.value())
+        if self.automat and self.selectie:
+            self.lant = lant_care_contine(self.lanturi(), self.selectie[0])
+            self.selectie = [m.frame for m in self.lant.members] if self.lant else [self.selectie[0]]
+            self._redeseneaza()
+        else:
+            self.alege_bare(self.selectie)
 
     def goleste(self) -> None:
         self.selectie, self.lant = [], None
@@ -124,17 +247,49 @@ class PanouLant(QWidget):
             self.selectie = [m.frame for m in self.lant.members]  # pornești din lanțul detectat
         self._redeseneaza()
 
+    # ------------------------------------------------------------ reguli pe etichete
+
+    def regula_curenta(self) -> tuple[str, ...] | None:
+        """Regula (etichetele) din care face parte lanțul ales, dacă există."""
+        if self.lant is None or self.ml is None:
+            return None
+        etichete = set(self.ml.etichete(self.lant))
+        return next((r for r in self.reguli if set(r) <= etichete and self.lant.id in self._lanturi_etaj(self.etaj)[1]),
+                    None)
+
+    def salveaza_regula(self) -> None:
+        if self.lant is None or len(self.lant.spans) < 2 or self.ml is None:
+            return
+        alese = set(self.selectie) or {m.frame for m in self.lant.members}
+        etichete = tuple(self.ml.eticheta(m.frame) for m in self.lant.members if m.frame in alese)
+        folosite = set(etichete)
+        self.reguli = [r for r in self.reguli if not (set(r) & folosite)] + [etichete]
+        self._dupa_reguli()
+
+    def sterge_regula(self) -> None:
+        r = self.regula_curenta()
+        if r is not None:
+            self.reguli.remove(r)
+            self._dupa_reguli()
+
+    def _dupa_reguli(self) -> None:
+        self._lanturi = {}
+        self.reguli_schimbate.emit([list(r) for r in self.reguli])
+        if self.lant is not None:  # lanțul ales, recompus din reguli
+            self.lant = lant_care_contine(self.lanturi(), self.lant.members[0].frame) or self.lant
+        self._redeseneaza()
+
     # ------------------------------------------------------------ selecție
 
     def clic_bara(self, nume: str) -> None:
         if self.ml is None:
             return
         if self.automat:
-            self.lant = lant_care_contine(detecteaza(self.ml, self.etaj), nume)
+            self.lant = lant_care_contine(self.lanturi(), nume)
             self.selectie = [m.frame for m in self.lant.members] if self.lant else [nume]
             self._redeseneaza(eroare=None if self.lant else
                               f"Grinda {self.ml.eticheta(nume)} nu face parte dintr-un lanț detectat "
-                              "(de exemplu, e peste un perete lung).")
+                              "(de exemplu, e în întregime peste un perete).")
             return
         if nume in self.selectie:
             self.selectie.remove(nume)
@@ -156,24 +311,35 @@ class PanouLant(QWidget):
     def _redeseneaza(self, eroare: str | None = None) -> None:
         if self.scena is None:
             return
-        self.scena.coloreaza_lanturi(detecteaza(self.ml, self.etaj) if self.automat else None)
+        lanturi, din_reguli = self._lanturi_etaj(self.etaj)
+        if self.automat:
+            self.scena.coloreaza_lanturi(lanturi, din_reguli)
+        else:  # în modul manual se văd doar regulile
+            self.scena.coloreaza_lanturi([c for c in lanturi if c.id in din_reguli], din_reguli)
         self.scena.evidentiaza(self.selectie, self.lant)
         self._completeaza_tabel()
+        regula = self.regula_curenta()
         if eroare:
             self.lbl_info.setText(f"<span style='color:#b91c1c'>{eroare}</span>")
         elif self.lant:
             etichete = " + ".join(self.ml.etichete(self.lant))
-            self.lbl_info.setText(
-                f"<b>Grindă continuă:</b> {etichete} — {len(self.lant.spans)} deschideri, "
-                f"L = {self.lant.length:.2f} m" + (f"<br>⚠ {'; '.join(self.lant.warnings)}" if self.lant.warnings else "")
-            )
+            text = (f"<b>Grindă continuă:</b> {etichete} — {len(self.lant.spans)} deschideri, "
+                    f"L = {self.lant.length:.2f} m")
+            if regula:
+                text += f"<br>Regulă pe etichete, aplicată pe etajele: {', '.join(etaje_regula(self.ml, list(regula)))}"
+            if self.lant.warnings:
+                text += f"<br>⚠ {'; '.join(self.lant.warnings)}"
+            self.lbl_info.setText(text)
         elif self.automat:
-            n = len(detecteaza(self.ml, self.etaj))
-            self.lbl_info.setText(f"{n} lanțuri detectate pe etajul {self.etaj} (cele continue sunt colorate). "
+            n = sum(len(c.spans) > 1 for c in lanturi)
+            self.lbl_info.setText(f"{n} grinzi continue pe etajul {self.etaj} (colorate; cele din reguli mai groase). "
                                   "Clic pe o grindă alege lanțul ei.")
         else:
-            self.lbl_info.setText("Clic pe grinzile care formează grinda continuă (clic din nou o scoate). "
-                                  "Trage cu mouse-ul pentru deplasare, rotița pentru zoom.")
+            self.lbl_info.setText(
+                "Clic pe grinzile care formează grinda continuă (clic din nou o scoate); grinzile despărțite de un "
+                "perete se leagă prin bara de peste perete. Tragere pe spațiul gol: deplasare; rotița: zoom."
+                + (f" {len(din_reguli)} lanțuri din reguli pe acest etaj (colorate)." if din_reguli else "")
+            )
         self._actualizeaza_butoane()
 
     def _completeaza_tabel(self) -> None:
@@ -198,8 +364,12 @@ class PanouLant(QWidget):
 
     def _actualizeaza_butoane(self) -> None:
         are_model = self.ml is not None
-        for w in (self.rb_manual, self.rb_auto, self.btn_goleste, self.btn_potriveste, self.btn_export):
+        for w in (self.cb_etaj, self.btn_sus, self.btn_jos, self.rb_manual, self.rb_auto, self.sb_perete,
+                  self.btn_goleste, self.btn_potriveste, self.btn_export, self.btn_incarca):
             w.setEnabled(are_model)
+        regula = self.regula_curenta() if are_model else None
+        self.btn_regula.setEnabled(self.lant is not None and len(self.lant.spans) > 1 and regula is None)
+        self.btn_sterge_regula.setEnabled(regula is not None)
         self.btn_citeste.setEnabled(self.lant is not None)
 
     def deschidere_selectata(self) -> int | None:
@@ -217,8 +387,9 @@ class PanouLant(QWidget):
         cale, _ = QFileDialog.getSaveFileName(self, "Exportă schița", f"schita_{self.etaj}.png",
                                               "Imagine PNG (*.png);;Desen SVG (*.svg)")
         if cale:
-            exporta_schita(self.ml, self.etaj, cale, detecteaza(self.ml, self.etaj) if self.automat else None,
-                           self.selectie, self.lant)
+            lanturi, din_reguli = self._lanturi_etaj(self.etaj)
+            exporta_schita(self.ml, self.etaj, cale, lanturi if self.automat else
+                           [c for c in lanturi if c.id in din_reguli], self.selectie, self.lant)
 
 
 def _reazem(text: str, s, latura: str) -> str:
