@@ -115,6 +115,20 @@ def clasa_ductilitate_ec2(sap, nume: str) -> tuple[str | None, str]:
     return dc, f"Framing Type = {dc} (EC2 overwrite)"
 
 
+def etaje(sap) -> list[str]:
+    """Etajele, în ordinea din ETABS (de sus în jos)."""
+    return list(ok(sap.Story.GetNameList(), "Story.GetNameList")[1])
+
+
+def etichete_grinzi(sap, etaj: str) -> list[tuple[str, str]]:
+    """(etichetă, nume) pentru obiectele frame de pe `etaj` care sunt grinzi."""
+    _, nume, etichete, etaje_ = ok(sap.FrameObj.GetLabelNameList(), "FrameObj.GetLabelNameList")[:4]
+    return [
+        (e, n) for n, e, s in zip(nume, etichete, etaje_)
+        if s == etaj and ok(sap.FrameObj.GetDesignOrientation(n))[0] == ORIENTARE_GRINDA
+    ]
+
+
 def combinatii(sap) -> list[str]:
     return list(ok(sap.RespCombo.GetNameList(), "RespCombo.GetNameList")[1])
 

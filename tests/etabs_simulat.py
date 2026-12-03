@@ -33,7 +33,11 @@ class Model:
     # stații unde obiectul e împărțit în elemente (grinzi secundare): GS dă două rânduri,
     # capătul elementului din stânga și începutul celui din dreapta: stație → V2 al celui de-al doilea
     rupturi_gs: dict = field(default_factory=dict)
-    multi_suportat: bool = True  # ETABS 22: Get/SetOptionMultiValuedCombo întorc cod 1
+    multi_suportat: bool = True
+    # alte obiecte frame din model: (nume, etichetă, etaj, orientare)
+    alte_frame: list = field(default_factory=lambda: [
+        ("126", "B10", "Story3", 2), ("127", "B2", "Story3", 2), ("128", "C1", "Story3", 1), ("129", "B12", "Story2", 2),
+    ])  # ETABS 22: Get/SetOptionMultiValuedCombo întorc cod 1
 
 
 class SapSimulat:
@@ -50,7 +54,8 @@ class SapSimulat:
             GetNameFromLabel=lambda lab, st: [m.nume, 0] if (lab, st) == (m.eticheta, m.etaj) else ["", 1],
             GetSection=lambda n: [m.sectiune, "", 0],
             GetPoints=lambda n, a, b: ["1", "2", 0],
-            GetDesignOrientation=lambda n: [m.orientare, 0],
+            GetDesignOrientation=lambda n: [m.orientare if n == m.nume else self._frame(n)[3], 0],
+            GetLabelNameList=self._label_name_list,
             GetEndLengthOffset=lambda n: self._u([True, *m.zone_rigide, 0.0, 0]),
         )
         self.PointObj = SimpleNamespace(GetCoordCartesian=self._coord)
@@ -66,6 +71,7 @@ class SapSimulat:
             GetNameList=lambda: [len(m.combinatii), list(m.combinatii), 0],
             GetTypeCombo=lambda n: [m.combinatii[n], 0],
         )
+        self.Story = SimpleNamespace(GetNameList=lambda: [3, ["Story3", "Story2", "Story1"], 0])
         self.LoadCases = SimpleNamespace(GetNameList=lambda: [1, ["DEAD"], 0])
         setup = SimpleNamespace(
             GetComboSelectedForOutput=lambda n: [self.selectie_combo.get(n, False), 0],
@@ -77,6 +83,16 @@ class SapSimulat:
             SetOptionMultiValuedCombo=self._set_optiune,
         )
         self.Results = SimpleNamespace(Setup=setup, FrameForce=self._frame_force)
+
+    def GetModelFilename(self, include_path=True):
+        return r"C:\modele	est.EDB"
+
+    def _frame(self, n):
+        return next(f for f in self.m.alte_frame if f[0] == n)
+
+    def _label_name_list(self):
+        toate = [(self.m.nume, self.m.eticheta, self.m.etaj, self.m.orientare), *self.m.alte_frame]
+        return [len(toate), [f[0] for f in toate], [f[1] for f in toate], [f[2] for f in toate], 0]
 
     # ---- unități
     def GetPresentUnits(self):

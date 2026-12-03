@@ -12,6 +12,7 @@ Fiecare valoare păstrează sursa, ca raportul să o poată afișa.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from ..date_intrare import (
@@ -103,6 +104,36 @@ class DateManuale:
 
 
 # ---------------------------------------------------------------- citire
+
+
+@dataclass(frozen=True)
+class ModelEtabs:
+    """Ce trebuie interfeței ca să aleagă grinda: fișierul, etajele, combinațiile."""
+
+    fisier: str
+    etaje: list[str]
+    combinatii: list[str]
+    infasuratori: list[str]  # combinațiile de tip Envelope
+
+
+def citeste_model(sap) -> ModelEtabs:
+    combinatii = citire.combinatii(sap)
+    return ModelEtabs(
+        fisier=str(sap.GetModelFilename()),
+        etaje=citire.etaje(sap),
+        combinatii=combinatii,
+        infasuratori=[c for c in combinatii if citire.tip_combinatie(sap, c) == citire.COMBINATIE_INFASURATOARE],
+    )
+
+
+def grinzi_pe_etaj(sap, etaj: str) -> list[str]:
+    """Etichetele grinzilor de pe `etaj`, sortate natural (B2 înaintea lui B10)."""
+    return sorted({e for e, _ in citire.etichete_grinzi(sap, etaj)}, key=_cheie_naturala)
+
+
+def _cheie_naturala(text: str) -> list:
+    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", text)]
+
 
 
 def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEtabs()) -> DateEtabs:
