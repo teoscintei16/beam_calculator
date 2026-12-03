@@ -15,6 +15,7 @@ Fluxul:
 from __future__ import annotations
 
 import fnmatch
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
@@ -133,21 +134,34 @@ def detecteaza(ml: ModelLanturi, etaj: str | None = None) -> list[Chain]:
     return [c for c in ml._detectate if etaj is None or c.story == etaj]
 
 
-def lant_din_bare(ml: ModelLanturi, bare: list[str]) -> Chain:
+def lant_din_bare(ml: ModelLanturi, bare: list[str], fortat: bool = False) -> Chain:
     """Lanțul format din barele alese de utilizator (nume unice ETABS, în orice ordine).
 
     Barele trebuie să fie grinzi legate cap la cap, sub un unghi de cel mult ±45°. Două grinzi
     despărțite de un perete se leagă prin bara de peste perete (grindă sau centură „dummy”), adăugată
     automat, dacă peretele nu e mai lung decât limita (`toleranta.wall_max_cross`). Reazemele se
-    determină față de tot modelul (stâlpi, pereți, grinzile care trec prin noduri), ca la detecție."""
-    md, tol = ml.model, ml.toleranta
+    determină față de tot modelul (stâlpi, pereți, grinzile care trec prin noduri), ca la detecție.
+
+    `fortat`: dacă barele nu formează o grindă continuă (unghi, perete lung, bare nelegate, buclă),
+    lanțul se compune totuși, pe grupuri (vezi `_lant_fortat`), iar motivul apare ca avertizare.
+    Barele care nu sunt grinzi și etajele diferite rămân erori."""
+    md = ml.model
     necunoscute = [b for b in bare if b not in md.beam_names]
     if necunoscute:
         raise EtabsError(f"Nu sunt grinzi: {', '.join(ml.eticheta(b) if b in md.frames else b for b in necunoscute)}")
     if len({md.frames[b].story for b in bare}) > 1:
         raise EtabsError("Grinzile selectate sunt pe etaje diferite.")
-
     alese = list(dict.fromkeys(bare))
+    try:
+        return _lant_strict(ml, alese)
+    except EtabsError as e:
+        if not fortat:
+            raise
+        return _lant_fortat(ml, alese, str(e))
+
+
+def _lant_strict(ml: ModelLanturi, alese: list[str]) -> Chain:
+    md, tol = ml.model, ml.toleranta
     toate = alese + _punti_peste_pereti(ml, alese)
     _, pereche = _pair_at_nodes(md, toate, tol)
     secvente, bucle = _build_member_chains(toate, pereche)
@@ -182,6 +196,91 @@ def lant_din_bare(ml: ModelLanturi, bare: list[str]) -> Chain:
     lant = _make_chain(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri)
     lant.id = "+".join(m.frame for m in lant.members)
     return lant
+
+
+def _lant_fortat(ml: ModelLanturi, alese: list[str], motiv: str) -> Chain:
+    """Lanțul cerut de utilizator deși barele nu formează o grindă continuă.
+
+    Barele se împart în grupuri continue (fiecare cu reazemele și deschiderile lui, ca un lanț normal;
+    o bară izolată e un grup); grupurile se ordonează de-a lungul direcției principale a selecției și
+    se pun cap la cap, cu golurile dintre ele păstrate în abscisă. Motivul pentru care lanțul nu e
+    continuu și fiecare legătură forțată apar în avertizări."""
+    md, tol = ml.model, ml.toleranta
+    alese_set = set(alese)
+    toate = alese + _punti_peste_pereti(ml, alese)
+    _, pereche = _pair_at_nodes(md, toate, tol)
+    secvente, bucle = _build_member_chains(toate, pereche)
+    in_bucle = {m for bucla in bucle for m in bucla}
+    grupuri: list[tuple[list, frozenset]] = []
+    for seq in secvente:
+        if {b for b, _ in seq} & in_bucle:
+            continue  # buclele se rup în bare izolate
+        seq = _fara_punti_la_capete(seq, alese_set)
+        if not seq:
+            continue
+        portiuni, _ = _split_on_wall(md, seq, tol)
+        grupuri += [(p, f) for p, f in portiuni if any(b in alese_set for b, _ in p)]
+    acoperite = {b for p, _ in grupuri for b, _ in p}
+    grupuri += [([(b, False)], frozenset()) for b in alese if b not in acoperite]
+
+    # direcția principală: între cele mai depărtate capete ale barelor alese, de la x, y mic la mare
+    puncte = [md.frames[b].start for b in alese] + [md.frames[b].end for b in alese]
+    a, b_ = max(((p, q) for p in puncte for q in puncte), key=lambda pq: math.dist(pq[0][:2], pq[1][:2]))
+    if (round(a[0], 3), round(a[1], 3)) > (round(b_[0], 3), round(b_[1], 3)):
+        a, b_ = b_, a
+    ux, uy = b_[0] - a[0], b_[1] - a[1]
+    norma = math.hypot(ux, uy) or 1.0
+    ux, uy = ux / norma, uy / norma
+
+    def proiectie(p) -> float:
+        return (p[0] - a[0]) * ux + (p[1] - a[1]) * uy
+
+    orientate = []
+    for seq, fortate in grupuri:
+        p0, p1 = _seq_ends(md, seq)
+        if proiectie(p0) > proiectie(p1) + 1e-9:
+            seq = [(b, not inv) for b, inv in reversed(seq)]
+            p0, p1 = p1, p0
+        orientate.append((min(proiectie(p0), proiectie(p1)), seq, fortate, p0, p1))
+    orientate.sort(key=lambda g: g[0])
+
+    incident, partener, tee, tee_centuri = _context(ml)
+    lanturi_grup = [(_make_chain(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri), p0, p1)
+                    for _, seq, fortate, p0, p1 in orientate]
+    avert = [f"Grindă compusă forțat: {motiv}"]
+    if len(lanturi_grup) > 1:
+        avert.append("Grupuri puse cap la cap: " + " | ".join(
+            " + ".join(ml.eticheta(m.frame) for m in c.members) for c, _, _ in lanturi_grup))
+    rezultat = _uneste(ml, lanturi_grup, avert)
+    rezultat.id = "+".join(m.frame for m in rezultat.members)
+    return rezultat
+
+
+def _uneste(ml: ModelLanturi, grupuri: list, avert: list[str]) -> Chain:
+    """Lanțurile grupurilor, unul după altul: abscisele fiecăruia se decalează cu lungimea celor dinainte
+    plus golul (distanța în spațiu) până la el."""
+    membri, noduri, statii, reazeme, deschideri, zone = [], [], [], [], [], []
+    decalaj, capat_anterior = 0.0, None
+    for c, p0, p1 in grupuri:
+        if capat_anterior is not None:
+            gol = math.dist(capat_anterior, p0)
+            if gol > 1e-3:
+                avert.append(f"Gol de {gol:.2f} m înainte de {ml.eticheta(c.members[0].frame)} (abscisa "
+                             f"{decalaj:.2f} m): armarea nu se continuă acolo")
+            decalaj += gol
+        membri += [replace(m, s0=m.s0 + decalaj, s1=m.s1 + decalaj) for m in c.members]
+        noduri += c.nodes
+        statii += [s + decalaj for s in c.node_stations]
+        reazeme += [replace(r, station=r.station + decalaj) for r in c.supports]
+        for d in c.spans:
+            deschideri.append(replace(d, index=len(deschideri) + 1, s0=d.s0 + decalaj, s1=d.s1 + decalaj,
+                                      face_s0=d.face_s0 + decalaj, face_s1=d.face_s1 + decalaj))
+        zone += [{**z, "a": z["a"] + decalaj, "b": z["b"] + decalaj} for z in c.wall_zones]
+        avert += [w for w in c.warnings if w not in avert]
+        decalaj += c.length
+        capat_anterior = p1
+    c0 = grupuri[0][0]
+    return Chain("", c0.kind, c0.story, membri, noduri, statii, reazeme, deschideri, avert, zone, forced=True)
 
 
 def _context(ml: ModelLanturi):
@@ -239,20 +338,21 @@ def lant_care_contine(lanturi: list[Chain], bara: str) -> Chain | None:
 # ---------------------------------------------------------------- reguli pe etichete
 
 
-def lant_din_etichete(ml: ModelLanturi, etichete: list[str], etaj: str) -> Chain | None:
+def lant_din_etichete(ml: ModelLanturi, etichete: list[str], etaj: str, fortat: bool = True) -> Chain | None:
     """Lanțul unei reguli pe etajul dat: aceleași etichete (numele unice diferă de la etaj la etaj).
-    None dacă una din etichete lipsește pe etaj sau barele nu formează acolo o grindă continuă."""
+    None dacă una din etichete lipsește pe etaj. Regula e decizia utilizatorului, deci implicit lanțul
+    se compune și forțat (cu avertizări) dacă barele nu formează acolo o grindă continuă."""
     bare = [ml.bara(e, etaj) for e in etichete]
     if not bare or None in bare:
         return None
     try:
-        return lant_din_bare(ml, bare)
+        return lant_din_bare(ml, bare, fortat=fortat)
     except EtabsError:
         return None
 
 
 def etaje_regula(ml: ModelLanturi, etichete: list[str]) -> list[str]:
-    """Etajele pe care regula formează o grindă continuă."""
+    """Etajele pe care există toate etichetele regulii (lanțul se compune, forțat dacă e nevoie)."""
     return [e for e in ml.etaje_cu_grinzi() if lant_din_etichete(ml, etichete, e) is not None]
 
 

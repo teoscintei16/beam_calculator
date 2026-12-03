@@ -71,6 +71,7 @@ class Chain:
     spans: list[Span]
     warnings: list[str] = field(default_factory=list)
     wall_zones: list[dict] = field(default_factory=list)
+    forced: bool = False           # compus fortat de utilizator, desi barele nu formeaza o grinda continua
 
     @property
     def length(self) -> float:

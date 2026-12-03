@@ -322,7 +322,9 @@ class PanouLant(QWidget):
         self.lant, eroare = None, None
         if self.selectie:
             try:
-                self.lant = lant_din_bare(self.ml, self.selectie)
+                # utilizatorul decide: barele care nu formează o grindă continuă se leagă totuși (forțat),
+                # iar motivul apare ca avertizare; rămân erori doar barele de pe etaje diferite
+                self.lant = lant_din_bare(self.ml, self.selectie, fortat=True)
             except EtabsError as e:
                 eroare = str(e)
         self._redeseneaza(eroare)
@@ -347,7 +349,9 @@ class PanouLant(QWidget):
             if regula:
                 text += f"<br>Regulă pe etichete, aplicată pe etajele: {', '.join(etaje_regula(self.ml, list(regula)))}"
             if self.lant.warnings:
-                text += f"<br>⚠ {'; '.join(self.lant.warnings)}"
+                culoare = tema().c["atentie"]
+                text += "".join(f"<br><span style='color:{culoare}'>⚠ {w}</span>" if self.lant.forced and k < 3
+                                else f"<br>⚠ {w}" for k, w in enumerate(self.lant.warnings))
             self.lbl_info.setText(text)
         elif self.automat:
             n = sum(len(c.spans) > 1 for c in lanturi)

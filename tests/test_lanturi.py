@@ -132,10 +132,10 @@ def test_panou_selectie_manuala_si_automata(app):
     p.clic_bara(bare[0])
     p.clic_bara(bare[1])
     assert p.lant is not None and len(p.lant.spans) == 2 and p.tabel.rowCount() == 2
-    p.clic_bara(transversala)
-    assert p.lant is None and "nu formează" in p.lbl_info.text()
+    p.clic_bara(transversala)  # forțat: lanțul se compune, motivul e afișat ca avertizare
+    assert p.lant is not None and p.lant.forced and "nu formează" in p.lbl_info.text()
     p.clic_bara(transversala)  # al doilea clic o scoate
-    assert p.lant is not None
+    assert p.lant is not None and not p.lant.forced
 
     p.rb_auto.setChecked(True)
     p.clic_bara(bare[2])
@@ -298,3 +298,50 @@ def test_peretii_din_tabelele_de_obiecte():
     assert w.thickness == 0.3 and w.label == "W1" and w.point_names == ["1", "2", "3", "4"]
     xs = sorted(p[0] for p in w.points)
     assert xs[0] == pytest.approx(6.35) and xs[-1] == pytest.approx(8.15) and (w.zmin, w.zmax) == (0.0, 3.0)
+
+
+# ---------------------------------------------------------------- lanțuri forțate
+
+
+def test_lant_fortat_peste_unghiul_maxim():
+    ml, bare = _doua_bare_cu_unghi(90)
+    with pytest.raises(EtabsError):
+        lant_din_bare(ml, bare)
+    c = lant_din_bare(ml, bare, fortat=True)
+    assert c.forced and len(c.members) == 2 and len(c.spans) == 2
+    assert c.warnings[0].startswith("Grindă compusă forțat") and "±45°" in c.warnings[0]
+    assert [round(d.s0, 3) for d in c.spans] == [0.0, 5.0]  # cap la cap, fără gol
+    assert c.length == pytest.approx(10.0)
+
+
+def test_lant_fortat_peste_peretele_lung_pastreaza_golul():
+    ml, bare = perete_intre_grinzi()
+    ml.schimba_perete_max(1.5)
+    c = lant_din_bare(ml, [bare["S1", "B28"], bare["S1", "B48"]], fortat=True)
+    assert c.forced and [m.frame for m in c.members] == [bare["S1", "B28"], bare["S1", "B48"]]
+    assert [round(d.s0, 2) for d in c.spans] == [0.0, 8.15] and c.length == pytest.approx(14.5)
+    assert any("Gol de 1.80 m" in w for w in c.warnings)
+    assert any("mai lung decât limita" in w for w in c.warnings)
+
+
+def test_lant_fortat_din_bare_nelegate_si_invers_selectate():
+    ml, bare, transversala = trei_deschideri()
+    c = lant_din_bare(ml, [bare[2], bare[0]], fortat=True)  # lipsește bara din mijloc
+    assert [m.frame for m in c.members] == [bare[0], bare[2]]
+    assert [round(d.s0, 3) for d in c.spans] == [0, 11] and any("Gol de 6.00 m" in w for w in c.warnings)
+    # o selecție corectă nu e marcată forțată
+    assert not lant_din_bare(ml, bare, fortat=True).forced
+
+
+def test_etaje_diferite_raman_eroare_si_fortat():
+    ml, bare = perete_intre_grinzi(("E1", "E2"))
+    with pytest.raises(EtabsError, match="etaje diferite"):
+        lant_din_bare(ml, [bare["E1", "B28"], bare["E2", "B48"]], fortat=True)
+
+
+def test_regula_fortata_se_aplica_pe_toate_etajele():
+    ml, bare = perete_intre_grinzi(("E1", "E2"))
+    ml.schimba_perete_max(1.0)
+    c = lant_din_etichete(ml, ["B28", "B48"], "E2")
+    assert c is not None and c.forced and len(c.spans) == 2
+    assert lant_din_etichete(ml, ["B28", "B48"], "E2", fortat=False) is None

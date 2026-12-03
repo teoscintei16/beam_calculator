@@ -17,8 +17,9 @@ from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPageSize, QPdfWriter
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView
 
+from .. import armare as arm
 from ..date_intrare import E_IMPLICIT
-from ..proiect import DeschidereProiect, GrindaProiect
+from ..proiect import SECTIUNI, DeschidereProiect, GrindaProiect, configuratie
 
 TEXT = 110  # mm, înălțimea textului
 TEXT_MIC = 90
@@ -37,7 +38,7 @@ class _G:
     def __init__(self, d: DeschidereProiect, materiale: dict):
         x = d.intrari
         self.b, self.h, self.L = float(x["b"]), float(x["h"]), float(x["L"]) * 1000
-        self.arm = {k: tuple(v) for k, v in x["armare"].items()}  # (n1, d1, n2, d2, rânduri)
+        self.arm = {k: configuratie(x, k) for k in SECTIUNI}  # rânduri de grupe (n, Ø)
         self.etrieri = [tuple(e) for e in x["etrieri"]]
         self.Ow = max((float(e[0]) for e in self.etrieri), default=8.0)
         self.c_inf, self.c_sup = float(materiale.get("c_inf", 25)), float(materiale.get("c_sup", 25))
@@ -48,14 +49,11 @@ class _G:
         self.L0 = max(self.L - self.st_in - self.dr_in, 0.0)
 
     def y_jos(self, rand: int, a) -> float:
-        n1, d1, n2, d2, r = a
-        y1 = self.h - self.c_inf - self.Ow - (d1 or d2) / 2
-        return y1 if rand == 1 else y1 - (d1 or d2) / 2 - self.e - d2 / 2
+        """Ordonata (de la fața de sus) a rândului `rand` (1, 2, …) al armăturii de jos `a`."""
+        return self.h - arm.y_randuri(a, self.c_inf, self.Ow, self.e)[rand - 1]
 
     def y_sus(self, rand: int, a) -> float:
-        n1, d1, n2, d2, r = a
-        y1 = self.c_sup + self.Ow + (d1 or d2) / 2
-        return y1 if rand == 1 else y1 + (d1 or d2) / 2 + self.e + d2 / 2
+        return arm.y_randuri(a, self.c_sup, self.Ow, self.e)[rand - 1]
 
 
 def _reazem_mm(r: dict) -> tuple[float, float]:
@@ -70,11 +68,8 @@ def _reazem_mm(r: dict) -> tuple[float, float]:
 
 
 def text_armare(a) -> str:
-    n1, d1, n2, d2, r = (int(a[0]), float(a[1]), int(a[2]), float(a[3]), int(a[4]))
-    parti = [f"{n1}Ø{d1:g}"] if n1 and d1 else []
-    if n2 and d2:
-        parti.append(f"{n2}Ø{d2:g}")
-    return " + ".join(parti) + (" (2 rânduri)" if r == 2 and n2 and d2 else "") if parti else "—"
+    """„3Ø20”, „2Ø22 + 2Ø16”, „3Ø20 / 2Ø16” (rândurile, de la margine spre interior)."""
+    return arm.text(a if not a or isinstance(a[0], tuple) else arm.din_lista(a))
 
 
 def text_etrieri(etrieri) -> str:
@@ -164,12 +159,11 @@ ANCORARE_MAX = 600  # mm, cât se desenează bara dincolo de fața reazemului
 
 def _bare_jos(D: _Desen, g: _G, x0: float) -> None:
     a = g.arm["jos"]
-    n1, d1, n2, d2, r = a
     x1 = x0 + g.st_in - min(g.st_in + g.st_out - 60, ANCORARE_MAX)
     x2 = x0 + g.L - g.dr_in + min(g.dr_in + g.dr_out - 60, ANCORARE_MAX)
     carlig = 150
-    randuri = [(1, max(float(d1), float(d2)))] + ([(2, float(d2))] if int(r) == 2 and n2 and d2 else [])
-    for rand, d in randuri:
+    for rand, r in enumerate(a, start=1):
+        d = arm.diametru_max_rand(r)
         y = g.y_jos(rand, a)
         D.cale([(x1, y - carlig), (x1, y), (x2, y), (x2, y - carlig)], "armatura", max(d, 14))
 
@@ -178,12 +172,11 @@ def _bare_sus(D: _Desen, g: _G, cheie: str, x_fata: float, ancorare: float, spre
     """Barele de pe reazem: ancorate `ancorare` dincolo de fața reazemului, `lungime` în deschidere
     (spre = +1 pentru reazemul din stânga, −1 pentru cel din dreapta)."""
     a = g.arm[cheie]
-    n1, d1, n2, d2, r = a
     carlig = 150
     xa = x_fata - spre * min(ancorare, ANCORARE_MAX)
     xb = x_fata + spre * lungime
-    randuri = [(1, max(float(d1), float(d2)))] + ([(2, float(d2))] if int(r) == 2 and n2 and d2 else [])
-    for rand, d in randuri:
+    for rand, r in enumerate(a, start=1):
+        d = arm.diametru_max_rand(r)
         y = g.y_sus(rand, a)
         D.cale([(xa, y + carlig), (xa, y), (xb, y)], "armatura", max(d, 14))
 
@@ -253,23 +246,6 @@ def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale:
     D.text(NOTA, stanga, y_sec + g.h * S + 700, "cota", TEXT_MIC * 0.9)
 
 
-def _diametre_rand(n1: int, d1: float, n2: int, d2: float) -> list[float]:
-    """Barele unui rând, de la stânga la dreapta: grupa 1 la colțuri, grupa 2 printre ele."""
-    g1, g2 = [d1] * n1, [d2] * n2
-    if not g1:
-        return g2
-    if len(g1) == 1:
-        return g2[: len(g2) // 2] + g1 + g2[len(g2) // 2:]
-    mijloc = g1[1:-1]
-    out = [g1[0]]
-    while mijloc or g2:  # alternează
-        if g2:
-            out.append(g2.pop())
-        if mijloc:
-            out.append(mijloc.pop())
-    return out + [g1[-1]]
-
-
 def _rand_bare(D: _Desen, g: _G, cx: float, y: float, S: float, diametre: list[float]) -> None:
     if not diametre:
         return
@@ -301,15 +277,11 @@ def _sectiune(D: _Desen, g: _G, cx: float, y0: float, S: float, titlu: str, sus,
     e = D.s.addPath(cale, D.creion("etrier", max(g.Ow * S, 8)))
     e.setZValue(2)
 
-    for arm, y_rand in ((jos, g.y_jos), (sus, g.y_sus)):
-        if arm is None:
+    for arm_, y_rand in ((jos, g.y_jos), (sus, g.y_sus)):
+        if not arm_:
             continue
-        n1, d1, n2, d2, r = int(arm[0]), float(arm[1]), int(arm[2]), float(arm[3]), int(arm[4])
-        if r == 2 and n2 and d2:
-            _rand_bare(D, g, cx, y0 + y_rand(1, arm) * S, S, [d1] * n1)
-            _rand_bare(D, g, cx, y0 + y_rand(2, arm) * S, S, [d2] * n2)
-        else:
-            _rand_bare(D, g, cx, y0 + y_rand(1, arm) * S, S, _diametre_rand(n1, d1, n2, d2))
+        for k, r in enumerate(arm_, start=1):
+            _rand_bare(D, g, cx, y0 + y_rand(k, arm_) * S, S, arm.ordine_rand(r))
 
     D.text(titlu, cx, y0 - 170, "cota", TEXT, "centru", True)
     D.text(f"{g.b:.0f}", cx, y0 + h + 110, "cota", TEXT_MIC, "centru")
@@ -371,10 +343,9 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
         comuna = st is not None and dr is not None and g.armare_continua and st.arm["dr"] == dr.arm["st"]
         if comuna:
             a = st.arm["dr"]
-            for rand in ([1, 2] if int(a[4]) == 2 and a[2] and a[3] else [1]):
+            for rand, r in enumerate(a, start=1):
                 y = st.y_sus(rand, a)
-                D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura",
-                       max(float(a[1]), float(a[3]), 14))
+                D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura", max(arm.diametru_max_rand(r), 14))
             D.text(text_armare(a), (f_st + f_dr) / 2, -170 * k, "armatura", TEXT_MIC, "centru", True)
             continue
         if st is not None:

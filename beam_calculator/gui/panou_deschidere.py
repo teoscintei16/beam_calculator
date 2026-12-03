@@ -18,16 +18,19 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from .. import armare as arm
 from ..date_intrare import C_MIN, E_IMPLICIT, ClasaDuctilitate
 from ..materiale import CLASE_BETON
-from ..proiect import CAPETE, EFORTURI, DeschidereProiect
+from ..proiect import CAPETE, EFORTURI, DeschidereProiect, configuratie, seteaza_configuratie
 from . import widgeturi as w
+from .tema import tema
 
 NUME_CAPETE = {"I": "I (stânga)", "camp": "câmp", "J": "J (dreapta)"}
 NUME_EFORTURI = {"M_max": "M max [kNm]", "M_min": "M min [kNm]", "V_G": "V_G [kN]"}
@@ -199,11 +202,12 @@ class PanouDeschidere(QWidget):
         return g
 
     def _grup_armare(self) -> QGroupBox:
-        g = QGroupBox("Armare longitudinală:  n1 Ø1 + n2 Ø2")
+        g = QGroupBox("Armare longitudinală:  n1 Ø1 + n2 Ø2, sau pe rânduri")
         l = QGridLayout(g)
-        for j, text in enumerate(("n1", "Ø1", "n2", "Ø2", "rânduri")):
+        for j, text in enumerate(("n1", "Ø1", "n2", "Ø2", "rânduri", "sau pe rânduri")):
             l.addWidget(_antet(text), 0, 1 + j)
         self.armare: dict[str, tuple] = {}
+        self.detaliu: dict[str, QLineEdit] = {}
         for i, (cheie, text) in enumerate(SECTIUNI):
             campuri = (w.intreg(0, 30, 3), w.diametru(valoare=20), w.intreg(0, 30, 0),
                        w.diametru(optional=True), w.intreg(1, 2, 1))
@@ -212,8 +216,43 @@ class PanouDeschidere(QWidget):
             for j, camp in enumerate(campuri):
                 l.addWidget(camp, 1 + i, 1 + j)
                 _semnal(camp).connect(lambda *_, k=cheie: self._armare_schimbata(k))
-        l.addWidget(_estompat("La 2 rânduri: grupa 1 = rândul exterior, grupa 2 = rândul interior."), 4, 0, 1, 6)
+            det = QLineEdit()
+            det.setPlaceholderText("ex. 2Ø22+2Ø16 / 2Ø16")
+            det.setClearButtonEnabled(True)
+            det.setMinimumWidth(150)
+            det.setToolTip("Armarea pe rânduri, de la margine spre interior, separate prin „/”; pe un rând cel mult "
+                           "două diametre („+”). Când e completată, înlocuiește n1 Ø1 + n2 Ø2. Se acceptă și „fi”.")
+            det.textChanged.connect(lambda _t, k=cheie: self._detaliu_schimbat(k))
+            self.detaliu[cheie] = det
+            l.addWidget(det, 1 + i, 6)
+        l.addWidget(_estompat("La 2 rânduri: grupa 1 = rândul exterior, grupa 2 = rândul interior. Pe rânduri: "
+                              "„3Ø20 / 2Ø16” (rândul 1 / rândul 2), „2Ø22 + 2Ø16” (rând mixt)."), 4, 0, 1, 7)
         return g
+
+    def _detaliu_valid(self, cheie: str) -> arm.Configuratie | None:
+        text = self.detaliu[cheie].text().strip()
+        if not text:
+            return None
+        try:
+            return arm.parseaza(text)
+        except ValueError:
+            return None
+
+    def _detaliu_schimbat(self, cheie: str) -> None:
+        camp = self.detaliu[cheie]
+        text = camp.text().strip()
+        cfg = self._detaliu_valid(cheie)
+        eroare = bool(text) and cfg is None
+        camp.setProperty("eroare", eroare)
+        camp.setStyleSheet(f"border: 1px solid {tema().c['eroare']};" if eroare else "")
+        for c in self.armare[cheie]:
+            c.setEnabled(cfg is None)
+        if eroare:
+            try:
+                arm.parseaza(text)
+            except ValueError as e:
+                camp.setToolTip(f"Nu se poate citi: {e}")
+        self._armare_schimbata(cheie)
 
     def _grup_etrieri(self) -> QGroupBox:
         g = QGroupBox("Etrieri (seturi suprapuse)")
@@ -295,8 +334,8 @@ class PanouDeschidere(QWidget):
             for c in CAPETE:
                 s = x.get("statii", {}).get(c)
                 self.statii[c].setText("—" if s is None else f"{s:.3f}")
-            for cheie, valori_arm in x["armare"].items():
-                self.seteaza_armare(cheie, valori_arm)
+            for cheie in self.armare:
+                self.seteaza_configuratie(cheie, configuratie(x, cheie))
             while len(self.etrieri) > len(x["etrieri"]) and len(self.etrieri) > 1:
                 self.sterge_etrier()
             while len(self.etrieri) < len(x["etrieri"]):
@@ -336,7 +375,8 @@ class PanouDeschidere(QWidget):
             for e in EFORTURI:
                 x["eforturi"][c][e] = self._campuri[f"{c}.{e}"].value()
         x["surse"] = {k: camp.toolTip() for k, camp in self._campuri.items() if w.din_etabs(camp)}
-        x["armare"] = {k: self.armare_lista(k) for k in self.armare}
+        for k in self.armare:
+            seteaza_configuratie(x, k, self.configuratie(k))
         x["etrieri"] = [[d_.currentData(), s.value(), n.value()] for _, d_, s, n in self.etrieri]
 
     def armare_lista(self, cheie: str) -> list:
@@ -355,6 +395,23 @@ class PanouDeschidere(QWidget):
         r.setValue(int(valori[4]))
         for c in campuri:
             c.blockSignals(False)
+
+    def configuratie(self, cheie: str) -> arm.Configuratie:
+        """Armarea secțiunii: câmpul „pe rânduri” dacă e completat corect, altfel n1Ø1 + n2Ø2."""
+        return self._detaliu_valid(cheie) or arm.din_lista(self.armare_lista(cheie))
+
+    def seteaza_configuratie(self, cheie: str, cfg: arm.Configuratie) -> None:
+        exact = arm.in_lista(cfg)
+        self.seteaza_armare(cheie, exact if exact is not None else arm.aproximare_lista(cfg))
+        det = self.detaliu[cheie]
+        det.blockSignals(True)
+        det.setText("" if exact is not None else arm.text(cfg))
+        det.blockSignals(False)
+        incarcare, self._incarcare = self._incarcare, True
+        try:
+            self._detaliu_schimbat(cheie)
+        finally:
+            self._incarcare = incarcare
 
     def clasa_ductilitate(self) -> ClasaDuctilitate | None:
         return ClasaDuctilitate(self.cb_dc.currentData()) if self.cb_dc.currentData() else None

@@ -1,0 +1,464 @@
+"""Motorul de propunere a armării longitudinale.
+
+    propune(grinda, reguli) -> Propunere
+    aplica(grinda, solutie)            # scrie armarea în datele deschiderilor
+
+Pașii (docs/motor_armare.md):
+1. modelul: zonele grinzii (câmpuri, reazeme exterioare, reazeme interioare – comune sau nu), cu
+   secțiunile și momentele din nucleul de calcul; la simetrie forțată, zonele simetrice devin o entitate;
+2. pentru fiecare profil, în ordine: variantele valide ale fiecărei entități (reguli hard), ordonate cu
+   comparatorul local; în câmp variantele depind de armarea aleasă pe reazeme (regula de 50 %);
+3. căutare globală (beam search) peste entități, cu comparatorul global; la o grindă simplă e exhaustivă;
+4. verificarea finală a fiecărei deschideri cu nucleul de calcul (`calculeaza`).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from copy import deepcopy
+from dataclasses import dataclass, field
+from functools import cmp_to_key
+
+from .. import armare as arm
+from ..calcul import calculeaza, momente_de_calcul, rho_minim
+from ..date_intrare import C_MIN, E_IMPLICIT, DateInvalide
+from ..proiect import GrindaProiect, date_grinda, seteaza_configuratie
+from . import candidati
+from .criterii import Stat, compara, metrici
+from .reguli import Profil, Reguli
+from .zone import Entitate, Parte, Sectiune, Varianta, Zona, evalueaza
+
+
+# ---------------------------------------------------------------- modelul grinzii
+
+
+@dataclass
+class Model:
+    zone: list[Zona]
+    entitati: list[Entitate]
+    entitate_zonei: list[int]  # zona i → indexul entității
+    secvente: list[list[int]]  # [reazemele de la stânga la dreapta, câmpurile]
+    perechi_similare: list[tuple[int, int]]  # zone simetrice cu aceeași secțiune și momente apropiate
+    etichete: list[str]  # deschiderile
+    zona_fetei: dict  # (deschidere, fața) → indexul zonei
+
+    @property
+    def n(self) -> int:
+        return len(self.etichete)
+
+    def ordine(self) -> list[int]:
+        """Entitățile în ordinea căutării: reazemele de la stânga la dreapta, fiecare câmp imediat după ce
+        sunt alese reazemele deschiderilor lui."""
+        dep = {}
+        for e, ent in enumerate(self.entitati):
+            if ent.tip == "camp":
+                dep[e] = {self.entitate_zonei[self.zona_fetei[(i, f)]] for i in ent.deschideri for f in ("st", "dr")}
+        out, puse, asteapta = [], set(), []
+        for i in range(self.n):
+            for f in ("st", "dr"):
+                e = self.entitate_zonei[self.zona_fetei[(i, f)]]
+                if e not in puse:
+                    out.append(e)
+                    puse.add(e)
+            e = self.entitate_zonei[self.zona_fetei[(i, "jos")]]
+            if e not in puse and e not in asteapta:
+                asteapta.append(e)
+            for e in list(asteapta):
+                if dep[e] <= puse:
+                    out.append(e)
+                    puse.add(e)
+                    asteapta.remove(e)
+        return out + [e for e in asteapta if e not in puse]
+
+
+def reazem_comun(grinda: GrindaProiect, reguli: Reguli) -> bool:
+    if reguli.reazem_comun == "da":
+        return True
+    if reguli.reazem_comun == "nu":
+        return False
+    return bool(grinda.armare_continua)
+
+
+def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
+    """Ridică `DateInvalide` dacă o deschidere nu are datele necesare (ex. clasa de ductilitate)."""
+    erori, sus, jos, M = [], [], [], []
+    et = [d.eticheta or f"D{i + 1}" for i, d in enumerate(grinda.deschideri)]
+    if not grinda.deschideri:
+        raise DateInvalide(["grinda nu are deschideri"])
+    for i, d in enumerate(grinda.deschideri):
+        x = d.intrari
+        try:
+            dg = date_grinda(x, grinda.materiale, et[i])
+        except DateInvalide as ex:
+            erori += [f"{et[i]}: {m}" for m in ex.erori]
+            continue
+        if not (dg.b > 0 and dg.h > 0):
+            erori.append(f"{et[i]}: secțiunea trebuie să aibă b > 0 și h > 0")
+            continue
+        Ow = max((float(s[0]) for s in x.get("etrieri") or []), default=8.0)
+        e = E_IMPLICIT if dg.e is None else dg.e
+        rho = rho_minim(dg)
+        f = dict(fcd=dg.beton.fcd, fyd=dg.otel.fyd, rho_min=rho)
+        jos.append(Sectiune(dg.b, dg.h, max(dg.c_inf, C_MIN), Ow, e, **f))
+        sus.append(Sectiune(dg.b, dg.h, max(dg.c_sup, C_MIN), Ow, e, **f))
+        M.append(momente_de_calcul(dg))
+    if erori:
+        raise DateInvalide(erori)
+
+    n = len(et)
+    comun = reazem_comun(grinda, reguli)
+    reazeme = [Zona("R0", "reazem", "Reazem stânga" if n == 1 else f"Reazem exterior stânga ({et[0]})",
+                    [Parte(0, "st", sus[0], M[0]["st"])])]
+    for j in range(1, n):
+        a, b = Parte(j - 1, "dr", sus[j - 1], M[j - 1]["dr"]), Parte(j, "st", sus[j], M[j]["st"])
+        if comun:
+            reazeme.append(Zona(f"R{j}", "reazem", f"Reazem interior {et[j - 1]}–{et[j]}", [a, b], interior=True))
+        else:
+            reazeme.append(Zona(f"R{j}a", "reazem", f"Reazem {et[j - 1]} dreapta", [a], interior=True))
+            reazeme.append(Zona(f"R{j}b", "reazem", f"Reazem {et[j]} stânga", [b], interior=True))
+    reazeme.append(Zona(f"R{n}", "reazem", "Reazem dreapta" if n == 1 else f"Reazem exterior dreapta ({et[-1]})",
+                        [Parte(n - 1, "dr", sus[-1], M[-1]["dr"])]))
+    campuri = [Zona(f"C{i + 1}", "camp", "Câmp" if n == 1 else f"Câmp {et[i]}", [Parte(i, "jos", jos[i], M[i]["jos"])])
+               for i in range(n)]
+    zone = reazeme + campuri
+    secvente = [list(range(len(reazeme))), list(range(len(reazeme), len(zone)))]
+    zona_fetei = {(p.deschidere, p.fata): k for k, z in enumerate(zone) for p in z.parti}
+
+    oglinda = [(s[k], s[-1 - k]) for s in secvente for k in range(len(s) // 2)]
+
+    def similare(i: int, j: int) -> bool:
+        geo = lambda z: sorted((p.sectiune.b, p.sectiune.h, p.sectiune.c) for p in z.parti)  # noqa: E731
+        if geo(zone[i]) != geo(zone[j]):
+            return False
+        a, b = zone[i].M_Ed, zone[j].M_Ed
+        return abs(a - b) <= reguli.toleranta_similaritate * max(a, b) + 1e-9
+
+    # entitățile: la simetrie forțată, perechile în oglindă primesc aceeași armare
+    grup = list(range(len(zone)))
+    if reguli.simetrie_fortata:
+        for i, j in oglinda:
+            grup[j] = grup[i]
+    entitati, entitate_zonei, idx = [], [0] * len(zone), {}
+    for k, z in enumerate(zone):
+        g = grup[k]
+        if g not in idx:
+            idx[g] = len(entitati)
+            entitati.append(Entitate(z.id, [z]))
+        else:
+            ent = entitati[idx[g]]
+            ent.zone.append(z)
+            ent.id += "=" + z.id
+        entitate_zonei[k] = idx[g]
+    return Model(zone, entitati, entitate_zonei, secvente, [p for p in oglinda if similare(*p)], et, zona_fetei)
+
+
+# ---------------------------------------------------------------- rezultatul
+
+
+@dataclass
+class Solutie:
+    variante: dict  # zona.id → Varianta
+    metrici: dict
+    profil: int  # indexul profilului
+    armare: list  # pe deschideri: {"jos": cfg, "st": cfg, "dr": cfg}
+
+    def text(self, model: Model) -> list[str]:
+        return [f"{z.eticheta}: {self.variante[z.id].text}" for z in model.zone]
+
+
+@dataclass
+class Propunere:
+    status: str  # "ok" | "insuficient" | "date"
+    model: Model | None = None
+    reguli: Reguli | None = None
+    solutie: Solutie | None = None
+    alternative: list = field(default_factory=list)
+    mesaje: list = field(default_factory=list)
+    diagnostic: list = field(default_factory=list)  # de ce au căzut profilele încercate
+    verificare: list = field(default_factory=list)  # pe deschideri, după aplicare: {eticheta, ok, probleme}
+    timp: float = 0.0
+
+    @property
+    def profil(self) -> Profil | None:
+        return self.reguli.profile[self.solutie.profil] if self.solutie and self.reguli else None
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+class _FaraSolutie(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- căutarea
+
+
+class _Cautare:
+    def __init__(self, model: Model, reguli: Reguli, profil: Profil, ip: int, stat: dict):
+        self.m, self.r, self.p, self.ip = model, reguli, profil, ip
+        self.stat = stat  # cfg → Stat, comun profilelor
+        self.cand: dict = {}
+        self.evaluate: dict = {}
+        self.valide_cache: dict = {}
+        self.criterii = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua
+        self.pool: dict[str, set] = {}
+
+    # --- variante locale
+
+    def _stat(self, cfg) -> Stat:
+        s = self.stat.get(cfg)
+        if s is None:
+            s = self.stat[cfg] = Stat.din(cfg)
+        return s
+
+    def toate(self, e: int) -> list[Varianta]:
+        if e not in self.evaluate:
+            ent = self.m.entitati[e]
+            cheie = (round(ent.b_min, 3), round(ent.Ow_max, 3))
+            if cheie not in self.cand:
+                self.cand[cheie] = candidati.genereaza(self.p, self.r, ent.b_min, ent.Ow_max)
+            self.evaluate[e] = [evalueaza(ent, cfg, self.r) for cfg in self.cand[cheie]]
+        return self.evaluate[e]
+
+    def raport_minim(self, ent: Entitate) -> float:
+        if ent.tip == "reazem" and ent.interior and self.r.permite_redistribuire:
+            return min(self.r.raport_minim, self.r.raport_minim_redistribuire)
+        return self.r.raport_minim
+
+    def valide(self, e: int, As_nec: float = 0.0) -> list[Varianta]:
+        """Variantele care respectă regulile hard, ordonate cu comparatorul local. `As_nec` – aria pe care
+        armătura din câmp trebuie s-o depășească (regula de 50 %)."""
+        cheie = (e, round(As_nec, 3))
+        if cheie in self.valide_cache:
+            return self.valide_cache[cheie]
+        ent, r = self.m.entitati[e], self.r
+        rmin = self.raport_minim(ent)
+        L = [v for v in self.toate(e)
+             if v.ok_rho and (As_nec <= 0 or v.As > As_nec + 1e-9) and (v.M_Ed <= 0 or v.raport >= rmin - 1e-9)]
+        if L and r.raport_maxim > 0:
+            vmin = min(L, key=lambda v: (v.As, -v.raport))
+            if vmin.raport > r.raport_maxim + 1e-9:  # zonă guvernată de armarea minimă: toleranța constructivă
+                L = [v for v in L if v.As <= vmin.As * (1 + r.toleranta_constructiva) + 1e-6]
+            else:
+                L = [v for v in L if v.raport <= r.raport_maxim + 1e-9]
+        if L and r.mix_doar_daca_aduce_avantaj:
+            L = self._filtru_mixt(L)
+        ent_tip = ent.tip
+        cache = {}
+
+        def met(v):
+            if v.cfg not in cache:
+                cache[v.cfg] = metrici([(ent_tip, v, self._stat(v.cfg))])
+            return cache[v.cfg]
+
+        L.sort(key=cmp_to_key(lambda a, b: compara(met(a), met(b), r.criterii_simpla, r) or (a.As > b.As) - (a.As < b.As)))
+        self.valide_cache[cheie] = L
+        return L
+
+    def _filtru_mixt(self, L: list[Varianta]) -> list[Varianta]:
+        def mixt(v):
+            return any(arm.este_mixt(x) for x in v.cfg)
+
+        def abatere(v):
+            return abs(v.raport - 1) if math.isfinite(v.raport) else math.inf
+
+        uniforme = [v for v in L if not mixt(v)]
+        out = []
+        for v in L:
+            if not mixt(v):
+                out.append(v)
+                continue
+            sv, pastreaza = self._stat(v.cfg), True
+            for u in uniforme:
+                su = self._stat(u.cfg)
+                if su.randuri <= sv.randuri and su.dmax <= sv.dmax and su.bare <= sv.bare:
+                    if not (abatere(u) - abatere(v) >= self.r.mix_avantaj_raport and sv.bare <= su.bare + 1):
+                        pastreaza = False
+                        break
+            if pastreaza:
+                out.append(v)
+        return out
+
+    def variante(self, e: int, As_nec: float) -> list[Varianta]:
+        L = self.valide(e, As_nec)
+        K = max(1, int(self.r.variante_per_zona))
+        top = L[:K]
+        pool = self.pool.get(self.m.entitati[e].tip)
+        if pool:
+            top = top + [v for v in L[K:] if v.cfg in pool]
+        return top
+
+    # --- căutarea globală
+
+    def As_necesar(self, e: int, stare: dict) -> float:
+        ent = self.m.entitati[e]
+        As = 0.0
+        for i in ent.deschideri:
+            for f in ("st", "dr"):
+                v = stare.get(self.m.entitate_zonei[self.m.zona_fetei[(i, f)]])
+                if v is not None:
+                    As = max(As, v.As)
+        return self.r.procent_camp * As
+
+    def alocare(self, stare: dict) -> list:
+        out = []
+        for k, z in enumerate(self.m.zone):
+            v = stare.get(self.m.entitate_zonei[k])
+            out.append(None if v is None else (z.tip, v, self._stat(v.cfg)))
+        return out
+
+    def metrici(self, stare: dict) -> dict:
+        r = self.r
+        perechi = [] if r.simetrie_fortata else self.m.perechi_similare
+        return metrici(self.alocare(stare), perechi, r.familii_separate_pe_tip, self.m.secvente)
+
+    def ok_redistribuire(self, stare: dict) -> bool:
+        if not self.r.permite_redistribuire:
+            return True
+        x = [stare[self.m.entitate_zonei[k]] for k, z in enumerate(self.m.zone) if z.tip == "reazem" and z.interior]
+        x = [(v.M_Rd, v.M_Ed) for v in x if v.M_Ed > 0]
+        if all(mrd >= med - 1e-9 for mrd, med in x):
+            return True
+        return sum(a for a, _ in x) >= sum(b for _, b in x) - 1e-9 and any(mrd > med + 1e-9 for mrd, med in x)
+
+    def compara(self, a, b) -> int:
+        return compara(a[1], b[1], self.criterii, self.r)
+
+    def cauta(self) -> list[tuple[dict, dict]]:
+        m, r = self.m, self.r
+        if r.familii_pool:
+            for e, ent in enumerate(m.entitati):
+                self.pool.setdefault(ent.tip, set()).update(v.cfg for v in self.valide(e)[: max(1, r.variante_per_zona)])
+        W = max(1, int(r.latime_cautare))
+        stari: list[tuple[dict, dict]] = [({}, {})]
+        for e in m.ordine():
+            ent = m.entitati[e]
+            noi = []
+            for stare, _ in stari:
+                As_nec = self.As_necesar(e, stare) if ent.tip == "camp" else 0.0
+                for v in self.variante(e, As_nec):
+                    s = dict(stare)
+                    s[e] = v
+                    noi.append((s, None))
+            if not noi:
+                raise _FaraSolutie(self._diagnostic(e))
+            noi = [(s, self.metrici(s)) for s, _ in noi]
+            if r.max_familii > 0:
+                noi = [x for x in noi if x[1]["familii"] <= r.max_familii]
+                if not noi:
+                    raise _FaraSolutie(f"nicio soluție nu are cel mult {r.max_familii} familii de armare")
+            if len(noi) > W:
+                noi.sort(key=cmp_to_key(self.compara))
+                noi = noi[:W]
+            stari = noi
+        stari = [x for x in stari if self.ok_redistribuire(x[0])]
+        if not stari:
+            raise _FaraSolutie("redistribuirea pe reazemele interioare nu e justificată (ΣMRd < ΣMEd sau niciun "
+                               "reazem cu surplus)")
+        stari.sort(key=cmp_to_key(self.compara))
+        return stari
+
+    def _diagnostic(self, e: int) -> str:
+        ent = self.m.entitati[e]
+        if self.valide(e):
+            return (f"{ent.eticheta}: nicio armare nu respectă împreună regula de {self.r.procent_camp:.0%} din "
+                    f"armarea reazemelor și MRd/MEd ≤ {self.r.raport_maxim:g}")
+        toate = self.toate(e)
+        if not toate:
+            return f"{ent.eticheta}: nicio configurație nu încape în lățimea b = {ent.b_min:g} mm"
+        Mmax = max(v.M_Rd for v in toate)
+        if Mmax < ent.M_Ed * self.raport_minim(ent):
+            return f"{ent.eticheta}: MEd = {ent.M_Ed:.1f} kNm > cel mai mare MRd posibil = {Mmax:.1f} kNm"
+        return f"{ent.eticheta}: nicio armare nu respectă împreună MRd/MEd ≥ 1, ρmin și MRd/MEd ≤ {self.r.raport_maxim:g}"
+
+
+# ---------------------------------------------------------------- API
+
+
+def _solutie(model: Model, stare: dict, met: dict, ip: int) -> Solutie:
+    variante = {z.id: stare[model.entitate_zonei[k]] for k, z in enumerate(model.zone)}
+    armare = [{} for _ in range(model.n)]
+    for z in model.zone:
+        for p in z.parti:
+            armare[p.deschidere][p.fata] = variante[z.id].cfg
+    return Solutie(variante, met, ip, armare)
+
+
+def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
+    t0 = time.perf_counter()
+    reguli = reguli or Reguli()
+    try:
+        model = construieste_model(grinda, reguli)
+    except DateInvalide as ex:
+        return Propunere("date", reguli=reguli, mesaje=list(ex.erori), timp=time.perf_counter() - t0)
+
+    stat: dict = {}
+    gasite: list[tuple[tuple[dict, dict], int]] = []
+    diagnostic = []
+    for ip, profil in enumerate(reguli.profile):
+        c = _Cautare(model, reguli, profil, ip, stat)
+        try:
+            sol = c.cauta()
+        except _FaraSolutie as ex:
+            diagnostic.append(f"Profil {profil.nume}: {ex}")
+            continue
+        gasite += [(x, ip) for x in sol]
+        if reguli.oprire_la_primul_profil:
+            break
+
+    if not gasite:
+        return Propunere("insuficient", model, reguli, diagnostic=diagnostic,
+                         mesaje=["Nicio soluție în profilele definite: schimbă secțiunea, betonul, oțelul sau regulile."],
+                         timp=time.perf_counter() - t0)
+
+    crit = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua
+    gasite.sort(key=cmp_to_key(lambda a, b: compara(a[0][1], b[0][1], crit, reguli) or (a[1] - b[1])))
+    solutii = [_solutie(model, s, met, ip) for (s, met), ip in gasite[: 1 + max(0, int(reguli.alternative))]]
+    prop = Propunere("ok", model, reguli, solutii[0], solutii[1:], diagnostic=diagnostic)
+    prop.verificare = verifica(grinda, solutii[0])
+    if reguli.permite_redistribuire and any(v.raport < 1 for v in solutii[0].variante.values()):
+        prop.mesaje.append("Soluția folosește redistribuirea pe reazemele interioare (MRd/MEd < 1 local).")
+    prop.timp = time.perf_counter() - t0
+    return prop
+
+
+def aplica(grinda: GrindaProiect, solutie: Solutie) -> None:
+    """Scrie armarea soluției în datele deschiderilor (stirrupii și restul datelor rămân)."""
+    for d, a in zip(grinda.deschideri, solutie.armare):
+        for k, cfg in a.items():
+            seteaza_configuratie(d.intrari, k, cfg)
+
+
+def verifica(grinda: GrindaProiect, solutie: Solutie) -> list[dict]:
+    """Verificarea completă a fiecărei deschideri cu nucleul de calcul, cu armarea propusă."""
+    g = deepcopy(grinda)
+    aplica(g, solutie)
+    out = []
+    nume = {"jos": "câmp", "st": "reazem stânga", "dr": "reazem dreapta"}
+    for i, d in enumerate(g.deschideri):
+        et = d.eticheta or f"D{i + 1}"
+        try:
+            r = calculeaza(date_grinda(d.intrari, g.materiale, et))
+        except DateInvalide as ex:
+            out.append({"eticheta": et, "ok": False, "probleme": list(ex.erori), "avertizari": []})
+            continue
+        prob = []
+        for k, s in r.sectiuni.items():
+            if not s.ok_moment:
+                prob.append(f"{nume[k]}: MRd = {s.M_Rd:.1f} < MEd = {s.M_Ed:.1f} kNm")
+            if not s.ok_rho_min:
+                prob.append(f"{nume[k]}: ρ = {s.rho:.4f} < ρmin = {s.rho_min:.4f}")
+        if not r.ok_completare:
+            prob.append("câmp: As ≤ 50 % din armătura reazemelor (7.3)")
+        if not r.forte_taietoare.ok_etrieri:
+            prob.append(f"etrierii nu mai sunt suficienți: VRd,s = {r.forte_taietoare.V_Rd_s:.1f} < "
+                        f"Vetr = {r.forte_taietoare.V_etr:.1f} kN (forța tăietoare crește cu MRd)")
+        av = []
+        if r.forte_taietoare.inclinate_necesare:
+            av.append("sunt necesare bare înclinate")
+        if r.cuplare.activa:
+            av.append("avertizare: grindă de cuplare")
+        out.append({"eticheta": et, "ok": r.ok, "probleme": prob, "avertizari": av})
+    return out

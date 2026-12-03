@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from . import armare as _arm
 from .date_intrare import (
     C_MIN,
     E_IMPLICIT,
@@ -148,15 +149,16 @@ def momente_de_calcul(date: DateGrinda) -> dict[str, float]:
 
 
 def inaltime_utila(date: DateGrinda, sectiune: str, c: float, Ow_max: float, e: float) -> float:
-    """Pasul 2."""
-    a = date.armare(sectiune)
-    A1 = arie_bare(a.n1, a.d1)
-    A2 = arie_bare(a.n2, a.d2)
-    if a.randuri == 1 or A2 == 0:
-        return date.h - c - Ow_max - max(a.d1, a.d2) / 2
-    y1 = c + Ow_max + a.d1 / 2
-    y2 = c + Ow_max + a.d1 + e + a.d2 / 2
-    return date.h - (A1 * y1 + A2 * y2) / (A1 + A2)
+    """Pasul 2: d la centrul de greutate al armăturii întinse, pe oricâte rânduri
+    (la un rând: h − c − Øw − Ømax/2; la două rânduri ca în algoritm)."""
+    return _arm.inaltime_utila(date.armare(sectiune).configuratie(), date.h, c, Ow_max, e)
+
+
+def moment_capabil(As: float, d: float, b: float, fcd: float, fyd: float) -> tuple[float, float, float]:
+    """Pasul 6: (x, z, M_Rd) – mm, mm, kNm."""
+    x = As * fyd / (LAMBDA * ETA * b * fcd)
+    z = d - LAMBDA * x / 2
+    return x, z, As * fyd * z * 1e-6
 
 
 def calculeaza(date: DateGrinda) -> RezultatGrinda:
@@ -175,7 +177,7 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     # e: implicit 25 mm, semnalat dacă se folosește
     if date.e is None:
         e = E_IMPLICIT
-        if any(date.armare(k).randuri == 2 and date.armare(k).n2 > 0 for k in SECTIUNI):
+        if any(len(date.armare(k).configuratie()) > 1 for k in SECTIUNI):
             mesaje.append(f"e = {E_IMPLICIT:g} mm (implicit)")
     else:
         e = date.e
@@ -194,11 +196,9 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     for k in SECTIUNI:
         a = date.armare(k)
         d = inaltime_utila(date, k, acoperire[k], Ow_max, e)
-        As = arie_bare(a.n1, a.d1) + arie_bare(a.n2, a.d2)
+        As = _arm.arie(a.configuratie())
         As_nec = max(M_Ed[k] * 1e6 / (fyd * d), rho_min * b * d)
-        x = As * fyd / (LAMBDA * ETA * b * fcd)
-        z = d - LAMBDA * x / 2
-        M_Rd = As * fyd * z * 1e-6
+        x, z, M_Rd = moment_capabil(As, d, b, fcd, fyd)
         if z <= 0:
             mesaje.append(f"secțiunea {k}: brațul de pârghie z = {z:.1f} mm ≤ 0 (armare excesivă)")
         sectiuni[k] = RezultatSectiune(

@@ -70,6 +70,7 @@ class TabDeschidere(QWidget):
 class TabGrinda(QWidget):
     modificat = Signal()
     cere_recitire = Signal(object)  # TabGrinda: recitește eforturile din ETABS
+    cere_propunere = Signal(object)  # TabGrinda: propune armarea (motorul de propunere)
     stare_schimbata = Signal()  # un calcul s-a terminat (lista proiectului își actualizează simbolurile)
 
     def __init__(self, g: GrindaProiect, parent=None):
@@ -92,12 +93,14 @@ class TabGrinda(QWidget):
         self.btn_recitire = QPushButton("Recitește din ETABS")
         self.btn_recitire.setToolTip("Recitește geometria, DC și eforturile; armarea și etrierii rămân.")
         self.btn_export = QPushButton("Exportă schița…")
+        self.btn_propune = QPushButton("Propune armarea…")
+        self.btn_propune.setToolTip("Generează armarea longitudinală după regulile de armare (Ctrl+R).")
         antet = QHBoxLayout()
         texte = QVBoxLayout()
         texte.addWidget(self.lbl_titlu)
         texte.addWidget(self.lbl_info)
         antet.addLayout(texte, 1)
-        for b in (self.btn_recitire, self.btn_export, self.btn_calcul_toate):
+        for b in (self.btn_recitire, self.btn_export, self.btn_propune, self.btn_calcul_toate):
             antet.addWidget(b)
 
         self.materiale = PanouMateriale()
@@ -143,6 +146,7 @@ class TabGrinda(QWidget):
         self.btn_recitire.clicked.connect(lambda: self.cere_recitire.emit(self))
         self.btn_recitire.setVisible(g.sursa == "etabs")
         self.btn_export.clicked.connect(self._exporta)
+        self.btn_propune.clicked.connect(lambda: self.cere_propunere.emit(self))
         tema().schimbata.connect(self.actualizeaza_desene)
         self._actualizeaza_antet()
         self._actualizeaza_taburi()
@@ -194,10 +198,10 @@ class TabGrinda(QWidget):
             return
         sursa = self.deschideri[i].formular
         if cheie == "dr" and i + 1 < len(self.deschideri):
-            self.deschideri[i + 1].formular.seteaza_armare("st", sursa.armare_lista("dr"))
+            self.deschideri[i + 1].formular.seteaza_configuratie("st", sursa.configuratie("dr"))
             self._modificat_deschidere(i + 1)
         elif cheie == "st" and i > 0:
-            self.deschideri[i - 1].formular.seteaza_armare("dr", sursa.armare_lista("st"))
+            self.deschideri[i - 1].formular.seteaza_configuratie("dr", sursa.configuratie("st"))
             self._modificat_deschidere(i - 1)
 
     # ------------------------------------------------------------ calcul
@@ -256,7 +260,10 @@ class TabGrinda(QWidget):
                 "din ETABS" if g.sursa == "etabs" else "introdusă manual"]
         if g.membri:
             info.append("bare: " + " + ".join(g.membri))
-        self.lbl_info.setText(" · ".join(info) + ("<br>⚠ " + "; ".join(g.avertizari) if g.avertizari else ""))
+        culoare = tema().c["atentie"]
+        self.lbl_info.setText(" · ".join(info) + "".join(
+            f"<br><span style='color:{culoare}'>⚠ {a}</span>" if a.startswith("Grindă compusă forțat") or
+            a.startswith("Gol de") else f"<br>⚠ {a}" for a in g.avertizari))
 
     def _actualizeaza_taburi(self) -> None:
         for i, d in enumerate(self.g.deschideri):

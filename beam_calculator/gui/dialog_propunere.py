@@ -1,0 +1,207 @@
+"""Dialogul propunerii de armare: rulează motorul pe o grindă, arată soluția (și alternativele) pe zone,
+diagnosticul profilelor încercate și verificarea fiecărei deschideri; „Aplică” scrie armarea aleasă."""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..proiect import GrindaProiect
+from ..propunere import Propunere, Reguli, propune
+from .tema import tema
+
+COLOANE = ("Zona", "MEd [kNm]", "Armare propusă", "As [mm²]", "MRd [kNm]", "MRd/MEd", "Actual")
+
+
+class DialogPropunere(QDialog):
+    cere_reguli = Signal()  # utilizatorul vrea să editeze regulile (fereastra le schimbă și apelează `ruleaza`)
+
+    def __init__(self, g: GrindaProiect, reguli: Reguli, parent=None):
+        super().__init__(parent)
+        self.g, self.reguli = g, reguli
+        self.p: Propunere | None = None
+        self.setWindowTitle(f"Propunere de armare – {g.titlu}" + (f" · {g.etaj}" if g.etaj else ""))
+        self.setMinimumSize(980, 620)
+
+        self.lbl_stare = QLabel()
+        self.lbl_stare.setProperty("rol", "titlu")
+        self.lbl_info = QLabel()
+        self.lbl_info.setProperty("rol", "estompat")
+        self.lbl_info.setWordWrap(True)
+        self.cb_solutie = QComboBox()
+        self.cb_solutie.currentIndexChanged.connect(self._arata_solutia)
+
+        self.tabel = QTableWidget(0, len(COLOANE))
+        self.tabel.setHorizontalHeaderLabels(COLOANE)
+        self.tabel.verticalHeader().setVisible(False)
+        self.tabel.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabel.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        hh = self.tabel.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        hh.setStretchLastSection(True)
+        self.detalii = QTextBrowser()
+        self.detalii.setOpenLinks(False)
+
+        self.btn_reguli = QPushButton("Reguli…")
+        self.btn_reguli.clicked.connect(self.cere_reguli.emit)
+        self.btn_aplica = QPushButton("Aplică armarea")
+        self.btn_aplica.setProperty("primar", True)
+        self.btn_aplica.clicked.connect(self.accept)
+        b_inchide = QPushButton("Închide")
+        b_inchide.clicked.connect(self.reject)
+
+        sus = QHBoxLayout()
+        texte = QVBoxLayout()
+        texte.addWidget(self.lbl_stare)
+        texte.addWidget(self.lbl_info)
+        sus.addLayout(texte, 1)
+        sus.addWidget(QLabel("Soluția:"))
+        sus.addWidget(self.cb_solutie)
+        imparte = QSplitter(Qt.Orientation.Vertical)
+        imparte.addWidget(self.tabel)
+        imparte.addWidget(self.detalii)
+        imparte.setStretchFactor(0, 3)
+        imparte.setStretchFactor(1, 2)
+        jos = QHBoxLayout()
+        jos.addWidget(self.btn_reguli)
+        jos.addStretch(1)
+        jos.addWidget(self.btn_aplica)
+        jos.addWidget(b_inchide)
+        l = QVBoxLayout(self)
+        l.addLayout(sus)
+        l.addWidget(imparte, 1)
+        l.addLayout(jos)
+        self.ruleaza()
+
+    # ------------------------------------------------------------ motor
+
+    def ruleaza(self, reguli: Reguli | None = None) -> None:
+        if reguli is not None:
+            self.reguli = reguli
+        self.p = propune(self.g, self.reguli)
+        p = self.p
+        c = tema().c
+        self.cb_solutie.blockSignals(True)
+        self.cb_solutie.clear()
+        if p.ok:
+            for k, s in enumerate([p.solutie] + p.alternative):
+                m = s.metrici
+                eticheta = "Cea mai bună" if k == 0 else f"Alternativa {k}"
+                self.cb_solutie.addItem(f"{eticheta}: {m['bare']} bare, Φmax {m['dmax']:g}, "
+                                        f"{m['familii']} familii, As {m['arie']:.0f} mm²", k)
+        self.cb_solutie.blockSignals(False)
+        self.cb_solutie.setEnabled(p.ok)
+        self.btn_aplica.setEnabled(p.ok)
+
+        if p.status == "date":
+            self.lbl_stare.setText("Datele grinzii nu sunt complete")
+            self.lbl_stare.setStyleSheet(f"color: {c['eroare']}")
+            self.lbl_info.setText("Completează datele de mai jos, apoi rulează din nou.")
+        elif p.status == "insuficient":
+            self.lbl_stare.setText("✘ Secțiune insuficientă")
+            self.lbl_stare.setStyleSheet(f"color: {c['eroare']}")
+            self.lbl_info.setText("Nicio soluție în profilele definite. Schimbă secțiunea, betonul, oțelul sau regulile "
+                                  "(de exemplu redistribuirea sau un profil suplimentar).")
+        else:
+            ok = all(v["ok"] for v in p.verificare)
+            self.lbl_stare.setText(("✔ " if ok else "⚠ ") + f"Profil {p.profil.nume}")
+            self.lbl_stare.setStyleSheet(f"color: {c['ok'] if ok else c['atentie']}")
+            n = p.model.n
+            self.lbl_info.setText(
+                f"{n} {'deschidere' if n == 1 else 'deschideri'}, {len(p.model.zone)} zone · "
+                f"reazem interior {'comun' if any(z.interior and len(z.parti) == 2 for z in p.model.zone) else 'separat'}"
+                f" · MRd: {self.reguli.metoda_Mrd} · {p.timp * 1000:.0f} ms"
+                + (" · simetrie forțată" if self.reguli.simetrie_fortata else "")
+                + (" · redistribuire permisă" if self.reguli.permite_redistribuire else ""))
+        self._arata_solutia()
+
+    def solutie(self):
+        if not (self.p and self.p.ok):
+            return None
+        k = max(0, self.cb_solutie.currentIndex())
+        return ([self.p.solutie] + self.p.alternative)[k]
+
+    # ------------------------------------------------------------ afișare
+
+    def _arata_solutia(self) -> None:
+        p, s = self.p, self.solutie()
+        c = tema().c
+        self.tabel.setRowCount(0)
+        if s is not None:
+            actual = self._armare_actuala()
+            for z in p.model.zone:
+                v = s.variante[z.id]
+                r = v.raport
+                act = {actual.get((x.deschidere, x.fata)) for x in z.parti}
+                valori = (z.eticheta, f"{v.M_Ed:.1f}", v.text, f"{v.As:.0f}", f"{v.M_Rd:.1f}",
+                          "∞" if not math.isfinite(r) else f"{r:.2f}", " | ".join(sorted(a for a in act if a)))
+                i = self.tabel.rowCount()
+                self.tabel.insertRow(i)
+                for j, t in enumerate(valori):
+                    it = QTableWidgetItem(t)
+                    if j in (1, 3, 4, 5):
+                        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    if j == 2:
+                        f = it.font()
+                        f.setBold(True)
+                        it.setFont(f)
+                    if j == 5:
+                        if r < 1:
+                            it.setForeground(tema().culoare("atentie"))
+                        elif math.isfinite(r) and r > self.reguli.raport_maxim > 0:
+                            it.setToolTip("Zonă guvernată de armarea minimă sau de regula de 50 % "
+                                          "(toleranța constructivă).")
+                            it.setForeground(tema().culoare("estompat"))
+                    self.tabel.setItem(i, j, it)
+        self.detalii.setHtml(self._html(c))
+
+    def _armare_actuala(self) -> dict:
+        from .. import armare as arm
+        from ..proiect import configuratie
+        out = {}
+        for i, d in enumerate(self.g.deschideri):
+            for k in ("jos", "st", "dr"):
+                out[(i, k)] = arm.text(configuratie(d.intrari, k))
+        return out
+
+    def _html(self, c: dict) -> str:
+        p = self.p
+        h = []
+        if p.mesaje:
+            h.append("<p>" + "<br>".join(f"<span style='color:{c['atentie']}'>⚠ {m}</span>" for m in p.mesaje) + "</p>")
+        if p.verificare:
+            h.append("<b>Verificarea deschiderilor cu armarea propusă</b><ul>")
+            for v in p.verificare:
+                culoare = c["ok"] if v["ok"] else c["eroare"]
+                txt = "toate verificările OK" if v["ok"] else "; ".join(v["probleme"])
+                av = ("; " + "; ".join(v["avertizari"])) if v["avertizari"] else ""
+                h.append(f"<li><span style='color:{culoare}'>{'✔' if v['ok'] else '✘'} {v['eticheta']}</span>: {txt}{av}</li>")
+            h.append("</ul>")
+        if p.diagnostic:
+            h.append("<b>Profile încercate fără soluție</b><ul>" + "".join(f"<li>{d}</li>" for d in p.diagnostic) + "</ul>")
+        s = self.solutie()
+        if s is not None:
+            m = s.metrici
+            h.append("<b>Metricile soluției</b> (comparate în ordinea criteriilor din reguli): "
+                     f"{m['familii']} familii, {m['tranzitii']} schimbări, {m['randuri']} rânduri, {m['bare']} bare, "
+                     f"Φmax {m['dmax']:g}, {m['randuri_mixte']} rânduri mixte, {m['diametre_distincte']} diametre, "
+                     f"asimetrii {m['simetrie']}, Σ|MRd/MEd − 1| = {m['raport']:.2f}, As = {m['arie']:.0f} mm²")
+        h.append(f"<p style='color:{c['estompat']}'>Etrierii nu fac parte din propunere: verifică forța tăietoare după "
+                 "aplicare (MRd mai mare înseamnă forță tăietoare de calcul mai mare).</p>")
+        return "".join(h)

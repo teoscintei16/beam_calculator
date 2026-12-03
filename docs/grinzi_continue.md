@@ -24,6 +24,10 @@ Copiată din [etabs-beam-extract](https://github.com/teoscintei16/etabs-beam-ext
 
 `lant_din_bare(ml, bare)`: barele alese de utilizator, în orice ordine, trebuie să fie grinzi legate cap la cap (sub cel mult ±45°), pe același etaj; altfel eroare cu grupurile găsite. Două grinzi despărțite de un perete se leagă automat prin bara de peste perete (grindă sau centură „dummy”), dacă peretele nu depășește limita; altfel eroare cu lungimea peretelui. Reazemele se determină față de tot modelul, ca la detecția automată. Sensul lanțului este același ca la detecție (de la x, y mic la mare), deci un lanț manual identic are același id.
 
+### Lanț compus forțat
+
+Cu `lant_din_bare(ml, bare, fortat=True)` (folosit de interfață și de regulile pe etichete), o alegere care nu trece verificările de mai sus **nu mai e refuzată**: barele se împart în grupuri legate (rupte la unghiuri peste limită, la pereți prea lungi sau între bare nelegate), grupurile se orientează și se ordonează pe direcția principală, apoi se pun cap la cap. Golurile dintre grupuri se păstrează în abscisele deschiderilor (`s0`). Lanțul are `forced = True`, iar avertizările încep cu „Grindă compusă forțat: {motivul}”, urmate de „Grupuri puse cap la cap: …” și „Gol de X m înainte de …”. Interfața le arată cu culoarea de atenționare în panoul de selecție și în antetul grinzii. Rămân erori: barele de pe etaje diferite și barele care nu sunt grinzi.
+
 ### Bare ignorate
 
 `ModelLanturi.ignorate` (implicit `["dummy*"]`, editabil în interfață): șabloane `fnmatch`, fără diferență între litere mari și mici, potrivite cu **secțiunea sau eticheta** barei (`ignorata(bara)`). În modelul real, B47 și B167 pe P au secțiunea `dummy40` (823 de bare `dummy40`, 45 `dummy30`). O bară ignorată:

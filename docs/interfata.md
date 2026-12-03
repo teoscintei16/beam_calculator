@@ -54,6 +54,22 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
 
 **Setări → Bare ignorate (dummy)…**: șabloane (ex. `dummy*`, `*rigid*`) potrivite cu secțiunea sau eticheta barei și lista secțiunilor grinzilor din model, de bifat. Barele ignorate nu se calculează și nu se pot alege, dar rămân legături în lanț (centurile de peste pereți). În schiță apar punctate. Implicit: `dummy*`.
 
+## Propunerea de armare și raportul
+
+**Propune armarea…** (tabul grinzii, Ctrl+R) rulează motorul de propunere pe grindă: tabelul zonelor (MEd, armarea
+propusă, As, MRd, MRd/MEd, armarea actuală), alternativele, profilele încercate și verificarea fiecărei deschideri.
+**Aplică armarea** o scrie în formulare și recalculează. **Setări → Reguli de armare…** editează toți parametrii
+motorului (diametre, rânduri, rânduri mixte, geometrie, rezistență, simetrie, grinzi continue, căutare, profile,
+ordinea criteriilor); regulile se salvează în proiect, opțional ca implicite, sau în JSON. Vezi
+[motor_armare.md](motor_armare.md).
+
+**Fișier → Raport de calcul** (Ctrl+P grinda curentă, Ctrl+Shift+P tot proiectul): pașii 1–14 cu formule formatate
+matematic, valorile înlocuite, verificările și schița armării; export PDF sau HTML.
+
+Un lanț ales manual care nu formează o grindă continuă (unghi prea mare, perete prea lung, bare nelegate) se compune
+**forțat**: grupurile se pun cap la cap, iar motivul apare cu culoarea de atenționare (vezi
+[grinzi_continue.md](grinzi_continue.md)).
+
 ## Scurtături
 
 | | |
@@ -62,6 +78,8 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
 | Ctrl+M | grindă nouă introdusă manual |
 | F5 / Shift+F5 | calculează deschiderea afișată (sau toată grinda, din Ansamblu) / toate grinzile |
 | Ctrl+E | exportă schița |
+| Ctrl+R | propune armarea grinzii curente |
+| Ctrl+P / Ctrl+Shift+P | raportul de calcul: grinda curentă / tot proiectul |
 | Ctrl+W | închide tabul grinzii |
 | Ctrl+T | comută tema |
 | PgUp / PgDn | etajul următor / anterior în schița etajului |
@@ -83,6 +101,8 @@ Prin `QSettings` (registrul Windows, `beam_calculator/Grinzi`): tema, combinați
 | `armare_schita.py` | desenele armării (deschidere, ansamblu), vederea cu zoom și exportul PNG / SVG / PDF |
 | `rezultate.py` | sumarul HTML al calculului |
 | `dialoguri.py` | barele ignorate, grinda manuală |
+| `dialog_propunere.py`, `dialog_reguli.py` | propunerea de armare și editorul regulilor (construit din metadatele `Reguli`) |
+| `dialog_raport.py` | raportul de calcul (QtWebEngine), exportul PDF / HTML |
 | `tema.py` | temele deschisă / închisă (paletă, foaie de stil, culorile desenelor) |
 | `widgeturi.py` | câmpuri comune, marcajul ETABS |
 
@@ -91,4 +111,4 @@ Datele grinzilor sunt în `beam_calculator/proiect.py`, independent de interfaț
 ## Observații
 
 - Numerele folosesc punctul zecimal, ca ETABS.
-- Sumarul din tabul Rezultate e provizoriu; raportul complet este faza 3 (prelucrătorul de ieșire).
+- Sumarul din tabul Rezultate e cel rapid; raportul complet, cu formule, e în Fișier → Raport de calcul.

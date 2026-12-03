@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from . import armare as _arm
 from .materiale import Beton, Otel
 
 C_MIN = 20.0  # acoperirea minimă admisă de algoritm, mm
@@ -43,13 +44,31 @@ class Eforturi:
 
 @dataclass(frozen=True)
 class ArmareSectiune:
-    """n1 Ø1 + n2 Ø2. La 2 rânduri: grupa 1 = rândul exterior, grupa 2 = rândul interior."""
+    """n1 Ø1 + n2 Ø2. La 2 rânduri: grupa 1 = rândul exterior, grupa 2 = rândul interior.
+
+    `detaliu` (opțional) descrie armarea complet, pe rânduri (vezi `beam_calculator.armare`): rânduri
+    mixte, trei rânduri etc. Când există, înlocuiește n1, Ø1, n2, Ø2, rânduri."""
 
     n1: int
     d1: float  # Ø1, mm
     n2: int = 0
     d2: float = 0.0  # Ø2, mm
     randuri: int = 1
+    detaliu: tuple | None = None
+
+    def configuratie(self) -> _arm.Configuratie:
+        if self.detaliu:
+            return _arm.normalizeaza(self.detaliu)
+        return _arm.din_lista([self.n1, self.d1, self.n2, self.d2, self.randuri])
+
+    @classmethod
+    def din_configuratie(cls, cfg) -> "ArmareSectiune":
+        cfg = _arm.normalizeaza(cfg)
+        lista = _arm.in_lista(cfg)
+        if lista is not None:
+            return cls(lista[0], lista[1], lista[2], lista[3], lista[4])
+        a = _arm.aproximare_lista(cfg)
+        return cls(a[0], a[1], a[2], a[3], a[4], detaliu=cfg)
 
 
 @dataclass(frozen=True)
@@ -109,6 +128,13 @@ def valideaza(date: DateGrinda) -> None:
 
     for k in ("jos", "st", "dr"):
         a = date.armare(k)
+        if a.detaliu is not None:
+            for i, rand in enumerate(a.detaliu, start=1):
+                if not rand or any(int(n) <= 0 or float(d) <= 0 for n, d in rand):
+                    erori.append(f"armare {k}: rândul {i} trebuie să aibă bare cu n > 0 și Ø > 0")
+            if not a.detaliu:
+                erori.append(f"armare {k}: secțiunea nu are armătură")
+            continue
         if a.n1 < 0 or a.n2 < 0:
             erori.append(f"armare {k}: numărul de bare nu poate fi negativ")
         if a.d1 < 0 or a.d2 < 0:

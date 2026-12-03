@@ -10,6 +10,10 @@ from .fereastra import FereastraPrincipala
 
 
 def main() -> int:
+    try:  # QtWebEngine (raportul de calcul) trebuie încărcat înainte de QApplication
+        from PySide6 import QtWebEngineWidgets  # noqa: F401
+    except ImportError:
+        pass
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     f = FereastraPrincipala()

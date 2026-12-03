@@ -1,0 +1,529 @@
+Reguli pentru armare a grinzilor cu o singura deschidere 
+Definitii:
+	Campul unei grinzi este definit in general in zonele cu moment incovoietor pozitive, de obicei in mijlocul deschiderii.
+	Reazeum unei grinzi este definit in general in zonele cu moment incovoietor negativ, de obicei la capetele grinzii.
+	Diametrele mici sunt considerate fi14, fi16
+	Diametrele medii sunt considerate fi18, fi20
+	Diametrele mari sunt considerate fi22, fi25
+	Diametrele foarte mari sunt considerate fi28+
+	Marginea sectiunii se ia in functie de zona de analiza (sus/jos respectiv reazem/camp) pentru sus avem marginea superioara a sectiunii grinzii (latura de sus), iar pentru jos avem marginea inferioara a sectiunii grinzii (latura de jos).
+	Randul 1 este definit ca primul rand de armatura apropiat de marginea sectiunii.
+	Randul 2 este definit ca al doilea rand de armatura indepartat de marginea secitunii.
+	Numar mic de bare per rand 1 inseamna 2,3 (conteaza foarte mult latimea grinzii)
+	Numar mare de bare per rand 1 inseamna 4,5+ (conteaza foarte mult latimea grinzii)
+	Numar mic de bare per rand 2 inseamna 1,2 bare.
+	Numar mare de bare per rand 2 inseamna orice depasteste numarul mic.
+	Reazem capat 1 inseamna reazem capat stanga care este definit ca punctul 0 din axa grinzii.
+	Rezeem capat 2 inseamna reazem capat dreapta care este definit ca punctul maxim din axa grinzii.
+	Momentul efectiv este momentul incovoietor ce trebuie satisfacut.
+	Momentul capabil este momentul incovoietor ce este exercitat de catre grinda, ce poate prelua.
+
+Reguli Hard:
+	Se respecta procentul Mrd/Med>=1. 
+	Se respecta procentul minim de armare 0.5*fctm/fyk si automat aria minima rezultata.
+	Se respecta regula ca in camp sa fie minim 50% din maximul armaturii din cele 2 reazeme.
+	Se respecta distanta dintre bare + acoperire astfel incat sa raman un spatiu de 5cm, pentru vibrare.
+	Se respecta numarul minim de 2 bare pe randul 1.
+	Se respecta diametrul minim de armare de fi14.
+	Se respecta numarul de maxim 2 diametre diferite pe acelasi rand.
+	Se respecta numarul de minim 2 bare de acealasi diametru pe acelasi rand daca se folosesc diametre diferite.
+	Se respecta pasul maxim de +-2diametre cand se folosesc diametre mixte per rand.
+	Mrd/Med sa nu fie > 1.5
+ 
+
+Preferinte (Reguli soft):
+	Se prefera utilizarea a unui rand de armatura, dar diametrele sa fie mici.
+	Se prefera utilizarea a cat mai putine bare per rand, dar diametrele sa fie mici.
+	Se prefera utilizarea a diametre cat mai mici, dar numar de bare si randuri sa fie putine.
+	Se prefera utilizarea a maxim 2 bare pentru randul 2, dar maxim 2 bare pe randul 3.
+	Se prefera utilizarea a maxim 2 randuri.
+	Se prefera simetria de armare a reazemelor.
+	Se prefera un raport Mrd/Med cat mai mic, dar mai mare de 1. 
+	Se prefera armarea uniforma pe rand fata de armarea mixta pe rand.
+	Armarea mixtă pe un rând este permisă doar dacă aduce o soluție semnificativ mai bună decât varianta uniformă.
+	Armarea mixtă pe un rând se preferă doar atunci când evită o soluție cu diametru maxim mai mare, cu număr total de bare mai mare sau cu un rând suplimentar.
+	În cazul soluțiilor cu același număr de rânduri, se preferă rândurile uniforme față de rândurile mixte, cu excepția cazului în care rândul mixt reduce diametrul maxim sau aduce raportul Mrd/Med semnificativ mai aproape de 1 fără creștere importantă a numărului total de bare.
+	
+	
+Ierarhizarea pe reguli de preferinta:
+	Profil 0 — strict
+	-max 2 rânduri
+	-max Φ18
+	-max 2 bare în rândul 2
+	-pe fiecare rând se preferă un singur diametru
+	-nu se permit diametre diferite pe același rând
+	-preferabil max 3 sau 4 bare în rândul 1, în funcție de lățime
+	-toate regulile hard active
+	Dacă găsești soluții aici, alegi cea mai bună și te oprești.
+	
+	Profil 1 — optimizare fină pe 1 rând
+	-max 2 rânduri
+	-max Φ25
+	-max 2 bare în rândul 2
+	-se permit maximum 2 diametre diferite pe același rând
+	-diametrele diferite pe același rând se permit doar dacă:
+	-diferența dintre ele este de maximum o treaptă sau 4 mm
+	-configurația este simetrică 
+	-armarea mixtă evită fie un diametru prea mare, fie un al doilea rând inutil
+	-preferabil max 3 sau 4 bare în rândul 1, în funcție de lățime
+	-toate regulile hard active
+	Asta este relaxarea cea mai naturală după soluțiile complet uniforme.
+	
+	Profil 2 — relaxare mică pe rândul 2
+	-max 2 rânduri
+	-max Φ25
+	-se permit 3 bare în rândul 2 doar dacă geometria permite
+	-se pot păstra sau nu diametre mixte pe același rând, conform regulilor din Profil 1
+	-toate regulile hard active
+	Asta este o relaxare mică și încă rezonabilă.
+	
+	Profil 3 — relaxare pe diametru
+	-max 2 rânduri
+	-max Φ28
+	-rândul 2 poate avea 2 sau 3 bare, dacă geometria permite
+	-se pot permite maximum 2 diametre diferite pe același rând, în aceleași condiții de simetrie și apropiere a diametrelor
+	Aici accepți diametre foarte mari doar pentru că nu ai avut soluții mai curate până aici.
+		
+	Profil 4 — relaxare pe număr de rânduri
+	-max 3 rânduri
+	-max Φ28
+	-max 2 bare în rândul 3
+	-se preferă în continuare rânduri uniforme; rândurile mixte rămân doar soluții de reglaj fin
+	Asta este deja clar o soluție de avarie.
+	
+	Profil 5 — insuficient
+	Dacă nici aici nu găsești nimic, secțiunea este marcată ca insuficientă.
+	Trebuie schimbată grinda: lățime, înălțime, beton, oțel, schemă statică, redistribuire etc.
+	
+Compararea între două soluții valide se face în ordinea:
+	1.mai puține rânduri
+	2.diametru maxim mai mic, dacă diferența de bare totale este cel mult 1
+	3.mai puține bare totale
+	4.mai puține rânduri cu diametre mixte
+	5.mai puține diametre distincte totale
+	6.mai puține bare în rândul 2
+	7.mai puține bare în rândul 3
+	8.mai puține bare de diametru secundar pe rândurile mixte
+	9.simetrie de reazem, dacă nu este deja impusă
+	10.raport Mrd/Med mai apropiat de 1, dar mai mare de 1
+	11.As total mai mic
+	
+Input Necesar: 
+	Moment efectiv camp.
+	Moment efectiv reazem capat 1.
+	Moment efectiv reazem capat 2.
+	Clasa betonului pentru procesare fctm.
+	Clasa otelului pentru procesare fyk si fyd. 
+	Informatii geometrice grinda: latime, inaltime
+	Acoperire sus,jos,laterala.
+	Diametru etrier.
+	Diametru maxim agregat.
+	Daca se doreste simetrie stanga dreapta fortata. Acest lucru rezulta ca Asnecesar reazem 1 si 2 este egal cu max dintre cele 2.
+	Daca se permit diametre diferite per rand.
+	
+Formule:
+	Aria armaturii se calculeaza cu (n*fi*fi*pi)/4 unde n e numarul de bare cu acelasi diametru, fi e diametrul, pi este valoarea matematica a lui pi.
+	Momentul capabil intr-o zona reprezinta capacitatea barelor la incovoiere. Pe scurt suma de As*fyd*z, unde fyd este preluat de la clasa otelului, iar As este aria barelor ce lucreaza (barele de sus la moment negativ si barele de jos la moment pozitiv), z este bratul de parghie calculat ca d-0.4*x, unde x este (As*fyd)/(0.8*b*fcd) si d este inaltimea sectiunii - acoperirea aferenta (sus sau jos) si - diam etrier - diam bara/2 adica d=c-fietr-fibara. Atentie sa se tina cont si de acopeire si la randul 2 de faptul ca distana e mai mare si bratul mai mic acolo la d se scade si distanta dintre randuri.
+	
+
+Exemple de armari ideale (daca respecta si regulile):
+	2fi14 - diametre mici si numar mic de bare. Perfect.
+	2fi16 - diametre mici si numar mic de bare. 3fi14 ar fi avut prea multe bare.
+	2fi18 - diametre medii, dar numar mic de bare. 3fi14 poate ar fi fost mai de preferat, insa tot mai bine decat 3fi16.
+	2fi20 - diametre medii, dar numar mic de bare. 3fi16 poate ar fi fost mai de preferat, insa tot mai bine decat 3fi18.
+	3fi20+2fi16 - diametre maxim medii, numar mic de bare pe randuri. Mult mai bine decat 5fi20 sau 3fi22 etc.
+	2fi22+2fi16 Randul 1 - bun atunci cand 2fi20 nu e destul 3 fi20 ar fi prea mult si 3fi16 ar fi prea mult
+	
+Exemple neideale de armare (daca respecta si regulile):
+	4fi14 - prea multe bare, conteaza si latimea, dar in general ar fi mai bine 3fi16
+	2fi28 - diametre prea mari, se prefera daca se poate 3fi20+2fi20 de exemplu
+	
+Exemple de armari gresite:
+	Camp 2fi14, Reazem 1 2fi25, Reazem 2 2fi25 - Se puteau folosi alte combinatii pentru reazeme, in camp As<50%*As reazem
+	1fi20 - Nu se respecta numarul minim de 2 bare, Se poate folosi poate 2fi18 
+	Camp 5fi16 intr-o grinda de 30cm latime - Nu ar fi spatiu de vibrare, nici nu e optiim. Daca se poate se prefera 2fi18+2fi14 sau 3fi16+2fi16.
+	2fi20+1fi14 - doar o bara de diametru fi14 si diferenta prea mare
+
+Exemple de alegeri:
+	2fi14 în loc de 3fi14 - același diametru mic, dar mai puține bare.
+	2fi16 în loc de 3fi14 - încă diametre mici, dar mai puține bare și detaliere mai simplă.
+	2fi18 în loc de 3fi16** - 2 bare sunt mai curate decât 3, chiar dacă diametrul e puțin mai mare.
+	2fi20 în loc de 4fi14 - arie aproape egală, mult mai puține bare.
+	3fi20 + 2fi16 în loc de 5fi20 - ai zis clar și corect că preferi 2 rânduri curate în loc de un rând supra-aglomerat.
+	2fi25 în loc de 3fi20 - 2 bare sunt puține, dar fi25 deja intră în zona grea; 3fi20 e adesea mai echilibrat.
+	
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+ALGORITM SelecteazaArmareGrinda
+
+INPUT:
+    Med_camp
+    Med_reazem_1
+    Med_reazem_2
+    clasa_beton
+    clasa_otel
+    latime_grinda
+    inaltime_grinda
+    acoperire_sus
+    acoperire_jos
+    acoperire_laterala
+    diametru_etrier
+    diametru_max_agregat
+    simetrie_fortata_reazeme
+    permit_diametre_mixte_pe_rand
+
+OUTPUT:
+    status
+    profil_folosit
+    solutie_camp
+    solutie_reazem_1
+    solutie_reazem_2
+    raporturi_Mrd_Med
+    mesaj
+
+PASUL 1. PREPROCESARE MATERIALE
+    fctm <- obtine_fctm_din_clasa_beton(clasa_beton)
+    fyk  <- obtine_fyk_din_clasa_otel(clasa_otel)
+    fyd  <- obtine_fyd_din_clasa_otel(clasa_otel)
+
+PASUL 2. PREPROCESARE GEOMETRIE SI ARII MINIME
+    rho_min <- 0.5 * fctm / fyk
+
+    d_camp     <- calculeaza_brat_util_camp(inaltime_grinda, acoperire_jos, diametru_etrier)
+    d_reazem_1 <- calculeaza_brat_util_reazem(inaltime_grinda, acoperire_sus, diametru_etrier)
+    d_reazem_2 <- calculeaza_brat_util_reazem(inaltime_grinda, acoperire_sus, diametru_etrier)
+
+    As_min_camp     <- rho_min * latime_grinda * d_camp
+    As_min_reazem_1 <- rho_min * latime_grinda * d_reazem_1
+    As_min_reazem_2 <- rho_min * latime_grinda * d_reazem_2
+
+PASUL 3. MOMENTE NECESARE DACA SE DORESTE SIMETRIE FORTATA
+    daca simetrie_fortata_reazeme = TRUE atunci
+        Med_reazem_1 <- max(Med_reazem_1, Med_reazem_2)
+        Med_reazem_2 <- Med_reazem_1
+    sfarsit_daca
+
+PASUL 4. DEFINIRE PROFILE
+    profile <- [
+        Profil0,
+        Profil1,
+        Profil2,
+        Profil3,
+        Profil4
+    ]
+
+    unde:
+        Profil0:
+            max_randuri = 2
+            max_diametru = 25
+            max_bare_rand2 = 2
+            max_bare_rand3 = 0
+            permite_mix_pe_rand = FALSE
+
+        Profil1:
+            max_randuri = 2
+            max_diametru = 25
+            max_bare_rand2 = 2
+            max_bare_rand3 = 0
+            permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+        Profil2:
+            max_randuri = 2
+            max_diametru = 25
+            max_bare_rand2 = 3
+            max_bare_rand3 = 0
+            permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+        Profil3:
+            max_randuri = 2
+            max_diametru = 28
+            max_bare_rand2 = 3
+            max_bare_rand3 = 0
+            permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+        Profil4:
+            max_randuri = 3
+            max_diametru = 28
+            max_bare_rand2 = 3
+            max_bare_rand3 = 2
+            permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+PASUL 5. ITERARE PRIN PROFILE
+    pentru fiecare profil in profile executa
+        solutii_fezabile <- lista vida
+
+        candidati_camp     <- GenereazaCandidatiZona("camp", profil)
+        candidati_reazem_1 <- GenereazaCandidatiZona("reazem", profil)
+        candidati_reazem_2 <- GenereazaCandidatiZona("reazem", profil)
+
+        pentru fiecare cand_camp in candidati_camp executa
+            daca NU VerificaZona(cand_camp, "camp", Med_camp, As_min_camp, profil) atunci
+                continua
+            sfarsit_daca
+
+            pentru fiecare cand_r1 in candidati_reazem_1 executa
+                daca NU VerificaZona(cand_r1, "reazem", Med_reazem_1, As_min_reazem_1, profil) atunci
+                    continua
+                sfarsit_daca
+
+                pentru fiecare cand_r2 in candidati_reazem_2 executa
+                    daca NU VerificaZona(cand_r2, "reazem", Med_reazem_2, As_min_reazem_2, profil) atunci
+                        continua
+                    sfarsit_daca
+
+                    daca NU VerificaRegula50LaSuta(cand_camp, cand_r1, cand_r2) atunci
+                        continua
+                    sfarsit_daca
+
+                    solutie <- ConstruiesteSolutie(cand_camp, cand_r1, cand_r2, profil)
+                    adauga solutie in solutii_fezabile
+                sfarsit_pentru
+            sfarsit_pentru
+        sfarsit_pentru
+
+        daca solutii_fezabile NU este vida atunci
+            sorteaza solutii_fezabile folosind ComparatorSolutii
+            best <- primul element din solutii_fezabile
+
+            returneaza:
+                status = "ok"
+                profil_folosit = profil
+                solutie_camp = best.camp
+                solutie_reazem_1 = best.reazem_1
+                solutie_reazem_2 = best.reazem_2
+                raporturi_Mrd_Med = best.raporturi
+                mesaj = "Soluție găsită"
+        sfarsit_daca
+    sfarsit_pentru
+
+PASUL 6. DACA NU EXISTA SOLUTIE
+    returneaza:
+        status = "insuficient"
+        profil_folosit = niciunul
+        mesaj = "Nu există soluție fezabilă în profilele definite"
+
+SFARSIT ALGORITM
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE GenereazaCandidatiZona(tip_zona, profil)
+
+INPUT:
+    tip_zona = "camp" sau "reazem"
+    profil
+
+OUTPUT:
+    lista_candidati
+
+PASUL 1. DEFINIRE DIAMETRE ADMISE
+    diametre_disponibile <- [14, 16, 18, 20, 22, 25, 28]
+    pastreaza doar diametre <= profil.max_diametru
+
+PASUL 2. GENEREAZA CONFIGURATII UNIFORME
+    pentru nr_randuri de la 1 la profil.max_randuri
+        genereaza combinatii cu:
+            - minim 2 bare in randul 1
+            - maxim bare admise pe randul 2 si 3
+            - un singur diametru pe fiecare rand
+        adauga in lista_candidati
+    sfarsit_pentru
+
+PASUL 3. GENEREAZA CONFIGURATII MIXTE PE RAND, DACA PROFILUL PERMITE
+    daca profil.permite_mix_pe_rand = TRUE atunci
+        pentru fiecare rand eligibil
+            genereaza configuratii cu:
+                - maxim 2 diametre diferite pe acelasi rand
+                - minim 2 bare pentru fiecare diametru folosit
+                - diferenta maxima intre diametre = 1 treapta sau 4 mm
+                - configuratie simetrica
+            adauga in lista_candidati
+        sfarsit_pentru
+    sfarsit_daca
+
+PASUL 4. ELIMINA DUPLICATELE SI CONFIGURATIILE IMPOSIBILE
+    elimina configuratiile identice
+    elimina configuratiile care depasesc limitele profilului
+
+RETURN lista_candidati
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE VerificaZona(candidat, tip_zona, Med, As_min, profil)
+
+INPUT:
+    candidat
+    tip_zona
+    Med
+    As_min
+    profil
+
+OUTPUT:
+    TRUE sau FALSE
+
+PASUL 1. VERIFICA GEOMETRIA
+    daca NU IncapeGeometric(candidat, tip_zona) atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 2. CALCULEAZA ARIA TOTALA
+    As_total <- CalculeazaAs(candidat)
+
+PASUL 3. VERIFICA ARIA MINIMA
+    daca As_total < As_min atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 4. CALCULEAZA MOMENTUL CAPABIL
+    Mrd <- CalculeazaMrd(candidat, tip_zona)
+
+PASUL 5. VERIFICA Mrd / Med
+    daca Mrd / Med < 1.0 atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 6. VERIFICA REGULILE SPECIFICE PENTRU RAND MIXT
+    daca candidat are diametre mixte pe acelasi rand atunci
+        daca numar_diametre_distincte_pe_rand > 2 atunci
+            return FALSE
+        sfarsit_daca
+
+        daca exista diametru folosit cu mai putin de 2 bare atunci
+            return FALSE
+        sfarsit_daca
+
+        daca diferenta dintre diametre depaseste limita admisa atunci
+            return FALSE
+        sfarsit_daca
+
+        daca NU EsteSimetric(candidat) atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_daca
+
+RETURN TRUE
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE VerificaRegula50LaSuta(camp, reazem_1, reazem_2)
+
+INPUT:
+    camp
+    reazem_1
+    reazem_2
+
+OUTPUT:
+    TRUE sau FALSE
+
+    As_camp <- CalculeazaAs(camp)
+    As_r1   <- CalculeazaAs(reazem_1)
+    As_r2   <- CalculeazaAs(reazem_2)
+
+    daca As_camp >= 0.5 * max(As_r1, As_r2) atunci
+        return TRUE
+    altfel
+        return FALSE
+		
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE CalculeazaAs(candidat)
+
+    As_total <- 0
+
+    pentru fiecare grup de bare din candidat
+        As_grup <- n * fi * fi * pi / 4
+        As_total <- As_total + As_grup
+    sfarsit_pentru
+
+    return As_total
+	
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE CalculeazaMrd(candidat, tip_zona)
+
+    Mrd_total <- 0
+
+    pentru fiecare rand din candidat
+        As_rand <- suma ariilor grupurilor din rand
+        d_rand  <- distanta de la centrul randului la marginea opusa comprimata
+
+        Mrd_rand <- 0.85 * As_rand * fyd * d_rand
+        Mrd_total <- Mrd_total + Mrd_rand
+    sfarsit_pentru
+
+    return Mrd_total
+	
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE IncapeGeometric(candidat, tip_zona)
+
+    pentru fiecare rand din candidat
+        latime_necesara_rand <-
+            2 * acoperire_laterala +
+            2 * diametru_etrier +
+            suma_diametre_bare_rand +
+            suma_spatii_libere_intre_bare
+
+        unde:
+            fiecare spatiu_liber_intre_bare >= 50 mm
+            iar daca vrei, poti introduce si conditia in functie de agregat:
+                spatiu_liber >= max(50 mm, diametru_max_agregat + rezerva)
+
+        daca latime_necesara_rand > latime_grinda atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_pentru
+
+    return TRUE
+	
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE ComparatorSolutii(A, B)
+
+    daca A.nr_randuri != B.nr_randuri atunci
+        castiga solutia cu mai putine randuri
+    sfarsit_daca
+
+    daca abs(A.nr_total_bare - B.nr_total_bare) <= 1 si A.diametru_max != B.diametru_max atunci
+        castiga solutia cu diametru maxim mai mic
+    sfarsit_daca
+
+    daca A.nr_total_bare != B.nr_total_bare atunci
+        castiga solutia cu mai putine bare totale
+    sfarsit_daca
+
+    daca A.nr_randuri_mixte != B.nr_randuri_mixte atunci
+        castiga solutia cu mai putine randuri mixte
+    sfarsit_daca
+
+    daca A.nr_diametre_distincte != B.nr_diametre_distincte atunci
+        castiga solutia cu mai putine diametre distincte
+    sfarsit_daca
+
+    daca A.bare_rand2 != B.bare_rand2 atunci
+        castiga solutia cu mai putine bare in randul 2
+    sfarsit_daca
+
+    daca A.bare_rand3 != B.bare_rand3 atunci
+        castiga solutia cu mai putine bare in randul 3
+    sfarsit_daca
+
+    daca A.bare_diametru_secundar != B.bare_diametru_secundar atunci
+        castiga solutia cu mai putine bare de diametru secundar
+    sfarsit_daca
+
+    daca A.simetrie_reazeme != B.simetrie_reazeme atunci
+        castiga solutia cu simetrie de reazem
+    sfarsit_daca
+
+    daca abs(A.raport_max - 1.0) != abs(B.raport_max - 1.0) atunci
+        castiga solutia cu raport Mrd/Med mai apropiat de 1, dar > 1
+    sfarsit_daca
+
+    daca A.As_total != B.As_total atunci
+        castiga solutia cu As total mai mic
+    sfarsit_daca
+
+    return egalitate
+	
+	
+/////////////////////////////////////////////////////////////////////////////////////////////////////////

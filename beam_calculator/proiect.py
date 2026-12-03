@@ -20,6 +20,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import armare as _arm
 from .calcul import RezultatGrinda
 from .date_intrare import (
     ArmareSectiune,
@@ -53,6 +54,8 @@ def intrari_implicite() -> dict:
         "eforturi": {c: {e: 0.0 for e in EFORTURI} for c in CAPETE},
         "statii": {c: None for c in CAPETE},
         "armare": {"jos": [3, 20, 0, 0, 1], "st": [4, 20, 0, 0, 1], "dr": [4, 20, 0, 0, 1]},
+        # armarea completă pe rânduri, când nu se poate scrie ca n1Ø1 + n2Ø2 (vezi beam_calculator.armare)
+        "armare_detaliu": {"jos": None, "st": None, "dr": None},
         "etrieri": [[8, 100, 2]],
         "surse": {},  # câmpurile citite din ETABS: cheie → sursa (ex. "b", "L", "I.M_max", "dc")
     }
@@ -102,6 +105,7 @@ class Proiect:
     reguli: list[list[str]] = field(default_factory=list)
     grinzi: list[GrindaProiect] = field(default_factory=list)
     note: str = ""
+    reguli_armare: dict = field(default_factory=dict)  # regulile motorului de propunere; gol = implicite
 
     def grinda(self, id_: str) -> GrindaProiect | None:
         return next((g for g in self.grinzi if g.id == id_), None)
@@ -181,8 +185,7 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
         beton = Beton.din_clasa(materiale["beton"])
     except ValueError as e:
         raise DateInvalide([str(e)]) from e
-    armare = {k: ArmareSectiune(int(a[0]), float(a[1]), int(a[2]), float(a[3]), int(a[4]))
-              for k, a in intrari["armare"].items()}
+    armare = {k: ArmareSectiune.din_configuratie(configuratie(intrari, k)) for k in SECTIUNI}
     return DateGrinda(
         nume=nume,
         eforturi=Eforturi(
@@ -201,6 +204,21 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
         c_inf=float(materiale["c_inf"]), c_sup=float(materiale["c_sup"]),
         e=None if materiale.get("e") is None else float(materiale["e"]),
     )
+
+
+def configuratie(intrari: dict, cheie: str) -> _arm.Configuratie:
+    """Armarea secțiunii `cheie` (jos / st / dr): detaliul pe rânduri, dacă există, altfel n1Ø1 + n2Ø2."""
+    detaliu = (intrari.get("armare_detaliu") or {}).get(cheie)
+    return _arm.din_json(detaliu) if detaliu else _arm.din_lista(intrari["armare"][cheie])
+
+
+def seteaza_configuratie(intrari: dict, cheie: str, cfg: _arm.Configuratie) -> None:
+    """Scrie armarea: în n1Ø1 + n2Ø2 dacă se poate, altfel în detaliu (cu o aproximare în câmpurile vechi)."""
+    cfg = _arm.normalizeaza(cfg)
+    exact = _arm.in_lista(cfg)
+    intrari["armare"][cheie] = exact if exact is not None else _arm.aproximare_lista(cfg)
+    intrari.setdefault("armare_detaliu", {"jos": None, "st": None, "dr": None})[cheie] = (
+        None if exact is not None else _arm.ca_json(cfg))
 
 
 def intrari_din_etabs(d, intrari: dict | None = None) -> dict:

@@ -38,6 +38,9 @@ from PySide6.QtWidgets import (
 from ..etabs import lanturi
 from ..etabs.furnizor import SetariEtabs, citeste_model
 from ..proiect import EXTENSIE, MATERIALE_IMPLICITE, GrindaProiect, Proiect, deschideri_manuale
+from ..propunere import Reguli, aplica
+from .dialog_propunere import DialogPropunere
+from .dialog_reguli import DialogReguli
 from .dialoguri import DialogGrindaManuala, DialogIgnorate
 from .panou_lant import PanouLant
 from .tab_grinda import SIMBOL, TabGrinda
@@ -170,6 +173,8 @@ class FereastraPrincipala(QMainWindow):
             m.addAction(a)
         m.addSeparator()
         m.addAction("Exportă schița…", QKeySequence("Ctrl+E"), self._exporta_curent)
+        m.addAction("Raport de calcul – grinda curentă…", QKeySequence("Ctrl+P"), lambda: self.raport())
+        m.addAction("Raport de calcul – tot proiectul…", QKeySequence("Ctrl+Shift+P"), lambda: self.raport(tot=True))
         m.addSeparator()
         m.addAction("Ieșire", QKeySequence.StandardKey.Quit, self.close)
 
@@ -179,11 +184,14 @@ class FereastraPrincipala(QMainWindow):
         g.addAction("Calculează deschiderea curentă", QKeySequence("F5"), self.calculeaza)
         g.addAction("Calculează toate grinzile", QKeySequence("Shift+F5"), self.calculeaza_tot)
         g.addSeparator()
+        g.addAction("Propune armarea…", QKeySequence("Ctrl+R"), lambda: self.propune_armarea())
+        g.addSeparator()
         g.addAction("Închide tabul", QKeySequence("Ctrl+W"), lambda: self._inchide_tab(self.taburi.currentIndex()))
         g.addAction("Șterge grinda din proiect…", self.sterge_grinda_curenta)
 
         s = self.menuBar().addMenu("&Setări")
         s.addAction("Bare ignorate (dummy)…", self.alege_ignorate)
+        s.addAction("Reguli de armare…", lambda: self.editeaza_reguli())
         s.addAction("Recitește geometria din ETABS", lambda: self.incarca_schita(recitire=True))
 
         v = self.menuBar().addMenu("&Vizualizare")
@@ -404,6 +412,7 @@ class FereastraPrincipala(QMainWindow):
             tab.modificat.connect(self._seteaza_modificat)
             tab.stare_schimbata.connect(self._actualizeaza_arbore)
             tab.cere_recitire.connect(self.reciteste_grinda)
+            tab.cere_propunere.connect(self.propune_armarea)
             self.taburi_grinzi[id_] = tab
             self.taburi.addTab(tab, self._titlu_tab(g))
             self.taburi.setTabToolTip(self.taburi.indexOf(tab), f"{len(g.deschideri)} deschideri")
@@ -457,6 +466,89 @@ class FereastraPrincipala(QMainWindow):
         for g in self.proiect.grinzi:
             self.arata_grinda(g.id).calculeaza_toate()
         self.taburi.setCurrentWidget(curent)
+
+    # ------------------------------------------------------------ raportul de calcul
+
+    def raport(self, tot: bool = False, arata_dialogul: bool = True) -> Path | None:
+        """Raportul de calcul al grinzii curente (sau al proiectului); întoarce fișierul HTML."""
+        from .dialog_raport import arata, cale_raport, genereaza
+        self._sincronizeaza()
+        tab = self.taburi.currentWidget()
+        if tot or not isinstance(tab, TabGrinda):
+            grinzi, titlu = self.proiect.grinzi, f"Raport de calcul – {self.cale.stem if self.cale else 'proiect nou'}"
+        else:
+            grinzi, titlu = [tab.g], f"Raport de calcul – {tab.g.titlu}" + (f" · {tab.g.etaj}" if tab.g.etaj else "")
+        if not grinzi:
+            QMessageBox.information(self, "Raport de calcul", "Proiectul nu are grinzi.")
+            return None
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        self.statusBar().showMessage("Se generează raportul de calcul…")
+        try:
+            cale = genereaza(self.proiect, grinzi, cale_raport(titlu))
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.statusBar().showMessage(f"Raport generat: {cale}")
+        if arata_dialogul:
+            arata(cale, titlu, self)
+        return cale
+
+    # ------------------------------------------------------------ propunerea de armare
+
+    def reguli_implicite(self) -> Reguli | None:
+        """Regulile salvate ca implicite (QSettings), sau None."""
+        text = self.setari.value("propunere/reguli", "")
+        if not text:
+            return None
+        try:
+            return Reguli.din_dict(json.loads(str(text)))
+        except (ValueError, TypeError, KeyError):
+            return None
+
+    def reguli_armare(self) -> Reguli:
+        """Regulile proiectului; dacă proiectul nu are, cele implicite."""
+        if self.proiect.reguli_armare:
+            try:
+                return Reguli.din_dict(self.proiect.reguli_armare)
+            except (ValueError, TypeError, KeyError):
+                pass
+        return self.reguli_implicite() or Reguli()
+
+    def editeaza_reguli(self, parinte=None) -> Reguli | None:
+        dlg = DialogReguli(self.reguli_armare(), self.reguli_implicite(), parinte or self)
+        if dlg.exec() != DialogReguli.DialogCode.Accepted:
+            return None
+        r = dlg.rezultat
+        self.proiect.reguli_armare = r.ca_dict()
+        if dlg.salveaza_implicite:
+            self.setari.setValue("propunere/reguli", json.dumps(r.ca_dict()))
+        self._seteaza_modificat()
+        return r
+
+    def propune_armarea(self, tab: TabGrinda | None = None) -> None:
+        tab = tab or self.taburi.currentWidget()
+        if not isinstance(tab, TabGrinda):
+            QMessageBox.information(self, "Propunere de armare", "Deschide întâi o grindă.")
+            return
+        tab.sincronizeaza()
+        dlg = DialogPropunere(tab.g, self.reguli_armare(), self)
+
+        def reguli():
+            r = self.editeaza_reguli(dlg)
+            if r is not None:
+                dlg.ruleaza(r)
+
+        dlg.cere_reguli.connect(reguli)
+        if dlg.exec() != DialogPropunere.DialogCode.Accepted or dlg.solutie() is None:
+            return
+        self.aplica_propunerea(tab, dlg.solutie())
+
+    def aplica_propunerea(self, tab: TabGrinda, solutie) -> None:
+        aplica(tab.g, solutie)
+        tab.reincarca()
+        tab.calculeaza_toate()
+        self._seteaza_modificat()
+        self._actualizeaza_arbore()
+        self.statusBar().showMessage(f"Armarea propusă a fost aplicată grinzii {tab.g.titlu}")
 
     def _exporta_curent(self) -> None:
         tab = self.taburi.currentWidget()

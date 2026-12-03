@@ -1,0 +1,988 @@
+Reguli pentru armare a grinzilor mai multe deschideri 
+Definitii:
+	Campul unei grinzi este definit in general in zonele cu moment incovoietor pozitive, de obicei in mijlocul deschiderii.
+	Reazeum unei grinzi este definit in general in zonele cu moment incovoietor negativ, de obicei la capetele grinzii.
+	Diametrele mici sunt considerate fi14, fi16
+	Diametrele medii sunt considerate fi18, fi20
+	Diametrele mari sunt considerate fi22, fi25
+	Diametrele foarte mari sunt considerate fi28+
+	Marginea sectiunii se ia in functie de zona de analiza (sus/jos respectiv reazem/camp) pentru sus avem marginea superioara a sectiunii grinzii (latura de sus), iar pentru jos avem marginea inferioara a sectiunii grinzii (latura de jos).
+	Randul 1 este definit ca primul rand de armatura apropiat de marginea sectiunii.
+	Randul 2 este definit ca al doilea rand de armatura indepartat de marginea secitunii.
+	Numar mic de bare per rand 1 inseamna 2,3 (conteaza foarte mult latimea grinzii)
+	Numar mare de bare per rand 1 inseamna 4,5+ (conteaza foarte mult latimea grinzii)
+	Numar mic de bare per rand 2 inseamna 1,2 bare.
+	Numar mare de bare per rand 2 inseamna orice depasteste numarul mic.
+	Reazem capat 1 inseamna reazem capat stanga pentru grinda curenta care este definit ca punctul 0 din axa grinzii.
+	Rezeem capat 2 inseamna reazem capat dreapta pentru grinda curenta care este definit ca punctul maxim din axa grinzii.
+	Momentul efectiv este momentul incovoietor ce trebuie satisfacut pentru grinda curenta.
+	Momentul capabil este capacitatea la încovoiere a armării din zona analizată a grinzii curente.
+	Grinda continua este o grinda ce se afla pe mai multe reazeme (stalpi/pereti) si are cate o deschidere intre fiecare 2 pereti/stalpi.
+	Deschiderea este segmentul grinzii continue cuprins între două reazeme consecutive.
+	Sectiunile de grinda pot fi diferite per deschidere, iar utilizatoru va specifica ce sectiune are pentru fiecare.
+	Se defineste pe intreaga grinda continua reazeme exterioara (capetele grinzii, a nu se confunda cu capetele deschiderrii) si reazeme interioare (reazemele comune la doua deschideri vecine).
+	Armarea comuna de reazem este armarea de sus adoptata intr un reazem interior si este unica in ambele deschidri adiacente
+	Pentru o grinda cu n deschideri avem n entitati tip camp, n-1 entitati timp reazeme interioare si 2 reazeme exterioare. Total 2n+1.
+	Se introduce conceptul de familie de armare. Exemplu familie de armare camp (mic) 2fi16, exemplu familie de armare camp (mare) 2fi20 si familie de armare reazem interrior 3fi20 + 2fi16
+
+Algoritm Specific Grinzi Continue
+	Daca avem o grinda cu X deschideri si consideram X1 ca fiind prima deschidere si Xn deschiderea cu numarul.
+	Pentru fiecare deschidere X trebuie efectuate verificarile in cele 3 zone (reazem stanga, reazem dreapta si camp).
+	Spre deosebire de grinzile cu o singura deschidere cele continue au reazeme comune cu deschidere vecine. X1 nu are vecin pe stanga fiind prima, dar are vecin dreapta cu X2 stanga. Daca Xlast este ultima deschidere nu are vecin pe dreapta fiind ultima deschidere, dar are pe stanga cu Xlast-1 dreapta. Pentru restul grinzilor Xn trebuie verificat reazemul Xn-1 dreapta sa coincida cu Xn stanga si Xn+1 stanga sa coincida cu Xn dreapta. Grinzile se citesc mereu de la stanga la dreapta, prima fiind mereu X1.
+	Rezemele comune deschiderilor sunt mereu cu moment negativ, la acestea utilizatorul poate sa aleaga daca este un reazem comun sau nu. Daca reazemul este comun si armatura si Med si Mrd trebuie sa fie comune.
+	Se foloseste sistem cu noduri: Deschiderea X1 are reazem exterior stanga, camp si nod interior N1N2; Deschiderea X2 are reazem interior N1N2, camp si reazem interior N2N3; Deschiderea Xn are reazem interior Nn-1Nn, camp si reazem interior NnN+1, Deschoderea Xlast are reazem interior Nlast-1Nlast, camp si reazem exterior dreapta
+	
+
+Reguli Hard:
+	Se respecta procentul Mrd/Med>=1. Dar Med se poate redistribui astfel insemnand ca in unele deschideri se poate obtine un raport de minim 0.9 doar daca se redistribuie la alte deschideri/reazeme la final suma trebuie ca suma mrd/ed global sa fie >=1 adica toate momentele capabile din fiecare reazem impartit la toate momentele efetive din acele reazeme. Redistribuirea se face doar la armarile de sus (rezeme), in camp se respecta strict >= 1.
+	Se respecta procentul minim de armare 0.5*fctm/fyk si automat aria minima rezultata.
+	Se respecta regula ca in camp sa fie minim 50% din maximul armaturii din cele 2 reazeme aferente unei deschideri. Daca exista reazeme comune se folsoeste armarea comuna a acelui nod.
+	Se respecta distanta dintre bare + acoperire astfel incat sa raman un spatiu de 5cm, pentru vibrare.
+	Se respecta numarul minim de 2 bare pe randul 1.
+	Se respecta diametrul minim de armare de fi14.
+	Se respecta numarul de maxim 2 diametre diferite pe acelasi rand.
+	Se respecta numarul de minim 2 bare de acealasi diametru pe acelasi rand daca se folosesc diametre diferite.
+	Se respecta pasul maxim de +-3diametre (exemplu maxim fi14+fi20) cand se folosesc diametre mixte per rand.
+	Se respecta armarea comuna pentru reazeum comun dintre doua deschideri. Pentru acest lucru se ia in calcul momentul efectiv maxim dintre cele 2 parti ale reazemului comun.
+	Se respecta regula de a nu redistribui in camp.
+	Se respecta regula de a redistribui doar daca exista cel putin un alt reazem pe intreg ansamblul care preia surplusul de moment. Maxim 0.9 per nod interior.
+	Momentul efectiv de proiectare în reazemul interior comun se ia egal cu maximul valorilor efective din cele două părți ale reazemului.
+	Dacă secțiunile celor două deschideri adiacente sunt diferite, verificările geometrice și brațele de pârghie se evaluează separat pentru fiecare parte, dar armarea adoptată rămâne comună (fiind aleasa cea maxima).
+	Mrd/Med sa nu fie > 1.5
+
+Preferinte (Reguli soft):
+	Se prefera utilizarea a unui rand de armatura, dar diametrele sa fie mici.
+	Se prefera utilizarea a cat mai putine bare per rand, dar diametrele sa fie mici.
+	Se prefera utilizarea a diametre cat mai mici, dar numar de bare si randuri sa fie putine.
+	Se prefera utilizarea a maxim 2 bare pentru randul 2, dar maxim 2 bare pe randul 3.
+	Se prefera utilizarea a maxim 2 randuri.
+	Se prefera simetria de armare a reazemelor.
+	Se prefera un raport Mrd/Med cat mai mic, dar mai mare de 1. 
+	Se prefera armarea uniforma pe rand fata de armarea mixta pe rand.
+	Armarea mixtă pe un rând este permisă doar dacă aduce o soluție semnificativ mai bună decât varianta uniformă.
+	Armarea mixtă pe un rând se preferă doar atunci când evită o soluție cu diametru maxim mai mare, cu număr total de bare mai mare sau cu un rând suplimentar.
+	În cazul soluțiilor cu același număr de rânduri, se preferă rândurile uniforme față de rândurile mixte, cu excepția cazului în care rândul mixt reduce diametrul maxim sau aduce raportul Mrd/Med semnificativ mai aproape de 1 fără creștere importantă a numărului total de bare.
+	Se prefera minimizarea numarului de configuratii distincte consecutive de armare pe intreaga grinda continuaSe prefera aceeasi armare in zone similare ca solicitare si geometrie
+	Se prefera mentinerea aceleleasi armari pe randul 1 cu suplimentare locala doar acolo unde este necesar.
+	Se prefera un numar cat mai mic de familii distincte de armare pe o grinda continua
+	
+## Ierarhizarea globală pe reguli de preferință
+	Profil 0 — strict
+	- max 2 rânduri în orice zonă
+	- max Φ18 în orice zonă
+	- max 2 bare în rândul 2
+	- nu se permit diametre diferite pe același rând
+	- toate regulile hard active
+	- se preferă folosirea aceleiași familii de armare pe cât mai multe zone consecutive
+	- se preferă maximizarea continuității armării de bază pe rândul 1
+	Dacă există soluții globale valide aici, se alege cea mai bună și algoritmul se oprește.
+
+	Profil 1 — optimizare fină pe 1 rând
+	- max 2 rânduri
+	- max Φ25
+	- max 2 bare în rândul 2
+	- se permit maximum 2 diametre diferite pe același rând
+	- diametrele mixte pe rând se permit doar dacă:
+	  * diferența dintre diametre este de maximum 3 trepte
+	  * configurația este simetrică
+	  * soluția evită un diametru maxim mai mare sau un rând suplimentar
+	- toate regulile hard active
+
+	Profil 2 — relaxare mică pe rândul 2
+	- max 2 rânduri
+	- max Φ25
+	- se permit 3 bare în rândul 2 doar dacă geometria permite
+	- se păstrează condițiile pentru armare mixtă pe același rând
+	- toate regulile hard active
+
+	Profil 3 — relaxare pe diametru
+	- max 2 rânduri
+	- max Φ28
+	- rândul 2 poate avea 2 sau 3 bare, dacă geometria permite
+	- se păstrează condițiile pentru armare mixtă pe același rând
+	- toate regulile hard active
+
+	Profil 4 — relaxare pe număr de rânduri
+	- max 3 rânduri
+	- max Φ28
+	- max 2 bare în rândul 3
+	- se preferă în continuare rânduri uniforme
+	- rândurile mixte rămân doar soluții de reglaj fin
+	- toate regulile hard active
+
+	Profil 5 — insuficient
+	Dacă nu există soluție globală validă nici aici, grinda continuă se marchează ca insuficientă.
+
+
+Ierarhizarea pe reguli de preferință — variantă pentru grinzi continue
+
+	Observație importantă
+	La grinzi continue, ierarhizarea trebuie să aibă două niveluri:
+	* nivel global — calitatea soluției pe toată grinda continuă
+	* nivel local — calitatea armării dintr-o anumită zonă
+	Asta e important, altfel algoritmul poate optimiza perfect local, dar să dea o grindă urâtă global:
+	* prea multe familii
+	* prea multe schimbări de armare
+	* reazeme interioare tratate neuniform
+
+	Compararea globală între două soluții valide se face în ordinea:
+		1. **mai puține familii distincte de armare** pe întreaga grindă continuă
+		2. **mai puține schimbări consecutive de configurație** de armare de-a lungul grinzii
+		3. **mai puține rânduri totale** însumate pe toate zonelele grinzii
+		4. **diametru maxim mai mic** pe întreaga grindă, dacă diferența totală de bare este mică
+		5. **mai puține bare totale** pe întreaga grindă
+		6. **mai puține zone cu armare mixtă pe rând**
+		7. **mai puține diametre distincte totale** pe întreaga grindă
+		8. **mai puține bare în rândul 2** la nivel global
+		9. **mai puține bare în rândul 3** la nivel global
+		10. **mai puține bare de diametru secundar** în zonele mixte
+		11. **simetrie între zone similare** ale grinzii, dacă geometria și solicitările sunt apropiate
+		12. **raporturi Mrd/Med mai apropiate de 1**, dar mai mari de 1, la nivel global
+		13. **As total mai mic** pe întreaga grindă
+
+
+	Comparator local, folosit doar la departajarea zonelor similare
+		1. mai puține rânduri
+		2. diametru maxim mai mic, dacă diferența de bare totale este cel mult 1
+		3. mai puține bare totale
+		4. mai puține rânduri cu diametre mixte
+		5. mai puține diametre distincte totale
+		6. mai puține bare în rândul 2
+		7. mai puține bare în rândul 3
+		8. mai puține bare de diametru secundar pe rândurile mixte
+		9. raport Mrd/Med mai apropiat de 1, dar mai mare de 1
+		10. As total mai mic
+		Dar pentru grinda continuă, **comparatorul global trebuie să fie principalul**.
+
+	
+## Input Necesar
+
+	### Date generale
+
+		* numărul de deschideri `n`
+		* clasa betonului pentru procesare `fctm`
+		* clasa oțelului pentru procesare `fyk` și `fyd`
+		* diametrul etrierului
+		* diametrul maxim al agregatului
+		* dacă se permit diametre diferite pe același rând
+		* dacă se permite redistribuirea la reazeme interioare
+		* dacă se dorește simetrie globală sau doar locală
+
+	### Date pe fiecare deschidere `Xi`, pentru `i = 1..n`
+
+		* moment efectiv în câmp `Med_camp_i`
+		* moment efectiv în reazemul stâng al deschiderii `Med_reazem_stg_i`
+		* moment efectiv în reazemul drept al deschiderii `Med_reazem_dr_i`
+		* lățimea secțiunii `b_i`
+		* înălțimea secțiunii `h_i`
+		* acoperirea sus `c_sup_i`
+		* acoperirea jos `c_inf_i`
+		* acoperirea laterală `c_lat_i`
+
+	### Date pe fiecare reazem interior comun `Rj`, pentru `j = 1..n-1`
+
+		* dacă reazemul este tratat ca reazem comun
+		* momentul efectiv comun, calculat ca maxim al celor două părți
+		* dacă se permite redistribuirea în acel reazem
+		* raportul minim admis local, implicit `1.0`, eventual `0.9` dacă redistribuirea este permisă și justificată
+
+	### Parametri de optimizare globală
+
+		* număr maxim de familii distincte de armare admise
+		* dacă se preferă aceeași armare pe rândul 1 pe toată grinda
+		* dacă se preferă aceeași armare în câmpurile similare
+		* dacă se preferă aceeași armare în reazemele interioare similare
+	
+Formule:
+	Aria armaturii se calculeaza cu (n*fi*fi*pi)/4 unde n e numarul de bare cu acelasi diametru, fi e diametrul, pi este valoarea matematica a lui pi.
+	Momentul capabil intr-o zona reprezinta capacitatea barelor la incovoiere. Pe scurt suma de As*fyd*z, unde fyd este preluat de la clasa otelului, iar As este aria barelor ce lucreaza (barele de sus la moment negativ si barele de jos la moment pozitiv), z este bratul de parghie calculat ca d-0.4*x, unde x este (As*fyd)/(0.8*b*fcd) si d este inaltimea sectiunii - acoperirea aferenta (sus sau jos) si - diam etrier - diam bara/2 adica d=c-fietr-fibara. Atentie sa se tina cont si de acopeire si la randul 2 de faptul ca distana e mai mare si bratul mai mic acolo la d se scade si distanta dintre randuri.
+
+Exemple — variantă pentru deschideri (principale sunt regulile pentru varianta grinzi continue)
+	Exemple de armari ideale (daca respecta si regulile):
+		2fi14 - diametre mici si numar mic de bare. Perfect.
+		2fi16 - diametre mici si numar mic de bare. 3fi14 ar fi avut prea multe bare.
+		2fi18 - diametre medii, dar numar mic de bare. 3fi14 poate ar fi fost mai de preferat, insa tot mai bine decat 3fi16.
+		2fi20 - diametre medii, dar numar mic de bare. 3fi16 poate ar fi fost mai de preferat, insa tot mai bine decat 3fi18.
+		3fi20+2fi16 - diametre maxim medii, numar mic de bare pe randuri. Mult mai bine decat 5fi20 sau 3fi22 etc.
+		2fi22+2fi16 Randul 1 - bun atunci cand 2fi20 nu e destul 3 fi20 ar fi prea mult si 3fi16 ar fi prea mult
+		
+	Exemple neideale de armare (daca respecta si regulile):
+		4fi14 - prea multe bare, conteaza si latimea, dar in general ar fi mai bine 3fi16
+		2fi28 - diametre prea mari, se prefera daca se poate 3fi20+2fi20 de exemplu
+		
+	Exemple de armari gresite:
+		Camp 2fi14, Reazem 1 2fi25, Reazem 2 2fi25 - Se puteau folosi alte combinatii pentru reazeme, in camp As<50%*As reazem
+		1fi20 - Nu se respecta numarul minim de 2 bare, Se poate folosi poate 2fi18 
+		Camp 5fi16 intr-o grinda de 30cm latime - Nu ar fi spatiu de vibrare, nici nu e optiim. Daca se poate se prefera 2fi18+2fi14 sau 3fi16+2fi16.
+		2fi20+1fi14 - doar o bara de diametru fi14 si diferenta prea mare
+
+	Exemple de alegeri:
+		2fi14 în loc de 3fi14 - același diametru mic, dar mai puține bare.
+		2fi16 în loc de 3fi14 - încă diametre mici, dar mai puține bare și detaliere mai simplă.
+		2fi18 în loc de 3fi16** - 2 bare sunt mai curate decât 3, chiar dacă diametrul e puțin mai mare.
+		2fi20 în loc de 4fi14 - arie aproape egală, mult mai puține bare.
+		3fi20 + 2fi16 în loc de 5fi20 - ai zis clar și corect că preferi 2 rânduri curate în loc de un rând supra-aglomerat.
+		2fi25 în loc de 3fi20 - 2 bare sunt puține, dar fi25 deja intră în zona grea; 3fi20 e adesea mai echilibrat.
+	
+Exemple — variantă pentru grinzi continue
+
+	Exemple de armări ideale pentru grinzi continue
+
+	Exemplul 1 — foarte bun
+	Grindă continuă cu 3 deschideri similare:
+	* reazem exterior stânga: `2fi16`
+	* câmp X1: `2fi16`
+	* reazem interior N1N2: `3fi20`
+	* câmp X2: `2fi16`
+	* reazem interior N2N3: `3fi20`
+	* câmp X3: `2fi16`
+	* reazem exterior dreapta: `2fi16`
+	De ce e bun:
+	* puține familii distincte
+	* repetitiv
+	* reazeme interioare identice
+	* câmpuri identice
+	* detaliere foarte curată
+
+	Exemplul 2 — bun
+	Grindă continuă cu 3 deschideri, câmpul central mai solicitat:
+	* reazem exterior stânga: `2fi16`
+	* câmp X1: `2fi16`
+	* reazem interior N1N2: `3fi20 + 2fi16`
+	* câmp X2: `2fi20`
+	* reazem interior N2N3: `3fi20 + 2fi16`
+	* câmp X3: `2fi16`
+	* reazem exterior dreapta: `2fi16`
+	De ce e bun:
+	* armarea crește doar unde trebuie
+	* reazemele interioare rămân identice
+	* câmpurile exterioare rămân simple
+
+	Exemplul 3 — bun cu secțiuni diferite
+	* X1: secțiune 30x60
+	* X2: secțiune 30x70
+	* reazem comun N1N2: armare comună `3fi20 + 2fi16`
+	De ce e bun:
+	* armarea comună este unică
+	* verificarea geometrică și Mrd se fac pe ambele părți
+	* se adoptă soluția care trece pe partea defavorabilă
+
+	Exemple neideale
+	Exemplul 1
+	Pe o grindă cu 4 deschideri:
+	* câmpuri: `2fi16`, `2fi18`, `2fi16`, `2fi18`
+	* reazeme interioare: `3fi20`, `3fi22`, `3fi20`
+	Poate trece, dar:
+	* sunt prea multe familii
+	* schimbările sunt dese
+
+	Exemplul 2
+	* câmpurile toate `2fi16`
+	* un singur reazem interior `2fi28`
+	Poate trece local, dar:
+	* diametrul este prea mare
+	* soluția nu este echilibrată global
+
+	Exemple greșite
+	Exemplul 1
+	Reazem interior comun dintre X2 și X3:
+	* pe stânga se adoptă `3fi20`
+	* pe dreapta se adoptă `2fi22`
+	Greșit, pentru că reazemul comun trebuie să aibă **o singură armare comună**.
+
+	Exemplul 2
+	În câmpul unei deschideri:
+	* `2fi14`
+	La ambele reazeme aferente:
+	* `2fi25`
+	Greșit, pentru că în câmp nu se mai respectă regula:[A_{s,camp} \ge 0.5 \cdot \max(A_{s,reazem_stg}, A_{s,reazem_dr})]
+
+	Exemplul 3
+	Se acceptă la un reazem interior:[M_{Rd}/M_{Ed} = 0.91],dar nu există niciun alt reazem care să preia redistribuirea.
+	Greșit, pentru că redistribuirea nu este justificată global.
+	
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+ALGORITM SelecteazaArmareGrindaContinua
+
+INPUT:
+    n_deschideri
+
+    clasa_beton
+    clasa_otel
+
+    diametru_etrier
+    diametru_max_agregat
+
+    permit_diametre_mixte_pe_rand
+    permit_redistribuire_reazeme
+    simetrie_globala_fortata
+    max_familii_armare_admise
+
+    Pentru fiecare deschidere i = 1..n_deschideri:
+        Med_camp[i]
+        Med_reazem_stg[i]
+        Med_reazem_dr[i]
+
+        b[i]
+        h[i]
+
+        acoperire_sus[i]
+        acoperire_jos[i]
+        acoperire_laterala[i]
+
+    Pentru fiecare reazem interior j = 1..n_deschideri-1:
+        este_reazem_comun[j]
+        permite_redistribuire_in_reazem[j]
+
+OUTPUT:
+    status
+    profil_folosit
+    solutie_globala
+    familii_armare
+    raporturi_Mrd_Med
+    mesaj
+	
+PASUL 1. PREPROCESARE MATERIALE
+
+    fctm <- obtine_fctm_din_clasa_beton(clasa_beton)
+    fyk  <- obtine_fyk_din_clasa_otel(clasa_otel)
+    fyd  <- obtine_fyd_din_clasa_otel(clasa_otel)
+
+    rho_min <- 0.5 * fctm / fyk
+	
+PASUL 2. CONSTRUIESTE ENTITATILE UNICE ALE GRINZII
+
+    Defineste:
+        camp[i] pentru i = 1..n_deschideri
+        reazem_ext_stanga
+        reazem_ext_dreapta
+        reazem_int[j] pentru j = 1..n_deschideri-1
+
+    Total entitati:
+        n_deschideri campuri
+        n_deschideri - 1 reazeme interioare
+        2 reazeme exterioare
+
+    Total = 2 * n_deschideri + 1
+	
+PASUL 3. ASOCIAZA MOMENTELE EFECTIVE
+
+    Pentru fiecare camp[i]:
+        Med_zona[camp[i]] <- Med_camp[i]
+
+    Pentru reazem exterior stanga:
+        Med_zona[reazem_ext_stanga] <- Med_reazem_stg[1]
+
+    Pentru reazem exterior dreapta:
+        Med_zona[reazem_ext_dreapta] <- Med_reazem_dr[n_deschideri]
+
+    Pentru fiecare reazem interior j = 1..n_deschideri-1:
+        daca este_reazem_comun[j] = TRUE atunci
+            Med_zona[reazem_int[j]] <- max(Med_reazem_dr[j], Med_reazem_stg[j+1])
+        altfel
+            Med_zona[reazem_int[j]] <- max(Med_reazem_dr[j], Med_reazem_stg[j+1])
+            # in practica tot il tratezi ca nod unic de verificare
+        sfarsit_daca
+		
+PASUL 4. CALCULEAZA GEOMETRIA SI ARIILE MINIME
+
+    Pentru fiecare camp[i]:
+        d_camp[i] <- calculeaza_brat_util_camp(
+            h[i],
+            acoperire_jos[i],
+            diametru_etrier
+        )
+
+        As_min[camp[i]] <- rho_min * b[i] * d_camp[i]
+
+    Pentru reazem exterior stanga:
+        d_reazem_ext_stanga <- calculeaza_brat_util_reazem(
+            h[1],
+            acoperire_sus[1],
+            diametru_etrier
+        )
+
+        As_min[reazem_ext_stanga] <- rho_min * b[1] * d_reazem_ext_stanga
+
+    Pentru reazem exterior dreapta:
+        d_reazem_ext_dreapta <- calculeaza_brat_util_reazem(
+            h[n_deschideri],
+            acoperire_sus[n_deschideri],
+            diametru_etrier
+        )
+
+        As_min[reazem_ext_dreapta] <- rho_min * b[n_deschideri] * d_reazem_ext_dreapta
+
+    Pentru fiecare reazem interior j = 1..n_deschideri-1:
+        d_stg <- calculeaza_brat_util_reazem(
+            h[j],
+            acoperire_sus[j],
+            diametru_etrier
+        )
+
+        d_dr <- calculeaza_brat_util_reazem(
+            h[j+1],
+            acoperire_sus[j+1],
+            diametru_etrier
+        )
+
+        As_min_stg <- rho_min * b[j]   * d_stg
+        As_min_dr  <- rho_min * b[j+1] * d_dr
+
+        As_min[reazem_int[j]] <- max(As_min_stg, As_min_dr)
+		
+PASUL 5. DEFINIRE PROFILE
+
+    profile <- [
+        Profil0,
+        Profil1,
+        Profil2,
+        Profil3,
+        Profil4
+    ]
+
+    Profil0:
+        max_randuri = 2
+        max_diametru = 25
+        max_bare_rand2 = 2
+        max_bare_rand3 = 0
+        permite_mix_pe_rand = FALSE
+
+    Profil1:
+        max_randuri = 2
+        max_diametru = 25
+        max_bare_rand2 = 2
+        max_bare_rand3 = 0
+        permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+    Profil2:
+        max_randuri = 2
+        max_diametru = 25
+        max_bare_rand2 = 3
+        max_bare_rand3 = 0
+        permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+    Profil3:
+        max_randuri = 2
+        max_diametru = 28
+        max_bare_rand2 = 3
+        max_bare_rand3 = 0
+        permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+
+    Profil4:
+        max_randuri = 3
+        max_diametru = 28
+        max_bare_rand2 = 3
+        max_bare_rand3 = 2
+        permite_mix_pe_rand = permit_diametre_mixte_pe_rand
+		
+PASUL 6. ITERARE PRIN PROFILE
+
+    Pentru fiecare profil in profile executa:
+
+        familii_candidate_camp <- GenereazaFamiliiCandidate("camp", profil)
+        familii_candidate_reazem <- GenereazaFamiliiCandidate("reazem", profil)
+
+        solutii_globale_fezabile <- lista vida
+
+        variante_locale <- GenereazaVarianteLocalePeEntitati(
+            familii_candidate_camp,
+            familii_candidate_reazem,
+            profil
+        )
+
+        solutii_globale_candidate <- GenereazaSolutiiGlobale(
+            variante_locale,
+            n_deschideri,
+            max_familii_armare_admise,
+            simetrie_globala_fortata
+        )
+
+        Pentru fiecare solutie_globala in solutii_globale_candidate executa:
+            daca VerificaSolutieGlobala(solutie_globala, profil) = TRUE atunci
+                adauga solutie_globala in solutii_globale_fezabile
+            sfarsit_daca
+        sfarsit_pentru
+
+        daca solutii_globale_fezabile NU este vida atunci
+            sorteaza solutii_globale_fezabile folosind ComparatorGlobal
+            best <- primul element
+            returneaza rezultatul
+        sfarsit_daca
+
+    sfarsit_pentru
+
+    daca nu s-a gasit nimic atunci
+        returneaza status = "insuficient"
+		
+
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE GenereazaFamiliiCandidate(tip_zona, profil)
+
+INPUT:
+    tip_zona = "camp" sau "reazem"
+    profil
+
+OUTPUT:
+    lista_familii_candidate
+
+PASUL 1. DEFINESTE DIAMETRELE POSIBILE
+    diametre_disponibile <- [14, 16, 18, 20, 22, 25, 28]
+    pastreaza doar diametre <= profil.max_diametru
+
+PASUL 2. GENEREAZA FAMILII UNIFORME
+    pentru nr_randuri = 1..profil.max_randuri
+        genereaza configuratii:
+            - minim 2 bare in randul 1
+            - maxim profil.max_bare_rand2 in randul 2
+            - maxim profil.max_bare_rand3 in randul 3
+            - un singur diametru pe fiecare rand
+        adauga in lista_familii_candidate
+    sfarsit_pentru
+
+PASUL 3. GENEREAZA FAMILII MIXTE PE RAND, DACA PROFILUL PERMITE
+    daca profil.permite_mix_pe_rand = TRUE atunci
+        pentru fiecare rand eligibil
+            genereaza configuratii cu:
+                - maximum 2 diametre distincte pe acelasi rand
+                - minimum 2 bare pentru fiecare diametru
+                - diferenta dintre diametre <= 1 treapta sau 4 mm
+                - configuratie simetrica
+            adauga in lista_familii_candidate
+        sfarsit_pentru
+    sfarsit_daca
+
+PASUL 4. ELIMINA CONFIGURATIILE IMPOSIBILE
+    elimina duplicate
+    elimina configuratiile care depasesc limitele profilului
+
+RETURN lista_familii_candidate
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE GenereazaVarianteLocalePeEntitati(familii_camp, familii_reazem, profil)
+
+OUTPUT:
+    variante_locale
+
+    Pentru fiecare camp[i]:
+        variante_locale[camp[i]] <- lista vida
+        Pentru fiecare familie in familii_camp:
+            daca VerificaEntitateLocala(camp[i], familie, profil) = TRUE atunci
+                adauga familia in variante_locale[camp[i]]
+            sfarsit_daca
+        sfarsit_pentru
+
+    Pentru reazem_ext_stanga:
+        variante_locale[reazem_ext_stanga] <- lista vida
+        Pentru fiecare familie in familii_reazem:
+            daca VerificaEntitateLocala(reazem_ext_stanga, familie, profil) = TRUE atunci
+                adauga familia
+            sfarsit_daca
+        sfarsit_pentru
+
+    Pentru reazem_ext_dreapta:
+        la fel
+
+    Pentru fiecare reazem_int[j]:
+        variante_locale[reazem_int[j]] <- lista vida
+        Pentru fiecare familie in familii_reazem:
+            daca VerificaReazemInteriorComun(j, familie, profil) = TRUE atunci
+                adauga familia
+            sfarsit_daca
+        sfarsit_pentru
+
+RETURN variante_locale
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE VerificaEntitateLocala(entitate, familie, profil)
+
+INPUT:
+    entitate
+    familie
+    profil
+
+OUTPUT:
+    TRUE / FALSE
+
+PASUL 1. VERIFICA GEOMETRIA
+    daca IncapeGeometric(entitate, familie) = FALSE atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 2. CALCULEAZA ARIA TOTALA
+    As_total <- CalculeazaAs(familie)
+
+    daca As_total < As_min[entitate] atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 3. CALCULEAZA Mrd
+    Mrd <- CalculeazaMrdEntitate(entitate, familie)
+
+PASUL 4. VERIFICA RAPORTUL Mrd / Med
+    daca entitate este camp sau reazem exterior atunci
+        daca Mrd / Med_zona[entitate] < 1.0 atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_daca
+
+    daca entitate este reazem interior atunci
+        prag <- 1.0
+
+        daca permit_redistribuire_reazeme = TRUE si
+           permite_redistribuire_in_reazem[entitate] = TRUE atunci
+            prag <- 0.9
+        sfarsit_daca
+
+        daca Mrd / Med_zona[entitate] < prag atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_daca
+
+PASUL 5. VERIFICA REGULILE PENTRU RAND MIXT
+    daca FamilieMixtaPeRand(familie) = TRUE atunci
+        daca numar_diametre_distincte_pe_rand > 2 atunci
+            return FALSE
+        sfarsit_daca
+
+        daca exista diametru cu mai putin de 2 bare atunci
+            return FALSE
+        sfarsit_daca
+
+        daca diferenta intre diametre > limita admisa atunci
+            return FALSE
+        sfarsit_daca
+
+        daca EsteSimetrica(familie) = FALSE atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_daca
+
+RETURN TRUE
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE VerificaReazemInteriorComun(j, familie, profil)
+
+INPUT:
+    j = indicele reazemului interior comun
+    familie
+    profil
+
+OUTPUT:
+    TRUE / FALSE
+
+PASUL 1. VERIFICA GEOMETRIA PE PARTEA STANGA
+    daca IncapeGeometricPeParteaStanga(j, familie) = FALSE atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 2. VERIFICA GEOMETRIA PE PARTEA DREAPTA
+    daca IncapeGeometricPeParteaDreapta(j, familie) = FALSE atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 3. CALCULEAZA ARIA TOTALA
+    As_total <- CalculeazaAs(familie)
+
+    daca As_total < As_min[reazem_int[j]] atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 4. CALCULEAZA Mrd PE AMBELE PARTI
+    Mrd_stg <- CalculeazaMrdReazemComunStanga(j, familie)
+    Mrd_dr  <- CalculeazaMrdReazemComunDreapta(j, familie)
+
+PASUL 5. IA CAPACITATEA DEFAVORABILA
+    Mrd_reazem_comun <- min(Mrd_stg, Mrd_dr)
+
+PASUL 6. VERIFICA RAPORTUL
+    prag <- 1.0
+
+    daca permit_redistribuire_reazeme = TRUE si
+       permite_redistribuire_in_reazem[j] = TRUE atunci
+        prag <- 0.9
+    sfarsit_daca
+
+    daca Mrd_reazem_comun / Med_zona[reazem_int[j]] < prag atunci
+        return FALSE
+    sfarsit_daca
+
+PASUL 7. VERIFICA REGULILE DE RAND MIXT
+    aceleasi verificari ca la VerificaEntitateLocala
+
+RETURN TRUE
+	
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE GenereazaSolutiiGlobale(variante_locale, n_deschideri, max_familii_armare_admise, simetrie_globala_fortata)
+
+OUTPUT:
+    lista_solutii_globale
+
+    lista_solutii_globale <- lista vida
+
+    Genereaza toate combinatiile posibile de:
+        - 1 familie pentru fiecare camp[i]
+        - 1 familie pentru reazem_ext_stanga
+        - 1 familie pentru reazem_ext_dreapta
+        - 1 familie pentru fiecare reazem_int[j]
+
+    Pentru fiecare combinatie executa:
+        daca NumarFamiliiDistincte(combinatie) > max_familii_armare_admise atunci
+            continua
+        sfarsit_daca
+
+        daca simetrie_globala_fortata = TRUE atunci
+            daca NU RespectaSimetrieGlobala(combinatie) atunci
+                continua
+            sfarsit_daca
+        sfarsit_daca
+
+        adauga combinatia in lista_solutii_globale
+    sfarsit_pentru
+
+RETURN lista_solutii_globale
+	
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE VerificaSolutieGlobala(solutie_globala, profil)
+
+OUTPUT:
+    TRUE / FALSE
+
+PASUL 1. VERIFICA REGULA DE 50% IN FIECARE DESCHIDERE
+    Pentru fiecare deschidere i = 1..n_deschideri executa:
+        As_camp <- CalculeazaAs(solutie_globala.camp[i])
+
+        daca i = 1 atunci
+            As_reazem_stg <- CalculeazaAs(solutie_globala.reazem_ext_stanga)
+        altfel
+            As_reazem_stg <- CalculeazaAs(solutie_globala.reazem_int[i-1])
+        sfarsit_daca
+
+        daca i = n_deschideri atunci
+            As_reazem_dr <- CalculeazaAs(solutie_globala.reazem_ext_dreapta)
+        altfel
+            As_reazem_dr <- CalculeazaAs(solutie_globala.reazem_int[i])
+        sfarsit_daca
+
+        daca As_camp < 0.5 * max(As_reazem_stg, As_reazem_dr) atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_pentru
+
+PASUL 2. VERIFICA REDISTRIBUIREA GLOBALA
+    daca permit_redistribuire_reazeme = TRUE atunci
+        deficit_total <- 0
+        surplus_total <- 0
+
+        Pentru fiecare reazem interior j executa:
+            raport <- RaportMrdMed(solutie_globala.reazem_int[j])
+
+            daca raport < 1.0 atunci
+                deficit_total <- deficit_total + (1.0 - raport)
+            altfel
+                surplus_total <- surplus_total + (raport - 1.0)
+            sfarsit_daca
+        sfarsit_pentru
+
+        daca deficit_total > 0 atunci
+            daca surplus_total <= 0 atunci
+                return FALSE
+            sfarsit_daca
+        sfarsit_daca
+    sfarsit_daca
+
+PASUL 3. VERIFICA DACA TOATE ENTITATILE AU SOLUTIE VALIDA
+    daca exista entitate fara familie atribuita atunci
+        return FALSE
+    sfarsit_daca
+
+RETURN TRUE
+	
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE CalculeazaMrdEntitate(entitate, familie)
+
+    Mrd_total <- 0
+
+    Pentru fiecare rand r din familie executa:
+        As_rand <- CalculeazaAsRand(r)
+        d_rand  <- CalculeazaBratParghie(entitate, rand r)
+
+        Mrd_rand <- 0.85 * As_rand * fyd * d_rand
+        Mrd_total <- Mrd_total + Mrd_rand
+    sfarsit_pentru
+
+RETURN Mrd_total
+	
+	
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE CalculeazaMrdReazemComunStanga(j, familie)
+
+    Mrd_stg <- 0
+
+    Pentru fiecare rand r din familie executa:
+        As_rand <- CalculeazaAsRand(r)
+        d_rand_stg <- CalculeazaBratParghiePeStanga(j, r)
+
+        Mrd_rand <- 0.85 * As_rand * fyd * d_rand_stg
+        Mrd_stg <- Mrd_stg + Mrd_rand
+    sfarsit_pentru
+
+RETURN Mrd_stg
+
+FUNCTIE CalculeazaMrdReazemComunDreapta(j, familie)
+
+    Mrd_dr <- 0
+
+    Pentru fiecare rand r din familie executa:
+        As_rand <- CalculeazaAsRand(r)
+        d_rand_dr <- CalculeazaBratParghiePeDreapta(j, r)
+
+        Mrd_rand <- 0.85 * As_rand * fyd * d_rand_dr
+        Mrd_dr <- Mrd_dr + Mrd_rand
+    sfarsit_pentru
+
+RETURN Mrd_dr
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE CalculeazaAs(familie)
+
+    As_total <- 0
+
+    Pentru fiecare rand din familie executa:
+        Pentru fiecare grup din rand executa:
+            As_grup <- grup.n * grup.fi * grup.fi * pi / 4
+            As_total <- As_total + As_grup
+        sfarsit_pentru
+    sfarsit_pentru
+
+RETURN As_total
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE IncapeGeometric(entitate, familie)
+
+    Pentru fiecare rand din familie executa:
+        latime_necesara <- 2 * acoperire_laterala_entitate +
+                           2 * diametru_etrier +
+                           suma_diametrelor_barelor_din_rand +
+                           suma_spatiilor_libere_dintre_bare
+
+        fiecare spatiu_liber >= max(50 mm, diametru_max_agregat + rezerva)
+
+        daca latime_necesara > latimea_entitatii atunci
+            return FALSE
+        sfarsit_daca
+    sfarsit_pentru
+
+RETURN TRUE
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+FUNCTIE ComparatorGlobal(A, B)
+
+    daca A.nr_familii_distincte != B.nr_familii_distincte atunci
+        castiga solutia cu mai putine familii distincte
+    sfarsit_daca
+
+    daca A.nr_tranzitii_configuratie != B.nr_tranzitii_configuratie atunci
+        castiga solutia cu mai putine schimbari consecutive de configuratie
+    sfarsit_daca
+
+    daca A.nr_randuri_total != B.nr_randuri_total atunci
+        castiga solutia cu mai putine randuri totale pe intreaga grinda
+    sfarsit_daca
+
+    daca abs(A.nr_bare_total - B.nr_bare_total) <= prag_bare si
+       A.diametru_max_global != B.diametru_max_global atunci
+        castiga solutia cu diametru maxim global mai mic
+    sfarsit_daca
+
+    daca A.nr_bare_total != B.nr_bare_total atunci
+        castiga solutia cu mai putine bare totale
+    sfarsit_daca
+
+    daca A.nr_zone_mixte != B.nr_zone_mixte atunci
+        castiga solutia cu mai putine zone cu rand mixt
+    sfarsit_daca
+
+    daca A.nr_diametre_distincte_globale != B.nr_diametre_distincte_globale atunci
+        castiga solutia cu mai putine diametre distincte globale
+    sfarsit_daca
+
+    daca A.bare_rand2_total != B.bare_rand2_total atunci
+        castiga solutia cu mai putine bare totale in randul 2
+    sfarsit_daca
+
+    daca A.bare_rand3_total != B.bare_rand3_total atunci
+        castiga solutia cu mai putine bare totale in randul 3
+    sfarsit_daca
+
+    daca A.bare_secundare_total != B.bare_secundare_total atunci
+        castiga solutia cu mai putine bare de diametru secundar
+    sfarsit_daca
+
+    daca A.simetrie_zone_similare != B.simetrie_zone_similare atunci
+        castiga solutia cu simetrie mai buna intre zone similare
+    sfarsit_daca
+
+    daca A.abatere_globala_de_la_raport_1 != B.abatere_globala_de_la_raport_1 atunci
+        castiga solutia cu raporturi Mrd/Med mai apropiate global de 1, dar > 1
+    sfarsit_daca
+
+    daca A.As_total_global != B.As_total_global atunci
+        castiga solutia cu As total global mai mic
+    sfarsit_daca
+
+    return egalitate
+	
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+SolutieGlobala:
+    reazem_ext_stanga
+    camp[1..n]
+    reazem_int[1..n-1]
+    reazem_ext_dreapta
+
+    nr_familii_distincte
+    nr_tranzitii_configuratie
+    nr_randuri_total
+    nr_bare_total
+    diametru_max_global
+    nr_zone_mixte
+    nr_diametre_distincte_globale
+    bare_rand2_total
+    bare_rand3_total
+    bare_secundare_total
+    simetrie_zone_similare
+    abatere_globala_de_la_raport_1
+    As_total_global
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+DACA exista solutii fezabile in profilul curent:
+    sorteaza cu ComparatorGlobal
+    best <- prima solutie
+
+    return:
+        status = "ok"
+        profil_folosit = profil_curent
+        solutie_globala = best
+        familii_armare = extrage_familii(best)
+        raporturi_Mrd_Med = extrage_raporturi(best)
+        mesaj = "Soluție globală găsită pentru grinda continuă"
+
+ALTFEL:
+    return:
+        status = "insuficient"
+        mesaj = "Nu există soluție fezabilă pentru grinda continuă în profilele definite"
