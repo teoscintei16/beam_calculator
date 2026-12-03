@@ -1,0 +1,161 @@
+"""Teste pentru nucleul de calcul. Referința: exemplul E8 din algoritm, secțiunea 6."""
+
+from dataclasses import replace
+
+import pytest
+
+from beam_calculator import (
+    ArmareSectiune,
+    Beton,
+    ClasaDuctilitate,
+    DateGrinda,
+    DateInvalide,
+    Eforturi,
+    SetEtrieri,
+    calculeaza,
+)
+
+
+def grinda_E8(**modificari) -> DateGrinda:
+    date = DateGrinda(
+        nume="E8",
+        eforturi=Eforturi(
+            M_max_0=321.44, M_max_L=462.50, M_min_0=-568.27, M_min_L=-421.88,
+            V_G_0=-100.51, V_G_L=33.34,
+        ),
+        b=400, h=650, L=4.95,
+        beton=Beton.din_clasa("C35/45"),
+        clasa_ductilitate=ClasaDuctilitate.DCH,
+        gamma_Rd=1.2,
+        c_inf=25, c_sup=25,
+        armare_jos=ArmareSectiune(4, 20, 2, 20),
+        armare_st=ArmareSectiune(4, 25, 2, 16),
+        armare_dr=ArmareSectiune(4, 25),
+        etrieri=(SetEtrieri(8, 100, 2), SetEtrieri(8, 150, 2)),
+    )
+    return replace(date, **modificari)
+
+
+# toleranță absolută = jumătate din ultima zecimală afișată în algoritm (+ fcd = 23.33 rotunjit)
+APROX = dict(abs=0.06)
+
+
+class TestExempluE8:
+    @pytest.fixture(scope="class")
+    def r(self):
+        return calculeaza(grinda_E8())
+
+    @pytest.mark.parametrize(
+        "k, d, As, As_nec, x, M_Rd, M_Ed",
+        [
+            ("jos", 607.0, 1885.0, 1751.6, 109.8, 461.7, 462.5),
+            ("st", 604.5, 2365.6, 2161.1, 137.8, 565.3, 568.3),
+            ("dr", 604.5, 1963.5, 1604.4, 114.4, 477.2, 421.9),
+        ],
+    )
+    def test_sectiuni(self, r, k, d, As, As_nec, x, M_Rd, M_Ed):
+        s = r.sectiuni[k]
+        assert s.d == pytest.approx(d, **APROX)
+        assert s.As == pytest.approx(As, **APROX)
+        assert s.As_nec == pytest.approx(As_nec, **APROX)
+        assert s.x == pytest.approx(x, **APROX)
+        assert s.M_Rd == pytest.approx(M_Rd, **APROX)
+        assert s.M_Ed == pytest.approx(M_Ed, **APROX)
+
+    def test_verificari_incovoiere(self, r):
+        jos, st, dr = (r.sectiuni[k] for k in ("jos", "st", "dr"))
+        assert not jos.ok_moment and jos.raport_M == pytest.approx(0.998, abs=5e-4)
+        assert not st.ok_moment and st.raport_M == pytest.approx(0.995, abs=5e-4)
+        assert dr.ok_moment and dr.raport_M == pytest.approx(1.131, abs=5e-4)
+        assert r.rho_min == pytest.approx(0.0032)
+        assert jos.rho * 100 == pytest.approx(0.776, abs=5e-4)
+        assert st.rho * 100 == pytest.approx(0.978, abs=5e-4)
+        assert dr.rho * 100 == pytest.approx(0.812, abs=5e-4)
+        assert all(s.ok_rho_min for s in r.sectiuni.values())
+        assert r.ok_completare
+        assert not r.ok  # pică 7.1 la jos și st
+
+    def test_forte_taietoare(self, r):
+        f = r.forte_taietoare
+        assert f.d_min == pytest.approx(604.5)
+        assert f.V_M_dr == pytest.approx(227.6, **APROX)
+        assert f.V_M_st == pytest.approx(249.0, **APROX)
+        assert f.V_A1 == pytest.approx(328.1, **APROX)
+        assert f.V_B1 == pytest.approx(194.3, **APROX)
+        assert f.V_A2 == pytest.approx(-148.5, **APROX)
+        assert f.V_B2 == pytest.approx(-282.3, **APROX)
+        assert f.zeta_A == pytest.approx(-0.452, abs=5e-4)
+        assert f.zeta_B == pytest.approx(-0.688, abs=5e-4)
+        # algoritmul folosește ζB rotunjit la -0.688 → 465.3; cu ζB exact = -0.68817 → 465.23
+        assert f.V_lim_B == pytest.approx(465.3, abs=0.1)
+        assert not f.inclinate_necesare and f.Asi_nec is None
+        assert f.V_etr == pytest.approx(328.1, **APROX)
+        assert f.V_Rd_s == pytest.approx(396.5, **APROX)
+        assert f.raport_V == pytest.approx(1.208, abs=5e-4)
+        assert f.ok_etrieri
+        assert f.Asw_s_nec == pytest.approx(138.6, **APROX)
+
+    def test_cuplare(self, r):
+        c = r.cuplare
+        assert c.L_pe_h == pytest.approx(7.6, abs=0.05)
+        assert c.V_lim == pytest.approx(354.6, **APROX)
+        assert not c.activa
+
+    def test_fara_mesaje(self, r):
+        assert r.mesaje == []
+
+
+def test_doua_randuri_d_la_centrul_de_greutate_si_e_implicit():
+    r = calculeaza(grinda_E8(armare_jos=ArmareSectiune(4, 20, 2, 20, randuri=2)))
+    # y1 = 25+8+10 = 43 ; y2 = 25+8+20+25+10 = 88 ; A1:A2 = 2:1
+    assert r.sectiuni["jos"].d == pytest.approx(650 - (2 * 43 + 88) / 3)
+    assert r.mesaje == ["e = 25 mm (implicit)"]
+
+
+def test_e_introdus_nu_e_semnalat():
+    r = calculeaza(grinda_E8(armare_jos=ArmareSectiune(4, 20, 2, 20, randuri=2), e=30))
+    assert r.sectiuni["jos"].d == pytest.approx(650 - (2 * 43 + 93) / 3)
+    assert r.mesaje == []
+
+
+def test_acoperire_sub_minim_e_ridicata_la_20():
+    r = calculeaza(grinda_E8(c_inf=15))
+    assert r.sectiuni["jos"].c == 20
+    assert r.sectiuni["jos"].d == pytest.approx(650 - 20 - 8 - 10)
+    assert any("c_inf" in m for m in r.mesaje)
+
+
+def test_rho_min_DCL():
+    r = calculeaza(grinda_E8(clasa_ductilitate=ClasaDuctilitate.DCL))
+    assert r.rho_min == pytest.approx(max(0.26 * 3.2 / 500, 0.0013))
+
+
+def test_armaturi_inclinate_la_inversare_puternica():
+    # VG mic + capacitate mare → ζ aproape de -1
+    r = calculeaza(grinda_E8(
+        eforturi=Eforturi(300, 300, -300, -300, V_G_0=5, V_G_L=5),
+        L=2.5,
+    ))
+    f = r.forte_taietoare
+    assert f.zeta_A < -0.5 and f.inclinate_A
+    assert f.V_etr == pytest.approx(f.V_max / 2)
+    assert f.Asi_nec == pytest.approx(f.V_max / 2 * 1e3 / (2 * 435 * 2**0.5 / 2))
+
+
+def test_avertizare_cuplare_dupa_dimensiuni():
+    r = calculeaza(grinda_E8(L=1.9))
+    assert r.cuplare.conditie_dimensiuni and r.cuplare.activa
+
+
+def test_date_invalide_raporteaza_toate_erorile():
+    with pytest.raises(DateInvalide) as exc:
+        calculeaza(grinda_E8(b=0, L=-1, etrieri=(), armare_dr=ArmareSectiune(0, 0)))
+    erori = exc.value.erori
+    assert len(erori) == 4
+    assert any("b" in e for e in erori)
+    assert any("etrieri" in e for e in erori)
+
+
+def test_clasa_beton_necunoscuta():
+    with pytest.raises(ValueError):
+        Beton.din_clasa("C33/40")

@@ -1,0 +1,285 @@
+"""Procesarea datelor de intrare: pașii 1–14 din algoritm.
+
+Funcția principală este `calculeaza(date) -> RezultatGrinda`.
+Toate valorile intermediare sunt păstrate în rezultat, pentru ca prelucrătorul
+de ieșire să le poată afișa fără să refacă vreun calcul.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from .date_intrare import (
+    C_MIN,
+    E_IMPLICIT,
+    ClasaDuctilitate,
+    DateGrinda,
+    valideaza,
+)
+
+LAMBDA = 0.8
+ETA = 1.0
+SECTIUNI = ("jos", "st", "dr")
+L_PE_H_CUPLARE = 3.0
+ZETA_LIMITA = -0.5
+
+
+@dataclass(frozen=True)
+class RezultatSectiune:
+    sectiune: str  # jos / st / dr
+    M_Ed: float  # kNm
+    c: float  # mm, acoperirea de calcul
+    d: float  # mm
+    As: float  # mm², efectiv
+    As_nec: float  # mm², orientativ
+    x: float  # mm
+    z: float  # mm
+    M_Rd: float  # kNm
+    rho: float  # adimensional
+    rho_min: float
+
+    @property
+    def raport_M(self) -> float:
+        """M_Rd / M_Ed (inf dacă M_Ed = 0)."""
+        return self.M_Rd / self.M_Ed if self.M_Ed > 0 else math.inf
+
+    @property
+    def ok_moment(self) -> bool:  # 7.1
+        return self.M_Rd >= self.M_Ed
+
+    @property
+    def ok_rho_min(self) -> bool:  # 7.2
+        return self.rho >= self.rho_min
+
+
+@dataclass(frozen=True)
+class RezultatForteTaietoare:
+    d_min: float  # mm
+    V_M_dr: float  # kN
+    V_M_st: float  # kN
+    V_A1: float  # kN
+    V_B1: float
+    V_A2: float
+    V_B2: float
+    zeta_A: float
+    zeta_B: float
+    V_lim_A: float  # kN, (2 + ζA)·b·d_min·fctd
+    V_lim_B: float  # kN, (2 + ζB)·b·d_min·fctd
+    inclinate_A: bool
+    inclinate_B: bool
+    V_max: float  # kN
+    V_etr: float  # kN
+    V_Rd_s: float  # kN
+    Asw_s_nec: float  # mm²/100 mm, orientativ
+    Asi_nec: float | None  # mm² pe fiecare direcție; None dacă nu sunt necesare
+
+    @property
+    def inclinate_necesare(self) -> bool:
+        return self.inclinate_A or self.inclinate_B
+
+    @property
+    def raport_V(self) -> float:
+        """V_Rd,s / V_etr (inf dacă V_etr = 0)."""
+        return self.V_Rd_s / self.V_etr if self.V_etr > 0 else math.inf
+
+    @property
+    def ok_etrieri(self) -> bool:
+        return self.V_Rd_s >= self.V_etr
+
+
+@dataclass(frozen=True)
+class AvertizareCuplare:
+    L_pe_h: float
+    conditie_dimensiuni: bool  # L/h ≤ 3
+    k: float
+    V_lim: float  # kN, k·b·d_min·fctd
+    V_max: float  # kN
+    conditie_eforturi: bool  # V_max > V_lim
+
+    @property
+    def activa(self) -> bool:
+        return self.conditie_dimensiuni or self.conditie_eforturi
+
+
+@dataclass(frozen=True)
+class RezultatGrinda:
+    date: DateGrinda
+    rho_min: float
+    Ow_max: float  # mm
+    e: float  # mm, valoarea folosită
+    sectiuni: dict[str, RezultatSectiune]
+    ok_completare: bool  # 7.3
+    forte_taietoare: RezultatForteTaietoare
+    cuplare: AvertizareCuplare
+    mesaje: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """Toate verificările care pot pica sunt OK (avertizarea de cuplare nu intră aici)."""
+        return (
+            all(s.ok_moment and s.ok_rho_min for s in self.sectiuni.values())
+            and self.ok_completare
+            and self.forte_taietoare.ok_etrieri
+        )
+
+
+def arie_bare(n: int, diametru: float) -> float:
+    return n * math.pi * diametru**2 / 4
+
+
+def rho_minim(date: DateGrinda) -> float:
+    """Pasul 3."""
+    fctm, fyk = date.beton.fctm, date.otel.fyk
+    if date.clasa_ductilitate is ClasaDuctilitate.DCL:
+        return max(0.26 * fctm / fyk, 0.0013)
+    return 0.5 * fctm / fyk
+
+
+def momente_de_calcul(date: DateGrinda) -> dict[str, float]:
+    """Pasul 1."""
+    ef = date.eforturi
+    return {
+        "jos": max(abs(ef.M_max_0), abs(ef.M_max_L)),
+        "st": abs(ef.M_min_0),
+        "dr": abs(ef.M_min_L),
+    }
+
+
+def inaltime_utila(date: DateGrinda, sectiune: str, c: float, Ow_max: float, e: float) -> float:
+    """Pasul 2."""
+    a = date.armare(sectiune)
+    A1 = arie_bare(a.n1, a.d1)
+    A2 = arie_bare(a.n2, a.d2)
+    if a.randuri == 1 or A2 == 0:
+        return date.h - c - Ow_max - max(a.d1, a.d2) / 2
+    y1 = c + Ow_max + a.d1 / 2
+    y2 = c + Ow_max + a.d1 + e + a.d2 / 2
+    return date.h - (A1 * y1 + A2 * y2) / (A1 + A2)
+
+
+def calculeaza(date: DateGrinda) -> RezultatGrinda:
+    """Rulează pașii 1–14 pentru o grindă. Ridică `DateInvalide` dacă datele nu sunt valide."""
+    valideaza(date)
+    mesaje: list[str] = []
+
+    b, h = date.b, date.h
+    fcd, fctd = date.beton.fcd, date.beton.fctd
+    fyd = date.otel.fyd
+
+    Ow_max = max(s.diametru for s in date.etrieri)
+    rho_min = rho_minim(date)
+    M_Ed = momente_de_calcul(date)
+
+    # e: implicit 25 mm, semnalat dacă se folosește
+    if date.e is None:
+        e = E_IMPLICIT
+        if any(date.armare(k).randuri == 2 and date.armare(k).n2 > 0 for k in SECTIUNI):
+            mesaje.append(f"e = {E_IMPLICIT:g} mm (implicit)")
+    else:
+        e = date.e
+
+    # acoperiri: implicit și minim 20 mm
+    c_jos = max(date.c_inf, C_MIN)
+    c_sus = max(date.c_sup, C_MIN)
+    if date.c_inf < C_MIN:
+        mesaje.append(f"c_inf = {date.c_inf:g} mm < {C_MIN:g} mm; s-a folosit {C_MIN:g} mm")
+    if date.c_sup < C_MIN:
+        mesaje.append(f"c_sup = {date.c_sup:g} mm < {C_MIN:g} mm; s-a folosit {C_MIN:g} mm")
+    acoperire = {"jos": c_jos, "st": c_sus, "dr": c_sus}
+
+    # pașii 2, 4, 5, 6 pe fiecare secțiune
+    sectiuni: dict[str, RezultatSectiune] = {}
+    for k in SECTIUNI:
+        a = date.armare(k)
+        d = inaltime_utila(date, k, acoperire[k], Ow_max, e)
+        As = arie_bare(a.n1, a.d1) + arie_bare(a.n2, a.d2)
+        As_nec = max(M_Ed[k] * 1e6 / (fyd * d), rho_min * b * d)
+        x = As * fyd / (LAMBDA * ETA * b * fcd)
+        z = d - LAMBDA * x / 2
+        M_Rd = As * fyd * z * 1e-6
+        if z <= 0:
+            mesaje.append(f"secțiunea {k}: brațul de pârghie z = {z:.1f} mm ≤ 0 (armare excesivă)")
+        sectiuni[k] = RezultatSectiune(
+            sectiune=k, M_Ed=M_Ed[k], c=acoperire[k], d=d, As=As, As_nec=As_nec,
+            x=x, z=z, M_Rd=M_Rd, rho=As / (b * d), rho_min=rho_min,
+        )
+
+    # 7.3
+    ok_completare = sectiuni["jos"].As > 0.5 * max(sectiuni["st"].As, sectiuni["dr"].As)
+
+    d_min = min(s.d for s in sectiuni.values())
+    forte = _forte_taietoare(date, sectiuni, d_min)
+    cuplare = _avertizare_cuplare(date, forte, d_min)
+
+    return RezultatGrinda(
+        date=date, rho_min=rho_min, Ow_max=Ow_max, e=e, sectiuni=sectiuni,
+        ok_completare=ok_completare, forte_taietoare=forte, cuplare=cuplare, mesaje=mesaje,
+    )
+
+
+def _raport(numarator: float, numitor: float) -> float:
+    if numitor == 0:
+        return 0.0 if numarator == 0 else math.copysign(math.inf, numarator)
+    return numarator / numitor
+
+
+def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: float) -> RezultatForteTaietoare:
+    """Pașii 8–13."""
+    b, L = date.b, date.L
+    fctd, fyd = date.beton.fctd, date.otel.fyd
+    ef = date.eforturi
+
+    # pasul 8
+    V_M_dr = date.gamma_Rd * (s["dr"].M_Rd + s["jos"].M_Rd) / L
+    V_M_st = date.gamma_Rd * (s["st"].M_Rd + s["jos"].M_Rd) / L
+
+    # pasul 9
+    V_A1 = abs(ef.V_G_0) + V_M_dr
+    V_B1 = -(abs(ef.V_G_L) - V_M_dr)
+    V_A2 = abs(ef.V_G_0) - V_M_st
+    V_B2 = -(abs(ef.V_G_L) + V_M_st)
+
+    # pasul 10
+    zeta_A = _raport(V_A2, V_A1)
+    zeta_B = _raport(V_B1, V_B2)
+    baza = b * d_min * fctd * 1e-3
+    V_lim_A = (2 + zeta_A) * baza
+    V_lim_B = (2 + zeta_B) * baza
+    incl_A = zeta_A < ZETA_LIMITA and max(abs(V_A1), abs(V_A2)) > V_lim_A
+    incl_B = zeta_B < ZETA_LIMITA and max(abs(V_B1), abs(V_B2)) > V_lim_B
+
+    # pasul 11
+    V_max = max(abs(V_A1), abs(V_B1), abs(V_A2), abs(V_B2))
+    V_etr = V_max / 2 if (incl_A or incl_B) else V_max
+
+    # pasul 12
+    z = 0.9 * d_min
+    V_Rd_s = sum(
+        arie_bare(et.ramuri, et.diametru) / et.pas for et in date.etrieri
+    ) * z * fyd * 1e-3
+    Asw_s_nec = V_etr * 1e5 / (z * fyd)
+
+    # pasul 13
+    Asi_nec = (V_max / 2) * 1e3 / (2 * fyd * math.sin(math.radians(45))) if (incl_A or incl_B) else None
+
+    return RezultatForteTaietoare(
+        d_min=d_min, V_M_dr=V_M_dr, V_M_st=V_M_st,
+        V_A1=V_A1, V_B1=V_B1, V_A2=V_A2, V_B2=V_B2,
+        zeta_A=zeta_A, zeta_B=zeta_B, V_lim_A=V_lim_A, V_lim_B=V_lim_B,
+        inclinate_A=incl_A, inclinate_B=incl_B,
+        V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec,
+    )
+
+
+def _avertizare_cuplare(date: DateGrinda, f: RezultatForteTaietoare, d_min: float) -> AvertizareCuplare:
+    """Pasul 14. Forța tăietoare se compară în valoare absolută."""
+    L_pe_h = date.L * 1000 / date.h
+    k = 1.0 if date.clasa_ductilitate is ClasaDuctilitate.DCH else 1.5
+    V_lim = k * date.b * d_min * date.beton.fctd * 1e-3
+    return AvertizareCuplare(
+        L_pe_h=L_pe_h,
+        conditie_dimensiuni=L_pe_h <= L_PE_H_CUPLARE,
+        k=k, V_lim=V_lim, V_max=f.V_max,
+        conditie_eforturi=f.V_max > V_lim,
+    )
