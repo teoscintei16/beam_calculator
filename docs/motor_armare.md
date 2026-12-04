@@ -154,7 +154,8 @@ Parametrii (Setări → Reguli de armare → **Redistribuire verticală**):
 |---|---|---|
 | `redistribuire_verticala` | nu | activează analiza (butonul întreabă dacă e oprită) |
 | `redistribuire_verticala_etaje` | 2 | câte etaje în jos și în sus (1–5) |
-| `redistribuire_verticala_limita` | 0.10 | modificarea maximă a momentului unei grinzi (cel mult 0.30) |
+| `redistribuire_verticala_limita` | 0.05 | modificarea maximă a momentului unei grinzi, față de factorul din plan (cel mult 0.30) |
+| `redistribuire_verticala_toleranta_pozitie` | 0.10 m | capetele grinzilor aliniate în plan |
 | `redistribuire_verticala_limita_cuplare` | 0.20 | limita grinzilor de cuplare (P 100-1/2013: 20 %) |
 | `redistribuire_verticala_cuplare` | L₀/h ≤ prag, între doi pereți | care grinzi sunt de cuplare: o deschidere scurtă cu pereți la ambele capete; „niciuna”; „orice grindă pe perete” (acoperitor) |
 | `redistribuire_verticala_cuplare_L0_h` | 3.0 | pragul L₀/h (ca la avertizarea de cuplare, pasul 14) |
@@ -196,7 +197,7 @@ interior ambele fețe primesc același δ. Soluția poartă δ (`Solutie.redistr
 | Regulă | Implicit | Ce face |
 |---|---|---|
 | `redistribuire_camp` | nu | activează redistribuirea (butonul „Redistribuire în câmp” al dialogului o activează la cerere) |
-| `redistribuire_camp_limita` | 0.10 | δ maxim pe reazem (cel mult 0.20) |
+| `redistribuire_camp_limita` | 0.10 | δ maxim pe reazem (cel mult 0.20; și reducerea combinată) |
 | `redistribuire_camp_din_start` | nu | toate reazemele pornesc reduse |
 | `redistribuire_camp_procent_start` | 0.05 | δ din start |
 | `redistribuire_camp_suprarezistenta` | 1.10 | câmpul ≥ s × M_câmp |
@@ -205,6 +206,42 @@ interior ambele fețe primesc același δ. Soluția poartă δ (`Solutie.redistr
 Momentul capabil: implicit metoda **„nucleu”** (cea din verificarea programului: z = d − 0.4x, cu d la centrul de
 greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. Metoda **„simplificat”**
 (Σ 0.85·As·fyd·d pe rânduri, din pseudocod) e disponibilă ca parametru.
+
+### Redistribuirea în plan (modulul `redistribuire_plan.py`)
+
+Opțiune a regulilor, implicit oprită (grupul „Redistribuire în plan”). Ca pe verticală, dar donatorii sunt grinzile
+**paralele de pe același etaj** (aceeași direcție, deci aceeași direcție seismică): direcțiile capetelor salvate la
+import (`GrindaProiect.pozitie`) la cel mult `redistribuire_plan_unghi` (5°). O grindă orientată invers participă cu
+sensul seismic opus. Fiecare deschidere paralelă e un donator; suma S = |M_I| + |M_J| se păstrează. Înregistrările se
+scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "plan"` și grupul `plan-<id>:<j>:<sens>`.
+
+| Regulă | Implicit | Ce face |
+|---|---|---|
+| `redistribuire_plan` | nu | activează redistribuirea în plan |
+| `redistribuire_plan_limita` | 0.05 | modificarea maximă a unei grinzi, față de factorul celorlalte redistribuiri |
+| `redistribuire_plan_unghi` | 5° | toleranța de paralelism |
+| `redistribuire_plan_rearmare` | da | re-armează grinzile atinse |
+| `redistribuire_reducere_maxima` | 0.20 | reducerea combinată a unui moment de reazem: k_vert·k_plan·(1 − δ) ≥ 0.80 |
+
+### Limitele combinate și ordinea automată (decizie 04.12.2026)
+
+- **pe tip**: verticala (5 %, ±2 etaje) și planul (5 %) au fiecare limita lor, măsurată față de factorul lăsat de
+  celălalt tip (se adună: 5 % + 5 %); δ reazem → câmp are limita lui (10 %);
+- **combinat**: toate reduc un moment de reazem cel mult cu `redistribuire_reducere_maxima` (20 % – valoarea
+  P 100-1/2013, 5.2.3.3.2 (6) pentru elementele orizontale): factorul minim al unei grinzi care cedează este
+  max(bază − limită, 0.80 / (1 − δ)), iar δ maxim pe o față este min(limita, 1 − 0.80 / k);
+- **δ pe reazemul comun**: δ necesar ține cont de redistribuirea între fețele reazemului comun (fața cu MRd / MEd ≥
+  prag acoperită de surplusul feței vecine nu cere δ);
+- **alinierea verticală**: aceeași etichetă ETABS **și** aceleași capete în plan (± 0.10 m,
+  `redistribuire_verticala_toleranta_pozitie`); proiectele fără coordonate se compară ca înainte, cu avertizare;
+- **ordinea automată** (`redistribuire_automata.py`, butonul „Alte redistribuiri → Automat”, comanda `rezolva`):
+  reazemele grinzii (reazemul comun, în propunere) → reazem → câmp (δ minim, parțial dacă depășește limita) → în plan
+  (parțial: ținta cedează cât permit limita și rezerva) → pe verticală (cu cascada). După fiecare pas se încearcă
+  propunerea; la primul succes armarea se aplică. Dacă nu ajunge, toate modificările se anulează și se raportează
+  deficitul – **mărirea secțiunii nu se propune** (decizie respinsă);
+- **manual** (`redistribuire_manuala.py`, tabul „Armare interactivă”): utilizatorul alege ținta, reducerea și
+  grinzile care preiau (verticală și / sau plan); grupul `man-<id>:<j>:<sens>`, tipul fiecărui donator, reducerea
+  țintei împărțită pe tipuri.
 
 ## Regulile din documente → parametri
 

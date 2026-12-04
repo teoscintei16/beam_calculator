@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QRadioButton,
     QTableWidget,
@@ -47,6 +48,7 @@ COLOANE = ("Nr.", "Bare", "L [m]", "Lumina [m]", "Reazem început", "Reazem sfâ
 class PanouLant(QWidget):
     cere_model = Signal()  # utilizatorul vrea geometria recitită din ETABS
     deschide_lant = Signal(object)  # lanțul ales → tab de grindă
+    cere_pachete = Signal(list)  # lanțurile detectate (simple și continue) → grinzi în proiect, fără taburi
     etaj_schimbat = Signal(str)  # etajul ales în panou (fereastra își sincronizează lista)
     reguli_schimbate = Signal(list)  # [[etichete], …] – fereastra le salvează pentru modelul curent
     perete_schimbat = Signal(float)
@@ -75,6 +77,14 @@ class PanouLant(QWidget):
         self.rb_manual = QRadioButton("Selecție manuală")
         self.rb_auto = QRadioButton("Detectare automată")
         self.rb_manual.setChecked(True)
+        self.btn_pachete = QPushButton("Creează pachetele de calcul")
+        self.btn_pachete.setToolTip("Citește din ETABS toate grinzile detectate automat (simple și continue) și le "
+                                    "adaugă în lista proiectului din stânga, câte un pachet de calcul pe grindă. "
+                                    "Grinzile deja din proiect rămân neschimbate.")
+        meniu = QMenu(self.btn_pachete)
+        self.act_pachete_etaj = meniu.addAction("Etajul curent", lambda: self.cere_pachete.emit(self.lanturi_pachete()))
+        meniu.addAction("Toate etajele", lambda: self.cere_pachete.emit(self.lanturi_pachete(toate=True)))
+        self.btn_pachete.setMenu(meniu)
         self._mod = QButtonGroup(self)
         self._mod.addButton(self.rb_manual)
         self._mod.addButton(self.rb_auto)
@@ -92,7 +102,7 @@ class PanouLant(QWidget):
         for w in (QLabel("Etaj:"), self.cb_etaj, self.btn_sus, self.btn_jos):
             sus.addWidget(w)
         sus.addSpacing(12)
-        for w in (self.rb_manual, self.rb_auto):
+        for w in (self.rb_manual, self.rb_auto, self.btn_pachete):
             sus.addWidget(w)
         sus.addSpacing(12)
         sus.addWidget(QLabel("Perete traversat ≤"))
@@ -234,6 +244,14 @@ class PanouLant(QWidget):
     def lanturi(self, etaj: str | None = None) -> list[Chain]:
         return self._lanturi_etaj(etaj or self.etaj)[0]
 
+    def lanturi_pachete(self, toate: bool = False) -> list[Chain]:
+        """Grinzile de calcul (lanțurile din reguli și cele detectate, simple sau continue) ale etajului curent
+        sau ale tuturor etajelor, în ordinea etajelor din listă. Lanțurile fără deschideri de calcul se sar."""
+        if self.ml is None:
+            return []
+        etaje = [self.cb_etaj.itemText(k) for k in range(self.cb_etaj.count())] if toate else [self.etaj]
+        return [c for e in etaje if e for c in self.lanturi(e) if deschideri_de_calcul(self.ml, c)]
+
     def _lanturi_etaj(self, etaj: str) -> tuple[list[Chain], set[str]]:
         if etaj not in self._lanturi:
             self._lanturi[etaj] = lanturi_etaj(self.ml, etaj, self.reguli)
@@ -355,8 +373,10 @@ class PanouLant(QWidget):
             self.lbl_info.setText(text)
         elif self.automat:
             n = sum(len(c.spans) > 1 for c in lanturi)
-            self.lbl_info.setText(f"{n} grinzi continue pe etajul {self.etaj} (colorate; cele din reguli mai groase). "
-                                  "Clic pe o grindă alege lanțul ei.")
+            simple = sum(len(c.spans) == 1 for c in lanturi)
+            self.lbl_info.setText(f"{n} grinzi continue și {simple} simple pe etajul {self.etaj} (colorate; cele din "
+                                  "reguli mai groase). Clic pe o grindă alege lanțul ei; „Creează pachetele de "
+                                  "calcul” le adaugă pe toate în proiect.")
         else:
             self.lbl_info.setText(
                 "Clic pe grinzile care formează grinda continuă (clic din nou o scoate); grinzile despărțite de un "
@@ -390,7 +410,8 @@ class PanouLant(QWidget):
     def _actualizeaza_butoane(self) -> None:
         are_model = self.ml is not None
         for w in (self.cb_etaj, self.btn_sus, self.btn_jos, self.rb_manual, self.rb_auto, self.sb_perete,
-                  self.btn_goleste, self.btn_potriveste, self.btn_export, self.btn_incarca, self.txt_cauta):
+                  self.btn_goleste, self.btn_potriveste, self.btn_export, self.btn_incarca, self.txt_cauta,
+                  self.btn_pachete):
             w.setEnabled(are_model)
         regula = self.regula_curenta() if are_model else None
         self.btn_regula.setEnabled(self.lant is not None and len(self.lant.spans) > 1 and regula is None)

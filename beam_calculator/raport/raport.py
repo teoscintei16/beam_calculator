@@ -413,9 +413,12 @@ def _img_svg(svg: str, alt: str) -> str:
 
 
 def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False,
-                  prag_redistribuire: float = 0.9, redistribuire: bool = True, elevatie_svg: str | None = None) -> str:
+                  prag_redistribuire: float = 0.9, redistribuire: bool = True, elevatie_svg: str | None = None,
+                  deschideri: set[int] | None = None) -> str:
     """Secțiunea unei grinzi: materialele, rezumatul pe deschideri (cu redistribuirea pe reazemele comune),
-    apoi fiecare deschidere."""
+    apoi fiecare deschidere. `deschideri` (indici 0, 1, …): doar acestea în rezumat și în detaliu; calculul și
+    redistribuirea pe reazemele comune se fac tot pe toată grinda."""
+    alese = set(range(len(g.deschideri))) if deschideri is None else set(deschideri)
     from .. import redistribuire as red
     titlu = g.titlu + (f" · etaj {g.etaj}" if g.etaj else "")
     m = g.materiale
@@ -464,6 +467,8 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
              "<th>V<sub>Rd,s</sub>/V<sub>etr</sub></th><th class='t'>Stare</th></tr>")
     for i, r, err in rezultate:
         d = g.deschideri[i]
+        if i not in alese:
+            continue
         if r is None:
             h.append(f"<tr><td class='t'>D{d.index} · {_e(d.eticheta)}</td><td class='t' colspan='7'>date incomplete</td>"
                      f"<td class='t'>{_ok(False)}</td></tr>")
@@ -483,6 +488,8 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
         h.append(_img_svg(elevatie_svg, "elevația redistribuirii pe verticală"))
     for i, r, err in rezultate:
         d = g.deschideri[i]
+        if i not in alese:
+            continue
         h.append('<div class="deschidere">')
         h.append(f"<h2>{_e(titlu)} – deschiderea {d.index} · {_e(d.eticheta)}</h2>")
         if r is None:
@@ -542,7 +549,9 @@ def _elevatie(proiect: Proiect, g: GrindaProiect) -> str | None:
 
 
 def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, schite: dict | None = None,
-                   titlu: str = "Raport de calcul – grinzi din beton armat") -> str:
+                   titlu: str = "Raport de calcul – grinzi din beton armat",
+                   deschideri: dict[str, set[int]] | None = None) -> str:
+    """Raportul grinzilor date; `deschideri` (id grindă → indici) limitează detaliul la unele deschideri."""
     grinzi = proiect.grinzi if grinzi is None else grinzi
     sub = []
     if proiect.model_etabs:
@@ -552,7 +561,7 @@ def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, 
     from ..redistribuire import prag_din_reguli
     prag, activ = prag_din_reguli(proiect.reguli_armare)
     corp = "".join(raport_grinda(g, schite, prima=(k == 0), prag_redistribuire=prag, redistribuire=activ,
-                                 elevatie_svg=_elevatie(proiect, g))
+                                 elevatie_svg=_elevatie(proiect, g), deschideri=(deschideri or {}).get(g.id))
                    for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"

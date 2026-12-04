@@ -510,8 +510,20 @@ def grinda_din_lant(sap, ml: ModelLanturi, lant: Chain, setari: SetariEtabs = Se
         titlu=" + ".join(ml.etichete_reale(lant)) or " + ".join(ml.etichete(lant)), etaj=lant.story,
         sursa="etabs", lant_id=lant.id, membri=ml.etichete(lant),
         materiale=dict(materiale or MATERIALE_IMPLICITE), deschideri=deschideri,
-        avertizari=list(lant.warnings) + avertizari_sectiune(deschideri),
+        avertizari=list(lant.warnings) + avertizari_sectiune(deschideri), pozitie=pozitie_lant(ml, lant),
     )
+
+
+def pozitie_lant(ml: ModelLanturi, lant: Chain) -> list | None:
+    """Capetele lanțului în plan, în sensul lui: [[x0, y0], [x1, y1]] (m)."""
+    try:
+        m0, m1 = lant.members[0], lant.members[-1]
+        f0, f1 = ml.model.frames[m0.frame], ml.model.frames[m1.frame]
+    except (IndexError, KeyError, AttributeError):
+        return None
+    a = f0.end if m0.reversed else f0.start
+    b = f1.start if m1.reversed else f1.end
+    return [[round(a[0], 3), round(a[1], 3)], [round(b[0], 3), round(b[1], 3)]]
 
 
 def avertizari_sectiune(deschideri) -> list[str]:
@@ -551,7 +563,7 @@ def reciteste_grinda(sap, ml: ModelLanturi, g, setari: SetariEtabs = SetariEtabs
         vechi.intrari = intrari_din_etabs(_DateDinDict(d.etabs), vechi.intrari)
         vechi.etabs, vechi.reazem_st, vechi.reazem_dr, vechi.s0 = d.etabs, d.reazem_st, d.reazem_dr, d.s0
         vechi.eticheta, vechi.nume, vechi.rezultat = d.eticheta, d.nume, None
-    g.lant_id, g.membri, g.avertizari = nou.lant_id, nou.membri, nou.avertizari
+    g.lant_id, g.membri, g.avertizari, g.pozitie = nou.lant_id, nou.membri, nou.avertizari, nou.pozitie
 
 
 class _DateDinDict:

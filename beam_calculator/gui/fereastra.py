@@ -50,6 +50,7 @@ from ..proiect import (
 )
 from ..propunere import Reguli, aplica
 from . import setari_program as sp
+from .widgeturi import blocheaza_rotita
 from .dialog_import import DialogAlegeGrinzi
 from .dialog_propunere import DialogPropunere
 from .dialog_reguli import DialogReguli
@@ -66,6 +67,7 @@ FILTRU_SETARI = "Setări Grinzi (*.json);;Toate fișierele (*)"
 class FereastraPrincipala(QMainWindow):
     def __init__(self, setari: QSettings | None = None):
         super().__init__()
+        blocheaza_rotita()  # rotița mouse-ului nu mai schimbă valorile câmpurilor (derulează formularul)
         self.setari = setari or QSettings(ORGANIZATIE, APLICATIE)
         self.sap = None  # SapModel după conectare
         self.model_lanturi: lanturi.ModelLanturi | None = None  # geometria, citită o dată pe conexiune
@@ -92,6 +94,7 @@ class FereastraPrincipala(QMainWindow):
 
         self.lant.cere_model.connect(lambda: self.incarca_schita(recitire=True))
         self.lant.deschide_lant.connect(self.deschide_lant)
+        self.lant.cere_pachete.connect(self.creeaza_pachete)
         self.lant.reguli_schimbate.connect(self._reguli_schimbate)
         self.lant.perete_schimbat.connect(self._perete_schimbat)
         try:
@@ -174,6 +177,8 @@ class FereastraPrincipala(QMainWindow):
         self.arbore.setColumnWidth(0, 190)
         self.arbore.itemActivated.connect(self._element_ales)
         self.arbore.itemClicked.connect(self._element_ales)
+        self.arbore.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.arbore.customContextMenuRequested.connect(self._meniu_arbore)
         dock = QDockWidget("Proiect", self)
         dock.setObjectName("dock_proiect")
         dock.setWidget(self.arbore)
@@ -207,6 +212,8 @@ class FereastraPrincipala(QMainWindow):
         g.addSeparator()
         g.addAction("Propune armarea…", QKeySequence("Ctrl+R"), lambda: self.propune_armarea())
         g.addAction("Redistribuire pe verticală…", lambda: self.redistribuie_vertical())
+        g.addAction("Redistribuire în plan…", lambda: self.redistribuie_in_plan())
+        g.addAction("Redistribuiri automate (în ordine)…", lambda: self.redistribuie_automat())
         g.addSeparator()
         g.addAction("Închide tabul", QKeySequence("Ctrl+W"), lambda: self._inchide_tab(self.taburi.currentIndex()))
         g.addAction("Șterge grinda din proiect…", self.sterge_grinda_curenta)
@@ -427,6 +434,46 @@ class FereastraPrincipala(QMainWindow):
                                          f"{len(g.deschideri)} deschideri")
         return tab
 
+    def creeaza_pachete(self, lanturi_alese: list) -> list[GrindaProiect]:
+        """„Creează pachetele de calcul”: fiecare lanț detectat (grindă simplă sau continuă) devine o grindă a
+        proiectului, citită din ETABS, fără tab deschis (apare în lista din stânga). Cele existente se sar."""
+        if self.sap is None or self.model_lanturi is None:
+            QMessageBox.information(self, "ETABS", "Conectează-te întâi la ETABS.")
+            return []
+        existente = {(g.lant_id, g.etaj) for g in self.proiect.grinzi}
+        noi = [c for c in lanturi_alese if (c.id, c.story) not in existente]
+        create: list[GrindaProiect] = []
+        erori: list[str] = []
+        if noi:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                setari, materiale = self.setari_etabs(), self._materiale_implicite()
+                for k, c in enumerate(noi, 1):
+                    self.statusBar().showMessage(f"ETABS: pachetele de calcul {k}/{len(noi)} "
+                                                 f"({self.model_lanturi.titlu(c)} / {c.story})…")
+                    QApplication.processEvents()
+                    try:
+                        g = lanturi.grinda_din_lant(self.sap, self.model_lanturi, c, setari, materiale)
+                    except Exception as e:  # noqa: BLE001 – o grindă care nu se citește nu oprește restul
+                        erori.append(f"{self.model_lanturi.titlu(c)} / {c.story}: {e}")
+                        continue
+                    self.proiect.grinzi.append(g)
+                    create.append(g)
+            finally:
+                QApplication.restoreOverrideCursor()
+        if create:
+            self._seteaza_modificat()
+            self._actualizeaza_arbore()
+        simple = sum(len(g.deschideri) == 1 for g in create)
+        self.statusBar().showMessage(
+            f"Pachete de calcul: {len(create)} grinzi noi ({len(create) - simple} continue, {simple} simple)"
+            + (f", {len(lanturi_alese) - len(noi)} erau deja în proiect" if len(noi) < len(lanturi_alese) else "")
+            + (f", {len(erori)} nu s-au putut citi" if erori else ""))
+        if erori:
+            QMessageBox.warning(self, "ETABS", "Unele grinzi nu s-au putut citi:\n\n" + "\n".join(erori[:20])
+                                + (f"\n… și încă {len(erori) - 20}" if len(erori) > 20 else ""))
+        return create
+
     def grinda_manuala(self) -> TabGrinda | None:
         d = DialogGrindaManuala(self)
         if not d.exec():
@@ -447,11 +494,16 @@ class FereastraPrincipala(QMainWindow):
             g = self.proiect.grinda(id_)
             tab = TabGrinda(g)
             tab.reguli_redistribuire = self._reguli_redistribuire
+            tab.genereaza_raport = self._raport_pentru_tab
+            tab.proiect = lambda: self.proiect
+            tab.redistribuire_aplicata.connect(self._dupa_transfer_manual)
             tab.modificat.connect(self._seteaza_modificat)
             tab.stare_schimbata.connect(self._actualizeaza_arbore)
             tab.cere_recitire.connect(self.reciteste_grinda)
             tab.cere_propunere.connect(self.propune_armarea)
             tab.cere_verticala.connect(self.redistribuie_vertical)
+            tab.cere_plan.connect(self.redistribuie_in_plan)
+            tab.cere_automat.connect(self.redistribuie_automat)
             self.taburi_grinzi[id_] = tab
             self.taburi.addTab(tab, self._titlu_tab(g))
             self.taburi.setTabToolTip(self.taburi.indexOf(tab), f"{len(g.deschideri)} deschideri")
@@ -531,6 +583,15 @@ class FereastraPrincipala(QMainWindow):
             arata(cale, titlu, self)
         return cale
 
+    def _raport_pentru_tab(self, g: GrindaProiect, deschideri: set[int] | None) -> Path:
+        """Raportul (HTML) al unei grinzi sau al unor deschideri, pentru tabul „Raport” și exportul din meniu."""
+        from .dialog_raport import cale_raport, genereaza
+        titlu = f"Raport de calcul – {g.titlu}" + (f" · {g.etaj}" if g.etaj else "")
+        if deschideri is not None:
+            titlu += " – " + ", ".join(f"D{g.deschideri[i].index}" for i in sorted(deschideri))
+        return genereaza(self.proiect, [g], cale_raport(titlu + f" {g.id}"),
+                         deschideri=None if deschideri is None else {g.id: set(deschideri)}, titlu=titlu)
+
     # ------------------------------------------------------------ propunerea de armare
 
     def reguli_implicite(self) -> Reguli | None:
@@ -602,6 +663,8 @@ class FereastraPrincipala(QMainWindow):
         if dlg.exec() != DialogPropunere.DialogCode.Accepted or dlg.solutie() is None:
             if dlg.vrea_verticala:
                 self.redistribuie_vertical(tab)
+            elif dlg.vrea_automat:
+                self.redistribuie_automat(tab)
             return
         if dlg.reguli.redistribuire_camp and not self.reguli_armare().redistribuire_camp:
             self.proiect.reguli_armare = dlg.reguli.ca_dict()  # butonul „Redistribuire în câmp” al dialogului
@@ -657,6 +720,70 @@ class FereastraPrincipala(QMainWindow):
             QMessageBox.warning(self, "Redistribuire pe verticală",
                                 f"Redistribuirea a fost {actiune}, dar:\n\n" + "\n".join(dict.fromkeys(nok)))
 
+    def redistribuie_in_plan(self, tab: TabGrinda | None = None) -> None:
+        """Redistribuirea în plan pentru grinda tabului: analiza (dialog cu textul ei), apoi aplicarea sau anularea."""
+        from .. import redistribuire_plan as rp
+        from .dialog_text import DialogText
+        tab = tab or self.taburi.currentWidget()
+        if not isinstance(tab, TabGrinda):
+            QMessageBox.information(self, "Redistribuire în plan", "Deschide întâi o grindă.")
+            return
+        self._sincronizeaza()
+        reguli = self.reguli_armare()
+        if not reguli.redistribuire_plan and not rp.are_transferuri(self.proiect, tab.g):
+            r = QMessageBox.question(
+                self, "Redistribuire în plan",
+                "Redistribuirea în plan este dezactivată în regulile de armare ale proiectului.\n\n"
+                f"O activez? (limita implicită {reguli.redistribuire_plan_limita:.0%}; restul în Setări → Reguli de "
+                "armare → Redistribuire în plan)")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+            reguli.redistribuire_plan = True
+            self.proiect.reguli_armare = reguli.ca_dict()
+            self._seteaza_modificat()
+        an = rp.analizeaza(self.proiect, tab.g, reguli)
+        dlg = DialogText(f"Redistribuire în plan – {tab.g.titlu} · {tab.g.etaj}", rp.text(an),
+                         [("aplica", "Aplică", an.aplicabil), ("anuleaza", "Anulează transferurile",
+                                                               rp.are_transferuri(self.proiect, tab.g))], self)
+        if not dlg.exec() or dlg.actiune is None:
+            return
+        if dlg.actiune == "aplica":
+            rezultat = rp.aplica_si_rearmeaza(self.proiect, an, reguli)
+        else:
+            rezultat = [(x, "—") for x in rp.anuleaza(self.proiect, tab.g)]
+        self._recalculeaza([x for x, _ in rezultat])
+        self._seteaza_modificat()
+        self._actualizeaza_arbore()
+        self.statusBar().showMessage(f"Redistribuirea în plan: {len(rezultat)} grinzi recalculate")
+
+    def redistribuie_automat(self, tab: TabGrinda | None = None) -> None:
+        """Toate redistribuirile, în ordine (reazem → câmp, în plan, pe verticală); se aplică doar dacă ajung."""
+        from .. import redistribuire_automata as ra
+        from .dialog_text import DialogText
+        tab = tab or self.taburi.currentWidget()
+        if not isinstance(tab, TabGrinda):
+            QMessageBox.information(self, "Redistribuiri automate", "Deschide întâi o grindă.")
+            return
+        self._sincronizeaza()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            rez = ra.rezolva(self.proiect, tab.g, self.reguli_armare())
+        finally:
+            QApplication.restoreOverrideCursor()
+        if rez.ok:
+            self._recalculeaza(rez.atinse)
+            self._seteaza_modificat()
+            self._actualizeaza_arbore()
+        self.statusBar().showMessage("Redistribuiri automate: " + ("armare găsită, " + ", ".join(
+            ra.NUME[p] for p in rez.folosite) if rez.ok else "nu ajung (nimic modificat)"))
+        DialogText("Redistribuiri automate", rez.text(), [], self).exec()
+
+    def _dupa_transfer_manual(self, grinzi: list) -> None:
+        self._recalculeaza(grinzi)
+        self._seteaza_modificat()
+        self._actualizeaza_arbore()
+        self.statusBar().showMessage(f"Redistribuire aleasă manual: {len(grinzi)} grinzi recalculate")
+
     def _recalculeaza(self, grinzi) -> None:
         """Recalculează grinzile (tabul lor, dacă e deschis; altfel direct în proiect)."""
         from ..cli import calculeaza_grinda
@@ -708,6 +835,18 @@ class FereastraPrincipala(QMainWindow):
                 it.addChild(fiu)
             self.arbore.addTopLevelItem(it)
             it.setExpanded(True)
+
+    def _meniu_arbore(self, p) -> None:
+        """Click dreapta pe o grindă / deschidere din listă: exportul schiței sau al raportului."""
+        item = self.arbore.itemAt(p)
+        if item is None:
+            return
+        id_, i = item.data(0, Qt.ItemDataRole.UserRole)
+        curent = self.taburi.currentWidget()
+        tab = self.arata_grinda(id_)
+        if curent is not None and curent is not tab:
+            self.taburi.setCurrentWidget(curent)  # meniul nu schimbă tabul afișat
+        tab.meniu_export(i, self.arbore.viewport().mapToGlobal(p))
 
     def _element_ales(self, item: QTreeWidgetItem) -> None:
         id_, i = item.data(0, Qt.ItemDataRole.UserRole)

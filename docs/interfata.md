@@ -81,6 +81,32 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
 
 **Setări → Bare ignorate (dummy)…**: șabloane (ex. `dummy*`, `*rigid*`) potrivite cu secțiunea sau eticheta barei și lista secțiunilor grinzilor din model, de bifat. Barele ignorate nu se calculează și nu se pot alege, dar rămân legături în lanț (centurile de peste pereți). În schiță apar punctate. Implicit: `dummy*`.
 
+## Lucrul curent (decizie 04.12.2026)
+
+- **Creează pachetele de calcul** (schița etajului, lângă „Detectare automată”): citește din ETABS toate grinzile
+  detectate – continue și simple – ale etajului curent sau ale tuturor etajelor și le pune în lista proiectului din
+  stânga, câte o grindă de calcul (fără să deschidă taburi). Grinzile deja în proiect se sar.
+- **DCH implicit**: o deschidere nouă și o grindă fără DC în ETABS pornesc cu DCH (marcat ca introdus, nu citit);
+  „—” rămâne alegerea explicită „fără DC” (calculul cere atunci DC).
+- **Calcul automat** (bifa din antetul grinzii, implicit activă): deschiderea modificată se recalculează la ~0.8 s
+  după ultima modificare – fără F5. F5 / „Calculează toate deschiderile” rămân.
+- **Rotița mouse-ului** nu mai schimbă valorile câmpurilor numerice și ale listelor; derulează formularul.
+- **Raport** – tab lângă „Schița armării” și „Rezultate”, pe fiecare deschidere (doar deschiderea) și în Ansamblu
+  (toată grinda); se regenerează după fiecare calcul; „Exportă raportul…” (PDF / HTML), „Deschide în browser”.
+- **Click dreapta** pe un tab de deschidere, pe schiță, pe rândul din tabelul Ansamblu sau pe o grindă / deschidere
+  din lista proiectului: exportă schița sau raportul, pentru toată grinda sau doar pentru deschidere.
+- **Armare interactivă** – tab lângă schiță / rezultate / raport, pe o deschidere și pe toată grinda (Ansamblu):
+  - verificările în timp real (MRd / MEd pe reazeme și jos, V_Rd,s / V_etr, barele înclinate, ductilitatea δ), cu
+    bare de utilizare (verde ≤ 100 %, galben ≤ 111 %, roșu), la ~0.15 s după orice modificare din formular;
+  - etrierii: pasul maxim din DC și **Propune etrierii** (motorul de etrieri, cu barele înclinate unde trebuie);
+  - **reazem → câmp**: δ pe fiecare reazem, ales direct (pe un reazem interior comun, ambele fețe);
+  - **redistribuirea din seism aleasă manual**: ținta (deschiderea, sensul) și reducerea; „Găsește grinzile” listează
+    aceeași grindă pe etajele vecine (verticală) și grinzile paralele de pe etaj (în plan), cu rezerva fiecăreia;
+    bifezi de unde se preia, vezi factorii noi, apoi „Aplică transferul” (sau „Anulează transferurile manuale”);
+  - **elevația** grinzii pe etajele vecine, când există grinzi aliniate în proiect.
+
+  Schițele armării rămân cum erau; tabul interactiv conține doar cifre, bare și controale.
+
 ## Propunerea de armare și raportul
 
 **Propune armarea…** (tabul grinzii, Ctrl+R) rulează motorul de propunere pe grindă: tabelul zonelor (MEd, armarea
@@ -104,6 +130,12 @@ grinda pe toate etajele ferestrei, cu factorii și momentele cedate / preluate.
 momentele negative de pe reazeme reduse (δ minim, cel mult limita din reguli) și câmpul crescut; la aplicare,
 opțiunea se activează pentru proiect. Tabul **Diagrama Dn** arată momentele înainte / după. Cu *Reguli → Redistribuire
 în câmp → Aplică redistribuirea din start*, toate reazemele pornesc reduse (implicit 5 %, câmpul ≥ 1.10 × M câmp).
+
+**Alte redistribuiri ▾** (antetul grinzii; meniul Grindă): **Automat** – ordinea reazem → câmp (≤ 10 %) → în plan
+(≤ 5 %) → pe verticală (≤ 5 %, ±2 etaje), combinate; se aplică doar dacă se găsește o armare, altfel totul se
+anulează și se raportează deficitul (fără propunerea de mărire a secțiunii). Butonul **Redistribuiri automate…**
+apare și în dialogul propunerii când secțiunea e insuficientă. **În plan** – analiza cu grinzile paralele de pe
+etaj, cu Aplică / Anulează transferurile.
 
 **Fișier → Raport de calcul** (Ctrl+P grinda curentă, Ctrl+Shift+P tot proiectul): pașii 1–14 cu formule formatate
 matematic, valorile înlocuite, verificările și schița armării; export PDF sau HTML.
@@ -165,7 +197,10 @@ atinge proiectele salvate.
 | `dialog_propunere.py`, `dialog_reguli.py` | propunerea de armare și editorul regulilor (construit din metadatele `Reguli`) |
 | `dialog_raport.py` | raportul de calcul (QtWebEngine), exportul PDF / HTML |
 | `tema.py` | temele deschisă / închisă (paletă, foaie de stil, culorile desenelor) |
-| `widgeturi.py` | câmpuri comune, marcajul ETABS |
+| `widgeturi.py` | câmpuri comune, marcajul ETABS, filtrul rotiței (`blocheaza_rotita`) |
+| `armare_interactiva.py` | tabul „Armare interactivă” (verificări în timp real, etrieri, δ, transfer manual, elevație) |
+| `vedere_raport.py` | tabul „Raport” (raportul grinzii / deschiderii, export PDF / HTML) |
+| `dialog_text.py` | dialogul cu text și acțiuni (redistribuirea în plan, ordinea automată) |
 
 Datele grinzilor sunt în `beam_calculator/proiect.py`, independent de interfață.
 

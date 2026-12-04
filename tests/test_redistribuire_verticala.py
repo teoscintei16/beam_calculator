@@ -46,7 +46,7 @@ def _sens(an, sens="J"):
 
 def test_setarile_implicite_din_reguli():
     s = rv.Setari.din_reguli(Reguli())
-    assert not s.activa and s.etaje == 2 and s.limita == pytest.approx(0.10)
+    assert not s.activa and s.etaje == 2 and s.limita == pytest.approx(0.05) and s.reducere_max == pytest.approx(0.20)
     assert s.limita_cuplare == pytest.approx(0.20) and s.ordine == "proporțional" and s.armare_pusa_intai
     r = Reguli.din_dict({"redistribuire_verticala": True, "redistribuire_verticala_excluse": "S*, P"})
     s = rv.Setari.din_reguli(r)
@@ -95,10 +95,10 @@ def test_deficitul_e_preluat_de_etajele_vecine_cu_echilibru(M_max):
     assert propune(g).status == "ok"
 
 
-def test_limita_implicita_de_10_la_suta(M_max):
+def test_limita_implicita_de_5_la_suta(M_max):
     pr = _proiect({"E4": 0.8, "E3": 1.15, "E2": 0.8}, M_max)
     an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True))
-    assert an.necesar and not an.ok and "10%" in _sens(an).motiv
+    assert an.necesar and not an.ok and "5%" in _sens(an).motiv
     assert rv.analizeaza(pr, pr.grinzi[1], setari=S30).ok
 
 
@@ -116,9 +116,10 @@ def test_grinzile_de_cuplare_au_limita_de_20(M_max):
     for x in pr.grinzi:
         x.deschideri[0].reazem_st["tip"] = "perete"
     # implicit: un perete la un capăt și L₀/h = 10 → nu e grindă de cuplare, limita generală
-    an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.30))
+    an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.30, reducere_max=0.30))
     assert an.ok and not any("cuplare" in w for w in an.avertizari)
-    an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.30, cuplare=rv.CUPLARE[2]))
+    an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.30, reducere_max=0.30,
+                                                          cuplare=rv.CUPLARE[2]))
     assert not an.ok and "20%" in _sens(an).motiv
     assert any("cuplare" in w for w in an.avertizari)
 
@@ -156,8 +157,11 @@ def test_peste_30_la_suta_nu_se_poate(M_max):
     an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.9))  # plafonată la 30 %
     assert an.necesar and not an.ok
     an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari.din_reguli(Reguli.din_dict(
-        {"redistribuire_verticala_limita": 0.3})))
+        {"redistribuire_verticala_limita": 0.3, "redistribuire_reducere_maxima": 0.3})))
     assert not an.ok and "30%" in _sens(an).motiv
+    an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari.din_reguli(Reguli.din_dict(
+        {"redistribuire_verticala_limita": 0.3})))
+    assert not an.ok and "reducerii combinate" in _sens(an).motiv
     assert rv.aplica(pr, an) == []
 
 
@@ -200,7 +204,7 @@ def test_avertizari_ductilitate_infrastructura_si_fara_vecini(M_max):
 
 
 def test_aplica_si_rearmeaza(M_max):
-    pr = _proiect({"E4": 0.8, "E3": 1.08, "E2": 0.8}, M_max)
+    pr = _proiect({"E4": 0.8, "E3": 1.04, "E2": 0.8}, M_max)
     rez = rv.aplica_si_rearmeaza(pr, rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True)))
     assert sorted(x.etaj for x, _ in rez) == ["E2", "E3", "E4"] and all(st == "ok" for _, st in rez)
     rez = rv.aplica_si_rearmeaza(pr, rv.analizeaza(pr, pr.grinzi[1],
@@ -209,14 +213,14 @@ def test_aplica_si_rearmeaza(M_max):
 
 
 def test_cli_vertical(tmp_path, capsys, M_max):
-    pr = _proiect({"E4": 0.8, "E3": 1.08, "E2": 0.8}, M_max)
+    pr = _proiect({"E4": 0.8, "E3": 1.04, "E2": 0.8}, M_max)
     cale = tmp_path / "v.grinzi"
     pr.salveaza(cale)
     assert main(["vertical", str(cale), "B1@E3"]) == 1  # opțiunea e dezactivată implicit
     assert "dezactivată" in capsys.readouterr().err
     assert main(["vertical", str(cale), "B1@E3", "--permite", "--json"]) == 0
     d = json.loads(capsys.readouterr().out)
-    assert d["ok"] and d["necesar"] and d["fereastra"] == [["E4", 1], ["E3", 0], ["E2", -1]] and d["limita"] == 0.1
+    assert d["ok"] and d["necesar"] and d["fereastra"] == [["E4", 1], ["E3", 0], ["E2", -1]] and d["limita"] == 0.05
     assert main(["reguli", "seteaza", "--proiect", str(cale), "redistribuire_verticala=true"]) == 0
     assert main(["vertical", str(cale), "B1@E3", "--aplica"]) == 0
     capsys.readouterr()

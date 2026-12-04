@@ -233,11 +233,12 @@ class Reguli:
     redistribuire_verticala_etaje: int = _p(2, "Etaje în jos și în sus", "Redistribuire verticală",
                                             "Câte etaje deasupra și dedesubt pot prelua moment. Nu are sens între etaje "
                                             "îndepărtate.", min=1, max=5)
-    redistribuire_verticala_limita: float = _p(0.10, "Modificarea maximă a momentului unei grinzi",
+    redistribuire_verticala_limita: float = _p(0.05, "Modificarea maximă a momentului unei grinzi",
                                                "Redistribuire verticală",
-                                               "Fracțiune din momentul din calcul (0.10 = 10 %), pentru grinda care cedează "
+                                               "Fracțiune din momentul din calcul (0.05 = 5 %), pentru grinda care cedează "
                                                "și pentru cele care preiau; toate momentele grinzii în aceeași proporție. "
-                                               "Maxim normativ 0.30.", min=0.0, max=0.30, pas=0.01)
+                                               "Se adună cu redistribuirea în plan (fiecare cu limita ei), în limita "
+                                               "reducerii combinate. Maxim normativ 0.30.", min=0.0, max=0.30, pas=0.01)
     redistribuire_verticala_limita_cuplare: float = _p(0.20, "Limita la grinzile de cuplare",
                                                        "Redistribuire verticală",
                                                        "Grinzile de cuplare dintre pereți: P 100-1/2013, 5.2.3.3.2 (6) admite "
@@ -267,6 +268,11 @@ class Reguli:
                                                          "(fără schimbări), abia apoi se re-armează.")
     redistribuire_verticala_toleranta_L: float = _p(0.05, "Toleranța lungimilor grinzilor aliniate [m]",
                                                     "Redistribuire verticală", min=0.0, max=0.5, pas=0.01)
+    redistribuire_verticala_toleranta_pozitie: float = _p(0.10, "Toleranța poziției în plan a grinzilor aliniate [m]",
+                                                          "Redistribuire verticală",
+                                                          "Grinzile aliniate au aceeași etichetă ETABS și capetele în "
+                                                          "aceleași puncte în plan (coordonatele salvate la import), "
+                                                          "cu această toleranță.", min=0.0, max=1.0, pas=0.01)
     redistribuire_verticala_rearmare: bool = _p(True, "Re-armează automat grinzile atinse", "Redistribuire verticală",
                                                 "La aplicare, propunerea rulează din nou pe grinda țintă și pe cele care "
                                                 "preiau moment.")
@@ -277,6 +283,25 @@ class Reguli:
                                                "etaj transmite cel mult „Etaje în jos și în sus” niveluri.")
     redistribuire_verticala_cascada_max: int = _p(6, "Cascadă: fereastra maximă [etaje față de țintă]",
                                                   "Redistribuire verticală", min=1, max=15)
+
+    # --- redistribuire în plan (beam_calculator.redistribuire_plan)
+    redistribuire_plan: bool = _p(False, "Permite redistribuirea în plan", "Redistribuire în plan",
+                                  "Pentru grinzile care nu se pot arma: momentul din seism se mută parțial pe grinzile "
+                                  "paralele de pe același etaj (aceeași direcție, deci aceeași direcție seismică), cu "
+                                  "suma momentelor păstrată (forța tăietoare de etaj pe direcție). P 100-1/2013, "
+                                  "5.2.3.3.2 (6)–(7).")
+    redistribuire_plan_limita: float = _p(0.05, "Modificarea maximă a momentului unei grinzi", "Redistribuire în plan",
+                                          "Fracțiune din momentul din calcul (0.05 = 5 %), pentru grinda care cedează și "
+                                          "pentru cele care preiau.", min=0.0, max=0.30, pas=0.01)
+    redistribuire_plan_unghi: float = _p(5.0, "Toleranța de paralelism [°]", "Redistribuire în plan",
+                                         min=0.0, max=20.0, pas=0.5)
+    redistribuire_plan_rearmare: bool = _p(True, "Re-armează automat grinzile atinse", "Redistribuire în plan")
+    redistribuire_reducere_maxima: float = _p(0.20, "Reducerea combinată maximă a unui moment de reazem",
+                                              "Redistribuire în plan",
+                                              "Toate redistribuirile pe aceeași secțiune (verticală, în plan, reazem → "
+                                              "câmp) reduc momentul de reazem cel mult cu atât: k_vertical·k_plan·(1 − δ) "
+                                              "≥ 1 − limita. 0.20 = valoarea P 100-1/2013, 5.2.3.3.2 (6) pentru "
+                                              "elementele orizontale.", min=0.0, max=0.30, pas=0.01)
 
     # --- redistribuire reazem → câmp (beam_calculator.redistribuire_camp)
     redistribuire_camp: bool = _p(False, "Permite redistribuirea din reazeme în câmp", "Redistribuire în câmp",

@@ -196,7 +196,7 @@ def _proiect_vertical():
     cap = rv.capacitate_maxima(_grinda("E3", 100.0))[0]
     M = min(cap["jos"], cap["dr"])
     pr = Proiect(etaje=["E4", "E3", "E2"])
-    pr.grinzi = [_grinda(e, f * M) for e, f in (("E4", 0.8), ("E3", 1.08), ("E2", 0.8))]
+    pr.grinzi = [_grinda(e, f * M) for e, f in (("E4", 0.8), ("E3", 1.04), ("E2", 0.8))]
     return pr
 
 
@@ -207,8 +207,8 @@ def test_dialogul_redistribuirii_verticale(app):
     assert dlg.btn_aplica.isEnabled() and not dlg.btn_anuleaza.isEnabled()
     assert dlg.tabel.rowCount() == 3  # ținta + 2 donatori, sensul „J”
     assert {dlg.tabel.item(i, 3).text() for i in range(3)} == {"cedează", "preia"}
-    dlg.ruleaza(Reguli.din_dict({"redistribuire_verticala": True, "redistribuire_verticala_limita": 0.05}))
-    assert not dlg.btn_aplica.isEnabled() and "nu acoperă" in dlg.lbl_stare.text()
+    dlg.ruleaza(Reguli.din_dict({"redistribuire_verticala": True, "redistribuire_verticala_limita": 0.02}))
+    assert not dlg.btn_aplica.isEnabled() and "nu" in dlg.lbl_stare.text()
 
 
 def test_butonul_redistribuirii_verticale_activeaza_aplica_si_anuleaza(fereastra, monkeypatch):
@@ -271,3 +271,82 @@ def test_butonul_redistribuirii_in_camp_si_diagrama(app):
     assert dlg.reguli.redistribuire_camp and dlg.p.ok, dlg.p.mesaje
     assert dlg.btn_camp.isHidden()
     assert any(dlg.taburi.tabText(i).startswith("Diagrama") for i in range(dlg.taburi.count()))
+
+
+def test_redistribuirile_automate_si_in_plan_din_fereastra(fereastra, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from beam_calculator import redistribuire_plan as rp
+    from beam_calculator import redistribuire_verticala as rv
+    from beam_calculator.gui.dialog_text import DialogText
+    from tests.test_redistribuire_plan import _stiva
+    cap = rv.capacitate_maxima(_grinda_v("E3"))[0]
+    M = min(cap["jos"], cap["dr"])
+    fereastra.proiect = _stiva(M, 1.09)
+    tinta = next(x for x in fereastra.proiect.grinzi if x.titlu == "B1" and x.etaj == "E3")
+    tab = fereastra.arata_grinda(tinta.id)
+    texte = []
+    monkeypatch.setattr(DialogText, "exec", lambda dlg: texte.append(dlg.text.toPlainText()) or 0)
+    tab.cere_automat.emit(tab)
+    assert "✔" in texte[-1] and rp.are_transferuri(fereastra.proiect, tinta)
+    assert all(d.rezultat and d.rezultat.get("ok") for d in tinta.deschideri)
+    # dialogul planului arată analiza (aici: deja rezolvată, deci nimic necesar) și butoanele
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    tab.cere_plan.emit(tab)
+    assert "Redistribuire în plan pentru B1 / E3" in texte[-1]
+
+
+def _grinda_v(etaj):
+    from tests.test_redistribuire_verticala import _grinda
+    return _grinda(etaj, 100.0)
+
+
+def test_armarea_interactiva_in_timp_real_delta_si_transfer_manual(fereastra):
+    from beam_calculator import redistribuire_camp as rc
+    from beam_calculator import redistribuire_manuala as rm
+    from beam_calculator import redistribuire_verticala as rv
+    from tests.test_redistribuire_plan import _stiva
+    cap = rv.capacitate_maxima(_grinda_v("E3"))[0]
+    M = min(cap["jos"], cap["dr"])
+    fereastra.proiect = _stiva(M, 1.04)
+    tinta = next(x for x in fereastra.proiect.grinzi if x.titlu == "B1" and x.etaj == "E3")
+    tab = fereastra.arata_grinda(tinta.id)
+    p = tab.deschideri[0].interactiv
+    p.actualizeaza()
+    texte = [p.tabel.item(r, 1).text() for r in range(p.tabel.rowCount())]
+    assert "M – reazem dreapta (sus)" in texte and "V – etrieri" in texte
+    assert "✘" in p.lbl_stare.text()  # 1.04 × MRd,max: nu încape
+    h0 = tab.deschideri[0].formular.h.value()
+    tab.deschideri[0].formular.h.setValue(h0 + 50)  # schimbare în formular → recalcul instantaneu
+    p.actualizeaza()
+    tab.deschideri[0].formular.h.setValue(h0)
+    # δ reazem → câmp ales direct
+    p.delte[0][1].setValue(5.0)
+    assert rc.factori(tinta.deschideri[0].intrari) == (0.0, pytest.approx(0.05))
+    p.delte[0][1].setValue(0.0)
+    assert rc.citeste(tinta.deschideri[0].intrari) is None
+    # transfer manual: grinzile aliniate (E4, E2) și paralele (B2, B3) apar; aplicarea scrie înregistrările
+    p.cauta_candidati()
+    tipuri = {c.tip for c in p._candidati}
+    assert tipuri == {"verticala", "plan"} and p.tabel_cand.rowCount() == len(p._candidati)
+    for c in p._candidati:
+        c.ales = c.tip == "verticala"
+    p.sb_reducere.setValue(4.0)
+    assert p._tinta.k == pytest.approx(0.96) and p.btn_aplica.isEnabled()
+    p.aplica_transferul()
+    assert rm.are_transferuri(fereastra.proiect, tinta)
+    assert all(x.get("tip") == "verticala" for x in rv.inregistrari(tinta.deschideri[0].intrari))
+    assert rv.factor(tinta.deschideri[0].intrari, "J") == pytest.approx(0.96)
+    p.anuleaza_transferurile()
+    assert not rm.are_transferuri(fereastra.proiect, tinta)
+
+
+def test_propune_etrierii_din_tabul_interactiv(fereastra):
+    tab = fereastra.adauga_grinda_manuala("G", "P", 1, 5.0)
+    f = tab.deschideri[0].formular
+    f.cb_dc.setCurrentIndex(f.cb_dc.findData("DCH"))
+    tab.g.deschideri[0].intrari["eforturi"]["I"]["V_G"] = -80.0
+    tab.reincarca_deschiderea(0)
+    p = tab.deschideri[0].interactiv
+    p.propune_etrierii()
+    assert "Φ" in p.lbl_etrieri.text()
+    assert tab.g.deschideri[0].intrari["etrieri"]

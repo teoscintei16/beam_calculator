@@ -467,7 +467,8 @@ def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
     elif p.ok and rc.are(lucru):
         p.mesaje.insert(0, "Redistribuire reazem → câmp: " + "; ".join(rc.text(lucru)))
     if p.status == "insuficient" and not s.activa:
-        p.mesaje.append("Se poate încerca redistribuirea din reazeme în câmp (Reguli → Redistribuire în câmp).")
+        p.mesaje.append("Se poate încerca redistribuirea din reazeme în câmp (Reguli → Redistribuire în câmp) sau "
+                        "toate redistribuirile, în ordine (Redistribuiri → Automat).")
     delte_finale = [deepcopy(d.intrari.get("redistribuire_camp")) for d in lucru.deschideri]
     for sol in ([p.solutie] if p.solutie else []) + list(p.alternative):
         sol.redistribuire_camp = delte_finale
@@ -504,7 +505,8 @@ def _propune(grinda: GrindaProiect, reguli: Reguli, t0: float) -> Propunere:
 
     if not gasite:
         return Propunere("insuficient", model, reguli, diagnostic=diagnostic,
-                         mesaje=["Nicio soluție în profilele definite: schimbă secțiunea, betonul, oțelul sau regulile."]
+                         mesaje=["Nicio soluție în profilele definite (armarea maximă nu ajunge): încearcă "
+                                 "redistribuirile – între reazeme, reazem → câmp, în plan, pe verticală."]
                          + (["Se poate încerca redistribuirea pe verticală (grinda aliniată de pe etajele vecine): "
                              "butonul „Redistribuire verticală…”."] if reguli.redistribuire_verticala else []),
                          timp=time.perf_counter() - t0)

@@ -38,6 +38,7 @@ class DialogPropunere(QDialog):
         self.g, self.reguli = g, reguli
         self.p: Propunere | None = None
         self.vrea_verticala = False  # utilizatorul a ales redistribuirea pe verticală (secțiune insuficientă)
+        self.vrea_automat = False  # utilizatorul a ales toate redistribuirile, în ordine
         self.setWindowTitle(f"Propunere de armare – {g.titlu}" + (f" · {g.etaj}" if g.etaj else ""))
         self.setMinimumSize(980, 620)
 
@@ -72,6 +73,10 @@ class DialogPropunere(QDialog):
         self.btn_camp.setToolTip("Reduce momentele negative de pe reazeme (cel mult limita din reguli) și le trece în "
                                  "câmp; activează opțiunea „Redistribuire în câmp” pentru proiect la aplicare.")
         self.btn_camp.clicked.connect(self._camp)
+        self.btn_automat = QPushButton("Redistribuiri automate…")
+        self.btn_automat.setToolTip("Încearcă, în ordine: reazem → câmp (≤ 10 %), în plan (≤ 5 %), pe verticală "
+                                    "(≤ 5 %, ±2 etaje), combinate; se aplică doar dacă se găsește o armare.")
+        self.btn_automat.clicked.connect(self._automat)
         b_inchide = QPushButton("Închide")
         b_inchide.clicked.connect(self.reject)
 
@@ -94,6 +99,7 @@ class DialogPropunere(QDialog):
         jos.addStretch(1)
         jos.addWidget(self.btn_camp)
         jos.addWidget(self.btn_verticala)
+        jos.addWidget(self.btn_automat)
         jos.addWidget(self.btn_aplica)
         jos.addWidget(b_inchide)
         l = QVBoxLayout(self)
@@ -126,6 +132,7 @@ class DialogPropunere(QDialog):
         self.btn_aplica.setEnabled(p.ok)
         self.btn_verticala.setVisible(p.status == "insuficient" and bool(self.reguli.redistribuire_verticala))
         self.btn_camp.setVisible(p.status == "insuficient" and not self.reguli.redistribuire_camp)
+        self.btn_automat.setVisible(p.status == "insuficient")
 
         if p.status == "date":
             self.lbl_stare.setText("Datele grinzii nu sunt complete")
@@ -158,6 +165,10 @@ class DialogPropunere(QDialog):
 
     def _verticala(self) -> None:
         self.vrea_verticala = True
+        self.reject()
+
+    def _automat(self) -> None:
+        self.vrea_automat = True
         self.reject()
 
     def solutie(self):

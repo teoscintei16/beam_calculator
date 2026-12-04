@@ -53,10 +53,13 @@ CAMPURI_ANTET = (
 )
 
 
+DC_IMPLICIT = "DCH"  # clasa de ductilitate a unei deschideri noi / fără DC în ETABS
+
+
 def intrari_implicite() -> dict:
     """Datele unei deschideri noi (introducere manuală)."""
     return {
-        "b": 300.0, "h": 500.0, "L": 5.0, "dc": "",
+        "b": 300.0, "h": 500.0, "L": 5.0, "dc": DC_IMPLICIT,
         "eforturi": {c: {e: 0.0 for e in EFORTURI} for c in CAPETE},
         "statii": {c: None for c in CAPETE},
         "armare": {"jos": [3, 20, 0, 0, 1], "st": [4, 20, 0, 0, 1], "dr": [4, 20, 0, 0, 1]},
@@ -117,6 +120,8 @@ class GrindaProiect:
     deschideri: list[DeschidereProiect] = field(default_factory=list)
     avertizari: list[str] = field(default_factory=list)  # ale lanțului
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    # capetele grinzii în plan, în sensul deschiderilor: [[x0, y0], [x1, y1]] (m, din ETABS); None = necunoscute
+    pozitie: list | None = None
 
     @property
     def lungime(self) -> float:
@@ -407,8 +412,8 @@ def intrari_din_etabs(d, intrari: dict | None = None) -> dict:
     if d.clasa_ductilitate:
         x["dc"] = d.clasa_ductilitate.value
         surse["dc"] = d.surse.get("DC", "ETABS")
-    elif "dc" in x.get("surse", {}):
-        x["dc"] = ""
+    elif not x.get("dc") or "dc" in x.get("surse", {}):
+        x["dc"] = DC_IMPLICIT  # ETABS nu dă DC: clasa implicită (introdusă, nu citită)
     x["surse"] = surse
     return x
 

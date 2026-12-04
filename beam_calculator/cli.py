@@ -10,6 +10,8 @@ Comenzile (detalii: `python -m beam_calculator <comandă> -h`, documentație: do
     propune                            motorul de propunere a armării (opțional --aplica)
     raport                             raportul de calcul (HTML sau PDF)
     vertical                           redistribuirea pe verticală (cu cascadă)
+    plan                               redistribuirea în plan (grinzile paralele de pe etaj)
+    rezolva                            redistribuirile în ordine: reazem → câmp, în plan, pe verticală
     diagrama                           schițele redistribuirilor (elevația verticală, reazem → câmp), SVG
     reguli  arata | export | seteaza   regulile motorului de propunere
     etabs   model | grinda | lanturi | schita | importa | reciteste   (ETABS deschis)
@@ -618,6 +620,65 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
     return d, "\n".join(L), 0 if all(r["ok"] for r in rezultate) else 2
 
 
+def cmd_plan(a) -> tuple[dict, str, int]:
+    from dataclasses import replace
+
+    from . import redistribuire_plan as rp
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    reguli, _ = reguli_pentru(a, pr)
+    if a.anuleaza:
+        atinse = rp.anuleaza(pr, g)
+        for x in atinse:
+            calculeaza_grinda(x, *_prag(pr))
+        _salveaza(pr, a.fisier)
+        return ({"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
+                f"Transferurile în plan cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi).", 0)
+    s = rp.Setari.din_reguli(reguli)
+    if not (s.activa or a.permite):
+        raise EroareCli("redistribuirea în plan e dezactivată în regulile de armare: activeaz-o cu "
+                        "`reguli seteaza --proiect P.grinzi redistribuire_plan=true` sau rulează cu --permite")
+    if a.limita is not None:
+        s = replace(s, limita=min(a.limita, 0.30))
+    an = rp.analizeaza(pr, g, reguli, s)
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "limita": s.limita, "paralele": an.paralele,
+         "necesar": an.necesar, "ok": an.ok, "avertizari": an.avertizari,
+         "sensuri": [{"deschidere": x.deschidere + 1, "sens": x.sens, "necesar": x.necesar, "ok": x.ok,
+                      "motiv": x.motiv, "deficit": x.deficit, "rezerva_maxima": x.rezerva_max,
+                      "membri": [{"grinda": m.etaj, "sens": m.sens, "S": m.S, "k0": m.k0, "k": m.k,
+                                  "rol": "tinta" if m is x.tinta else "donator" if m in x.donatori else "fara_rezerva"}
+                                 for m in x.membri]} for x in an.sensuri]}
+    L = [rp.text(an)]
+    if not a.aplica:
+        return d, "\n".join(L), 0 if an.ok else 2
+    if not an.necesar or not an.ok:
+        return d, "\n".join(L + ["Nimic de aplicat." if not an.necesar else "Nu se aplică: nu acoperă deficitul."]), \
+            0 if not an.necesar else 2
+    rezultate = []
+    for x, stare in rp.aplica_si_rearmeaza(pr, an, reguli):
+        calculeaza_grinda(x, *_prag(pr))
+        ok = all((dd.rezultat or {}).get("ok") for dd in x.deschideri)
+        rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": stare, "ok": ok})
+        L.append(f"  {x.titlu} / {x.etaj}: re-armare {stare}, verificare {'ok' if ok else 'NU'}")
+    _salveaza(pr, a.fisier)
+    d["aplicat"] = rezultate
+    return d, "\n".join(L), 0 if all(r["ok"] for r in rezultate) else 2
+
+
+def cmd_rezolva(a) -> tuple[dict, str, int]:
+    from . import redistribuire_automata as ra
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    reguli, _ = reguli_pentru(a, pr)
+    pasi = tuple(p for p in ra.PASI if p not in (a.fara or []))
+    rez = ra.rezolva(pr, g, reguli, pasi)
+    if rez.ok:
+        _salveaza(pr, getattr(a, "iesire", None) or a.fisier)
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "ok": rez.ok, "folosite": rez.folosite,
+         "atinse": [f"{x.titlu}@{x.etaj}" for x in rez.atinse], "jurnal": rez.pasi}
+    return d, rez.text(), 0 if rez.ok else 2
+
+
 def cmd_diagrama(a) -> tuple[dict, str]:
     """Schițele redistribuirilor aplicate unei grinzi: elevația verticală și diagrama reazem → câmp, ca SVG."""
     from . import redistribuire_verticala as rv
@@ -1063,6 +1124,24 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("--fara-cascada", dest="cascada", action="store_false")
     x.add_argument("--cascada-max", type=int, help="fereastra maximă a cascadei, în etaje (implicit din reguli: 6)")
     x.add_argument("--schita", help="scrie elevația redistribuirii analizate (SVG)")
+
+    # redistribuire în plan
+    x = cmd(sub, "plan", cmd_plan, "redistribuirea în plan a momentelor din seism (grinzile paralele de pe etaj)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda țintă, ex. B37@E3")
+    x.add_argument("--limita", type=float, help="modificarea maximă (fracțiune; implicit din reguli: 0.05)")
+    x.add_argument("--permite", action="store_true", help="rulează chiar dacă opțiunea e dezactivată în reguli")
+    x.add_argument("--aplica", action="store_true",
+                   help="scrie transferurile, re-armează grinzile atinse, recalculează și salvează")
+    x.add_argument("--anuleaza", action="store_true", help="șterge transferurile în plan ale țintei și salvează")
+
+    # toate redistribuirile, în ordine
+    x = cmd(sub, "rezolva", cmd_rezolva, "redistribuirile în ordine pentru o grindă care nu se poate arma: reazemele "
+                                         "grinzii, reazem → câmp, în plan, pe verticală (combinate)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda țintă, ex. B37@E3")
+    x.add_argument("--fara", nargs="*", choices=["camp", "plan", "verticala"], help="pașii care nu se încearcă")
+    x.add_argument("-o", "--iesire", help="salvează proiectul în alt fișier")
 
     # diagrama
     x = cmd(sub, "diagrama", cmd_diagrama, "schițele redistribuirilor aplicate unei grinzi (SVG): elevația pe "

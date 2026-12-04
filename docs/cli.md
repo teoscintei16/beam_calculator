@@ -53,7 +53,13 @@ python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [-
 python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--limita 0.2] [--permite] [--aplica | --anuleaza]
                                    [--fara-cascada] [--cascada-max 8] [--schita elevatie.svg]
 python -m beam_calculator diagrama P.grinzi B37@E3 -o schite/B37
+python -m beam_calculator plan     P.grinzi B37@E3 [--limita 0.05] [--permite] [--aplica | --anuleaza]
+python -m beam_calculator rezolva  P.grinzi B37@E3 [--fara camp plan verticala] [-o alt.grinzi]
 ```
+
+- `plan` – redistribuirea în plan (grinzile paralele de pe etaj, docs/motor_armare.md); ca `vertical`.
+- `rezolva` – toate redistribuirile, în ordine (reazem → câmp, în plan, pe verticală), combinate; salvează doar dacă
+  se găsește o armare (cod 0), altfel nu modifică proiectul (cod 2) și arată jurnalul.
 
 - `vertical` – redistribuirea pe verticală a momentelor din seism pentru o grindă care nu se poate arma
   (P 100-1/2013, 5.2.3.3.2; NP 007/2025, 4.1.6; docs/motor_armare.md): grinzile aliniate de pe etajele vecine,

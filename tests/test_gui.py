@@ -183,11 +183,45 @@ def test_recitirea_pastreaza_armarea(fereastra):
     assert w.din_etabs(tab.deschideri[0].formular.L)
 
 
-def test_dc_lipsa_afiseaza_eroare(fereastra):
+def test_dc_lipsa_in_etabs_devine_dch_si_alegerea_goala_da_eroare(fereastra):
     tab = deschide_E8(fereastra, Model(framing_type=0))
-    assert tab.deschideri[0].formular.clasa_ductilitate() is None
+    f = tab.deschideri[0].formular
+    assert f.clasa_ductilitate().value == "DCH" and not w.din_etabs(f.cb_dc)  # implicit, nu citit
+    f.cb_dc.setCurrentIndex(0)  # „—”
     assert tab.calculeaza_deschiderea(0) is None
     assert "ductilitate" in tab.deschideri[0].rezultate.toPlainText()
+
+
+def test_rotita_nu_schimba_valorile(fereastra):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+    tab = fereastra.adauga_grinda_manuala("G", "P", 1, 5.0)
+    f = tab.deschideri[0].formular
+    for camp in (f.b, f.cb_dc):
+        inainte = camp.value() if hasattr(camp, "value") else camp.currentIndex()
+        ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                         Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(camp, ev)
+        assert (camp.value() if hasattr(camp, "value") else camp.currentIndex()) == inainte
+
+
+def test_calcul_automat_dupa_modificare(fereastra):
+    from PySide6.QtTest import QTest
+    tab = fereastra.adauga_grinda_manuala("G", "P", 2, 5.0)
+    tab.calculeaza_toate()
+    assert tab.g.deschideri[1].rezultat is not None
+    tab.deschideri[1].formular.h.setValue(650)
+    assert tab.g.deschideri[1].rezultat is None  # invalidată pe loc
+    for _ in range(60):
+        if tab.g.deschideri[1].rezultat is not None:
+            break
+        QTest.qWait(50)
+    assert tab.g.deschideri[1].rezultat is not None
+    tab.cb_automat.setChecked(False)
+    tab.deschideri[1].formular.h.setValue(600)
+    QTest.qWait(1200)
+    assert tab.g.deschideri[1].rezultat is None
 
 
 def test_armatura_comuna_pe_reazemele_interioare(fereastra):
@@ -266,3 +300,37 @@ def test_tema_si_barele_ignorate_se_pastreaza(app, tmp_path):
     g.intreaba_la_inchidere = False
     g.close()
     tema().aplica("deschisa")
+
+
+def test_creeaza_pachetele_de_calcul_include_grinzile_simple(fereastra):
+    f = fereastra
+    ml, lant, sap = _grinda_E8(inversata=False)
+    f.conecteaza(sap)
+    f.model_lanturi = ml
+    f.lant.seteaza_model(ml, lant.story)
+    alese = f.lant.lanturi_pachete(toate=True)
+    assert [len(c.spans) for c in alese] == [1]  # grinda simplă e detectată
+    taburi = f.taburi.count()
+    create = f.creeaza_pachete(alese)
+    assert len(create) == 1 and f.proiect.grinzi == create and f.taburi.count() == taburi  # fără taburi noi
+    assert create[0].deschideri[0].intrari["dc"]  # DC din ETABS sau DCH implicit
+    assert f.creeaza_pachete(alese) == [] and len(f.proiect.grinzi) == 1  # cele existente se sar
+    assert "deja în proiect" in f.statusBar().currentMessage()
+
+
+def test_raportul_unei_deschideri_si_meniul_de_export(fereastra, tmp_path):
+    from PySide6.QtCore import QPoint
+    tab = fereastra.adauga_grinda_manuala("G", "P", 2, 5.0)
+    tab.calculeaza_toate()
+    html = tab._raport({1}).read_text(encoding="utf-8")
+    assert "deschiderea 2" in html and "deschiderea 1 " not in html
+    tot = tab._raport(None).read_text(encoding="utf-8")
+    assert "deschiderea 1 " in tot and "deschiderea 2" in tot
+    texte = [a.text() for a in tab.meniu_export(1, QPoint(), executa=False).actions() if a.text()]
+    assert "Exportă raportul deschiderii…" in texte and "Exportă schița grinzii…" in texte
+    assert "Exportă raportul deschiderii…" not in [a.text() for a in tab.meniu_export(-1, QPoint(), executa=False).actions()]
+    tab.exporta_raport(1, str(tmp_path / "D2.html"))
+    assert "deschiderea 2" in (tmp_path / "D2.html").read_text(encoding="utf-8")
+    assert [tab.deschideri[0].dreapta.tabText(k) for k in range(4)] == ["Schița armării", "Rezultate",
+                                                                         "Armare interactivă", "Raport"]
+    assert tab.sus_ansamblu.tabText(1) == "Armare interactivă" and tab.sus_ansamblu.tabText(2) == "Raport"

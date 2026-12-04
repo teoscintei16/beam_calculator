@@ -136,42 +136,93 @@ def _rotunjit_sus(x: float, pas: float) -> float:
     return math.ceil(x / pas - 1e-6) * pas
 
 
-def necesar(g, reguli, s: Setari) -> tuple[list[tuple[float, float]] | None, list[str]]:
+def _limita_fata(intrari: dict, cap_: str, s: Setari, reducere_max: float) -> float:
+    """δ maxim pe fața capătului `cap_` („I” / „J”): limita regulii și reducerea combinată cu factorul redistribuirilor
+    din seism al sensului cu moment negativ la acel capăt: k·(1 − δ) ≥ 1 − reducere_max."""
+    from .redistribuire_verticala import factor
+    k = factor(intrari, cap_)
+    lim = s.limita
+    if k < 1 - TOL:
+        lim = min(lim, max(1 - (1 - reducere_max) / k, 0.0))
+    return math.floor(lim / s.pas + 1e-6) * s.pas
+
+
+def _acopera(MEd: list[float], MRd: list[float], delta: float, prag: float | None) -> bool:
+    """Fețele unui reazem (una sau două, cu armătura comună) sunt acoperite la δ: fiecare MRd ≥ MEd·(1 − δ) sau, cu
+    redistribuirea pe reazemul comun (pragul `prag`), fața deficitară are MRd / MEd·(1 − δ) ≥ prag și
+    ΣMRd ≥ ΣMEd·(1 − δ)."""
+    red = [M * (1 - delta) for M in MEd]
+    if all(R >= E - 1e-6 for R, E in zip(MRd, red)):
+        return True
+    if prag is None or len(MEd) < 2:
+        return False
+    return (sum(MRd) >= sum(red) - 1e-6
+            and all(R >= E - 1e-6 or R >= prag * E - 1e-6 for R, E in zip(MRd, red)))
+
+
+def necesar(g, reguli, s: Setari, partial: bool = False) -> tuple[list[tuple[float, float]] | None, list[str]]:
     """δ minim pe fiecare reazem cu MEd > MRd,max (peste δ existent), ca listă pe deschideri; None + motivele dacă
-    unul ar depăși limita. Capacitatea maximă vine din motorul de propunere (toate profilele)."""
+    unul ar depăși limita. Capacitatea maximă vine din motorul de propunere (toate profilele). Pe un reazem
+    interior ambele fețe au același δ și contează redistribuirea între fețe (`Reguli.redistribuire_reazem_comun`):
+    deficitul unei fețe acoperit de surplusul celeilalte nu cere δ. Limita fiecărei fețe ține cont și de reducerea
+    combinată cu redistribuirile din seism. `partial` (ordinea automată): δ se plafonează la limită în loc să eșueze
+    (grinda rămâne deficitară, următoarea redistribuire continuă)."""
     from .calcul import momente_de_calcul
     from .proiect import date_grinda
-    from .redistribuire_verticala import capacitate_maxima
+    from .redistribuire_verticala import REDUCERE_MAXIMA, capacitate_maxima
 
     cap = capacitate_maxima(g, reguli)
-    out, motive, schimbat = [], [], False
-    fete = {"I": "st", "J": "dr"}
-    for j, d in enumerate(g.deschideri):
+    prag = (float(getattr(reguli, "raport_minim_redistribuire", 0.9))
+            if getattr(reguli, "redistribuire_reazem_comun", True) and getattr(g, "armare_continua", True) else None)
+    reducere = float(getattr(reguli, "redistribuire_reducere_maxima", REDUCERE_MAXIMA))
+    n = len(g.deschideri)
+    MEd, d0, lim = [], [], []
+    for d in g.deschideri:
         x = d.intrari
-        dI0, dJ0 = factori(x)
         salvat = x.get("redistribuire_camp")
-        x["redistribuire_camp"] = None  # MEd fără redistribuirea în câmp (dar cu cea pe verticală)
+        x["redistribuire_camp"] = None  # MEd fără redistribuirea în câmp (dar cu cele din seism)
         try:
             M = momente_de_calcul(date_grinda(x, g.materiale, d.eticheta, d.lumina()))
         finally:
             x["redistribuire_camp"] = salvat
-        nou = []
-        for cap_, d0 in (("I", dI0), ("J", dJ0)):
-            fata = fete[cap_]
-            MEd, MRd = M[fata], cap[j].get(fata, 0.0)
-            dn = d0
-            if MEd > TOL and MRd < MEd * (1 - d0) - 1e-6:
-                dn = _rotunjit_sus(1 - MRd / MEd, s.pas)
-                schimbat = True
-                if dn > s.limita + 1e-9:
-                    motive.append(f"{d.eticheta or f'D{j + 1}'} reazemul {'stâng' if cap_ == 'I' else 'drept'}: ar "
-                                  f"trebui δ = {dn:.0%} (MRd,max = {MRd:.0f} < MEd = {MEd:.0f} kNm), peste limita de "
-                                  f"{s.limita:.0%}")
-            nou.append(dn)
-        out.append((nou[0], nou[1]))
-    if motive or not schimbat:
+        MEd.append({"I": M["st"], "J": M["dr"]})
+        d0.append(dict(zip(("I", "J"), factori(x))))
+        lim.append({c: _limita_fata(x, c, s, reducere) for c in ("I", "J")})
+    MRd = [{"I": cap[j].get("st", 0.0), "J": cap[j].get("dr", 0.0)} for j in range(n)]
+    # reazemele: (fețele [(j, capăt)]); cele interioare au două fețe cu armătura comună
+    reazeme = [[(0, "I")]] + [[(j, "J"), (j + 1, "I")] for j in range(n - 1)] + [[(n - 1, "J")]]
+    out = [dict(x) for x in d0]
+    motive, schimbat = [], False
+    for fete in reazeme:
+        E = [MEd[j][c] for j, c in fete]
+        R = [MRd[j][c] for j, c in fete]
+        if all(e <= TOL for e in E):
+            continue
+        start = max(d0[j][c] for j, c in fete)
+        L = min(lim[j][c] for j, c in fete)
+        if _acopera(E, R, start, prag):
+            continue
+        delta, gasit = start, False
+        while delta <= max(L, start) + 1e-9:
+            if _acopera(E, R, delta, prag):
+                gasit = True
+                break
+            delta = round(delta + s.pas, 6)
+        nume = " / ".join(f"{g.deschideri[j].eticheta or f'D{j + 1}'} {'st' if c == 'I' else 'dr'}" for j, c in fete)
+        if not gasit:
+            necesar_ = max((1 - r / e) for r, e in zip(R, E) if e > TOL)
+            motive.append(f"{nume}: ar trebui δ ≈ {necesar_:.0%} (MRd,max = {max(R):.0f} < MEd = {max(E):.0f} kNm), "
+                          f"peste limita de {L:.0%}" + (" (redusă de redistribuirile din seism – reducerea "
+                                                        "combinată)" if L < s.limita - 1e-9 else ""))
+            if not partial:
+                continue
+            delta = max(L, start)
+        for j, c in fete:
+            out[j][c] = max(out[j][c], delta)
+        schimbat = schimbat or delta > start + 1e-9
+    if (motive and not partial) or not schimbat:
         return None, motive
-    return out, []
+    return [(x["I"], x["J"]) for x in out], motive if partial else []
 
 
 def text(g) -> list[str]:

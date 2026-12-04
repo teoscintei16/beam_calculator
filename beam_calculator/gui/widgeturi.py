@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QLocale, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QLocale, QObject, Qt
 from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDoubleSpinBox, QSpinBox, QWidget
 
 DIAMETRE = (6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32)
@@ -78,6 +78,34 @@ def urmareste_editarea(w: QWidget) -> None:
     Încărcarea din ETABS blochează semnalele, deci nu declanșează asta."""
     semnal = w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged
     semnal.connect(lambda *_: marcheaza(w, None))
+
+
+class FaraRotita(QObject):
+    """Filtru pe aplicație: rotița mouse-ului nu mai schimbă valorile câmpurilor numerice și ale listelor
+    (o derulare a formularului peste un câmp modifica din greșeală valoarea); derularea merge mai departe la
+    părinte, deci formularul se derulează în continuare."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Wheel and isinstance(obj, (QAbstractSpinBox, QComboBox)):
+            parinte = obj.parentWidget()
+            if parinte is not None:
+                QCoreApplication.sendEvent(parinte, ev)
+            ev.accept()
+            return True
+        return False
+
+
+_FILTRU: FaraRotita | None = None
+
+
+def blocheaza_rotita() -> None:
+    """Instalează (o singură dată) filtrul `FaraRotita` pe aplicația Qt curentă."""
+    global _FILTRU
+    app = QCoreApplication.instance()
+    if app is None or _FILTRU is not None:
+        return
+    _FILTRU = FaraRotita(app)
+    app.installEventFilter(_FILTRU)
 
 
 def widget_svg(svg: str):

@@ -158,7 +158,7 @@ def _cu_inclinate(e: EtrieriDeschidere, f, reguli: Reguli) -> None:
     if e.inclinate is None:
         e.ok = False
         e.motiv += (f"; bare înclinate: A_si,nec = {f.Asi_nec:.0f} mm²/direcție nu încape în "
-                    f"{reguli.inclinate_max_bare} bare (mărește secțiunea)")
+                    f"{reguli.inclinate_max_bare} bare (mărește numărul maxim sau diametrele din reguli)")
     else:
         n, d = e.inclinate
         e.motiv += (f"; bare înclinate {n}Φ{d:g} / direcție = {arm.arie_grupa(n, d):.0f} mm² ≥ A_si,nec = "

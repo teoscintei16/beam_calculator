@@ -10,7 +10,14 @@ Mărirea secțiunii este **respinsă** ca soluție: programul nu o propune; caut
 | În plan (grinzi paralele de pe același etaj) | **5 %** | nou |
 | Reazem → câmp (moment negativ → pozitiv) | **10 %** | există (`redistribuire_camp_limita`) |
 
-## De făcut
+## Stare (implementat 04.12.2026)
+
+Toate punctele de mai jos sunt implementate: alinierea strictă (poziția în plan salvată la import), modulul în plan,
+ordinea automată (`rezolva`, butonul „Alte redistribuiri → Automat”), limita combinată (decizie:
+`redistribuire_reducere_maxima` = 20 %, modificabilă în reguli), δ pe reazemul comun corectat, fără mesaje de mărire
+a secțiunii; în plus redistribuirea aleasă manual în tabul „Armare interactivă”. Detalii: motor_armare.md.
+
+## De făcut (planul inițial)
 
 1. **Elevație – aliniere strictă**: aceeași etichetă ETABS (label) la etaje diferite **și aceeași poziție în plan**
    (coordonatele capetelor din ETABS, cu toleranță). Azi se compară doar titlul și lungimile; trebuie salvate
