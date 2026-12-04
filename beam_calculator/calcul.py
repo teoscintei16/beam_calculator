@@ -127,6 +127,8 @@ class RezultatGrinda:
     forte_taietoare: RezultatForteTaietoare
     cuplare: AvertizareCuplare
     mesaje: list[str] = field(default_factory=list)
+    # redistribuirea reazem → câmp: verificarea ductilității pe fiecare reazem redus (SR EN 1992-1-1, 5.5 (4))
+    ductilitate: list = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -136,6 +138,7 @@ class RezultatGrinda:
             and self.ok_completare
             and self.forte_taietoare.ok_etrieri
             and self.forte_taietoare.ok_inclinate
+            and all(v["ok"] for v in self.ductilitate)
         )
 
 
@@ -232,11 +235,38 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     d_min = min(s.d for s in sectiuni.values())
     forte = _forte_taietoare(date, sectiuni, d_min)
     cuplare = _avertizare_cuplare(date, forte, d_min)
+    ductilitate = _ductilitate_redistribuire(date, sectiuni, mesaje)
 
     return RezultatGrinda(
         date=date, rho_min=rho_min, Ow_max=Ow_max, e=e, sectiuni=sectiuni,
         ok_completare=ok_completare, forte_taietoare=forte, cuplare=cuplare, mesaje=mesaje,
+        ductilitate=ductilitate,
     )
+
+
+def _ductilitate_redistribuire(date: DateGrinda, s: dict[str, RezultatSectiune], mesaje: list[str]) -> list[dict]:
+    """Redistribuirea reazem → câmp: 1 − δ ≥ k1 + k2·xu/d și ≥ 0.70 (SR EN 1992-1-1, 5.5 (4)), cu xu din armătura
+    întinsă de sus minus cea comprimată de jos (presupusă curgând)."""
+    if not date.redistribuire_camp:
+        return []
+    from .redistribuire_camp import delta_minim_ductilitate
+    dI, dJ, dM = date.redistribuire_camp
+    mesaje.append(f"redistribuire reazem → câmp: M− redus cu {dI:.0%} la stânga și {dJ:.0%} la dreapta, câmpul crește "
+                  f"cu {dM:.1f} kNm")
+    out = []
+    fcd, fyd = date.beton.fcd, date.otel.fyd
+    for k, delta in (("st", dI), ("dr", dJ)):
+        if delta <= 0:
+            continue
+        x = max(s[k].As - s["jos"].As, 0.0) * fyd / (LAMBDA * ETA * date.b * fcd)
+        xu_d = x / s[k].d
+        prag = delta_minim_ductilitate(date.beton.fck, xu_d)
+        ok = 1 - delta >= prag - 1e-9
+        out.append({"sectiune": k, "delta": delta, "xu": x, "xu_d": xu_d, "prag": prag, "ok": ok})
+        if not ok:
+            mesaje.append(f"reazemul {'stâng' if k == 'st' else 'drept'}: ductilitate insuficientă pentru δ = {delta:.0%}"
+                          f" (1 − δ = {1 - delta:.2f} < {prag:.2f}, xu/d = {xu_d:.3f}; SR EN 1992-1-1, 5.5 (4))")
+    return out
 
 
 def zeta(V1: float, V2: float) -> float:

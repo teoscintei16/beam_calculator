@@ -11,7 +11,9 @@ from beam_calculator.proiect import GrindaProiect, Proiect, date_deschidere, des
 from beam_calculator.propunere import Reguli, aplica, propune
 
 ETAJE = ["E5", "E4", "E3", "E2", "E1", "P", "S1"]
-S30 = rv.Setari(activa=True, limita=0.30, limita_cuplare=0.30)
+S30 = rv.Setari(activa=True, limita=0.30, limita_cuplare=0.30, cascada=False)
+S30C = rv.Setari(activa=True, limita=0.30, limita_cuplare=0.30, cascada=True, cascada_max=6)
+FARA = rv.Setari(cascada=False)
 
 
 def _grinda(etaj: str, M: float, L: float = 5.0, titlu: str = "B1") -> GrindaProiect:
@@ -63,10 +65,10 @@ def test_fereastra_doua_etaje_fara_infrastructura_si_doar_aliniate(M_max):
     pr.grinzi.append(_grinda("E4", 0.8 * M_max, L=6.0))  # alt L: nu e aliniată
     pr.grinzi.append(_grinda("E2", 0.8 * M_max, titlu="B2"))  # altă grindă
     g = pr.grinzi[ETAJE.index("E1")]
-    assert [(x.etaj, dz) for x, dz in rv.stiva(pr, g)] == [("E3", 2), ("E2", 1), ("E1", 0), ("P", -1)]
+    assert [(x.etaj, dz) for x, dz in rv.stiva(pr, g, FARA)] == [("E3", 2), ("E2", 1), ("E1", 0), ("P", -1)]
     g = pr.grinzi[ETAJE.index("E3")]
-    assert [x.etaj for x, _ in rv.stiva(pr, g, rv.Setari(etaje=1))] == ["E4", "E3", "E2"]
-    assert len(rv.stiva(pr, g, rv.Setari(toleranta_L=1.5))) == 6  # cu toleranță mare intră și L = 6 m
+    assert [x.etaj for x, _ in rv.stiva(pr, g, rv.Setari(etaje=1, cascada=False))] == ["E4", "E3", "E2"]
+    assert len(rv.stiva(pr, g, rv.Setari(toleranta_L=1.5, cascada=False))) == 6  # cu toleranță mare intră și L = 6 m
 
 
 def test_deficitul_e_preluat_de_etajele_vecine_cu_echilibru(M_max):
@@ -206,3 +208,85 @@ def test_cli_vertical(tmp_path, capsys, M_max):
     capsys.readouterr()
     g = next(x for x in Proiect.incarca(cale).grinzi if x.etaj == "E3")
     assert rv.factor(g.deschideri[0].intrari, "J") == 1
+
+
+# ---------------------------------------------------------------- cascada
+
+ETAJE7 = ["E7", "E6", "E5", "E4", "E3", "E2", "E1"]
+CASCADA = {"E7": 0.7, "E6": 0.7, "E5": 1.05, "E4": 1.05, "E3": 1.08, "E2": 0.99, "E1": 0.99}
+
+
+def test_cascada_vecinii_deficitari_cedeaza_si_fereastra_se_largeste(M_max):
+    pr = _proiect(CASCADA, M_max, ETAJE7)
+    g = pr.grinzi[4]  # E3
+    assert not _sens(rv.analizeaza(pr, g, setari=S30)).ok  # fără cascadă: E4 / E5 nu au rezervă
+    a = _sens(rv.analizeaza(pr, g, setari=S30C))
+    assert a.ok and a.raza == 3
+    assert {m.etaj for m in a.cedeaza} == {"E4", "E5"}
+    assert "E6" in {m.etaj for m in a.donatori} and "E7" not in {m.etaj for m in a.membri}
+    assert sum((m.k - m.k0) * m.S for m in a.membri) == pytest.approx(0, abs=1e-6)  # echilibrul
+    for m in [a.tinta] + a.cedeaza:
+        assert m.k <= m.cap_max + 1e-9
+    assert any("cascadă" in t for t in rv.text_sens(a))
+
+
+def test_cascada_aplica_si_anuleaza_de_pe_un_etaj_care_cedeaza(M_max):
+    pr = _proiect(CASCADA, M_max, ETAJE7)
+    g = pr.grinzi[4]
+    an = rv.analizeaza(pr, g, setari=S30C)
+    atinse = {x.etaj for x in rv.aplica(pr, an)}
+    assert {"E3", "E4", "E5", "E6"} <= atinse
+    e4 = pr.grinzi[3]
+    assert rv.factor(e4.deschideri[0].intrari, "J") < 1 and rv.are_transferuri(pr, e4)
+    assert {x.etaj for x in rv.anuleaza(pr, e4)} == atinse  # cascada pornită de la E3 se anulează și din E4
+    assert not any(rv.are_factori(x.deschideri[0].intrari) for x in pr.grinzi)
+
+
+def test_cascada_se_opreste_la_un_gol_de_etaje(M_max):
+    pr = _proiect({"E7": 0.5, "E3": 1.08}, M_max, ETAJE7)  # E4–E6 lipsesc: E7 e la 4 etaje
+    assert [x.etaj for x, _ in rv.stiva(pr, pr.grinzi[1], S30C)] == ["E3"]
+    pr = _proiect({"E7": 0.5, "E5": 0.95, "E3": 1.08}, M_max, ETAJE7)  # E5 face legătura
+    assert [x.etaj for x, _ in rv.stiva(pr, pr.grinzi[2], S30C)] == ["E7", "E5", "E3"]
+
+
+def test_setarile_cascadei_din_reguli():
+    s = rv.Setari.din_reguli(Reguli())
+    assert s.cascada and s.cascada_max == 6
+    s = rv.Setari.din_reguli(Reguli.din_dict({"redistribuire_verticala_cascada": False}))
+    assert not s.cascada and rv.raza_maxima(s) == s.etaje
+
+
+def test_schita_elevatiei_analiza_proiect_cli_si_raport(M_max, tmp_path):
+    from beam_calculator.raport.raport import raport_proiect
+    from beam_calculator.schite_redistribuire import randuri_analiza, randuri_proiect, svg_elevatie
+    pr = _proiect(CASCADA, M_max, ETAJE7)
+    g = pr.grinzi[4]
+    an = rv.analizeaza(pr, g, setari=S30C)
+    rows = randuri_analiza(an)
+    assert [r.etaj for r in rows][:2] == ["E6", "E5"] and any(r.tinta for r in rows)
+    svg = svg_elevatie(rows, "test")
+    assert svg.startswith("<svg") and "E3" in svg and "×" in svg and "#c0392b" in svg and "#1e8449" in svg
+    rv.aplica(pr, an)
+    assert {r.etaj for r in randuri_proiect(pr, g)} >= {"E3", "E4", "E5", "E6"}
+    html = raport_proiect(pr, [g])
+    assert "Redistribuire pe verticală</h3>" in html
+    f = tmp_path / "P.grinzi"
+    pr.salveaza(f)
+    assert main(["diagrama", str(f), g.id, "-o", str(tmp_path / "s" / "B1"), "--json"]) == 1  # dosarul lipsește
+    (tmp_path / "s").mkdir()
+    assert main(["diagrama", str(f), g.id, "-o", str(tmp_path / "s" / "B1")]) == 0
+    assert (tmp_path / "s" / "B1_elevatie.svg").exists()
+    assert main(["vertical", str(f), g.id, "--permite", "--schita", str(tmp_path / "v.svg")]) in (0, 2)
+    assert (tmp_path / "v.svg").read_text(encoding="utf-8").startswith("<svg")
+
+
+def test_aplicarea_unei_tinte_noi_nu_anuleaza_cascada_altei_tinte(M_max):
+    pr = _proiect(CASCADA, M_max, ETAJE7)
+    e3, e4 = pr.grinzi[4], pr.grinzi[3]
+    rv.aplica(pr, rv.analizeaza(pr, e3, setari=S30C))
+    k_e4 = rv.factor(e4.deschideri[0].intrari, "J")
+    assert k_e4 < 1
+    an = rv.analizeaza(pr, e4, setari=S30C)  # E4 e deja redus prin cascada lui E3: nimic nou
+    rv.aplica(pr, an)
+    assert rv.factor(e4.deschideri[0].intrari, "J") == pytest.approx(k_e4)
+    assert rv.are_factori(e3.deschideri[0].intrari)

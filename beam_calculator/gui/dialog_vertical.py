@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -79,7 +80,10 @@ class DialogVertical(QDialog):
 
         imparte = QSplitter(Qt.Orientation.Vertical)
         imparte.addWidget(self.tabel)
-        imparte.addWidget(self.detalii)
+        self.taburi = QTabWidget()
+        self.taburi.addTab(self.detalii, "Detalii")
+        self.elevatie = None  # QSvgWidget, refăcut la fiecare analiză
+        imparte.addWidget(self.taburi)
         imparte.setStretchFactor(0, 3)
         imparte.setStretchFactor(1, 2)
         jos = QHBoxLayout()
@@ -129,13 +133,24 @@ class DialogVertical(QDialog):
             self.lbl_stare.setStyleSheet(f"color: {c['eroare']}")
         self.lbl_info.setText(
             "Grinzi aliniate: " + (", ".join(f"{e} ({dz:+d})" for e, dz in an.fereastra) or "—")
-            + f"  ·  ±{s.etaje} etaje, limită {s.limita:.0%} (pe pereți {min(s.limita, s.limita_cuplare):.0%}), "
+            + f"  ·  ±{s.etaje} etaje" + (f", cascadă până la ±{rv.raza_maxima(s)}" if s.cascada else "")
+            + f", limită {s.limita:.0%} (pe pereți {min(s.limita, s.limita_cuplare):.0%}), "
               f"ordine: {s.ordine}, {'întâi armarea pusă' if s.armare_pusa_intai else 'direct re-armare'}"
             + ("" if s.rearmare else ", fără re-armare automată"))
         self.btn_aplica.setEnabled(an.aplicabil)
         self.btn_anuleaza.setEnabled(rv.are_transferuri(self.proiect, self.g))
         self._tabel(an)
         self._detalii(an)
+        self._elevatie(an)
+
+    def _elevatie(self, an: rv.AnalizaVerticala) -> None:
+        from ..schite_redistribuire import randuri_analiza, svg_elevatie
+        from .widgeturi import widget_svg
+        if self.elevatie is not None:
+            self.taburi.removeTab(self.taburi.indexOf(self.elevatie))
+            self.elevatie.deleteLater()
+        self.elevatie = widget_svg(svg_elevatie(randuri_analiza(an), f"Elevație – {self.g.titlu}"))
+        self.taburi.addTab(self.elevatie, "Elevație")
 
     def _tabel(self, an: rv.AnalizaVerticala) -> None:
         c = tema()
@@ -145,7 +160,7 @@ class DialogVertical(QDialog):
                 continue
             nume = f"D{a.deschidere + 1} · M− la {a.sens}"
             for m in a.membri:
-                rol = "tinta" if m is a.tinta else "donator" if m in a.donatori else "fara"
+                rol = "tinta" if m is a.tinta or m in a.cedeaza else "donator" if m in a.donatori else "fara"
                 obs = ("" if rol != "tinta" else ("" if a.ok else a.motiv)) or (
                     "se re-armează" if m.rearmare else "armarea pusă ajunge" if rol == "donator" and m.dk > 1e-6
                     else "")

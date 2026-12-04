@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -67,6 +68,10 @@ class DialogPropunere(QDialog):
         self.btn_verticala = QPushButton("Redistribuire verticală…")
         self.btn_verticala.setToolTip("Mută o parte din momentul din seism pe aceeași grindă de pe etajele vecine.")
         self.btn_verticala.clicked.connect(self._verticala)
+        self.btn_camp = QPushButton("Redistribuire în câmp")
+        self.btn_camp.setToolTip("Reduce momentele negative de pe reazeme (cel mult limita din reguli) și le trece în "
+                                 "câmp; activează opțiunea „Redistribuire în câmp” pentru proiect la aplicare.")
+        self.btn_camp.clicked.connect(self._camp)
         b_inchide = QPushButton("Închide")
         b_inchide.clicked.connect(self.reject)
 
@@ -79,12 +84,15 @@ class DialogPropunere(QDialog):
         sus.addWidget(self.cb_solutie)
         imparte = QSplitter(Qt.Orientation.Vertical)
         imparte.addWidget(self.tabel)
-        imparte.addWidget(self.detalii)
+        self.taburi = QTabWidget()  # „Detalii” + câte o diagramă pe deschiderile cu redistribuire în câmp
+        self.taburi.addTab(self.detalii, "Detalii")
+        imparte.addWidget(self.taburi)
         imparte.setStretchFactor(0, 3)
         imparte.setStretchFactor(1, 2)
         jos = QHBoxLayout()
         jos.addWidget(self.btn_reguli)
         jos.addStretch(1)
+        jos.addWidget(self.btn_camp)
         jos.addWidget(self.btn_verticala)
         jos.addWidget(self.btn_aplica)
         jos.addWidget(b_inchide)
@@ -117,6 +125,7 @@ class DialogPropunere(QDialog):
         self.cb_solutie.setEnabled(p.ok)
         self.btn_aplica.setEnabled(p.ok)
         self.btn_verticala.setVisible(p.status == "insuficient" and bool(self.reguli.redistribuire_verticala))
+        self.btn_camp.setVisible(p.status == "insuficient" and not self.reguli.redistribuire_camp)
 
         if p.status == "date":
             self.lbl_stare.setText("Datele grinzii nu sunt complete")
@@ -139,6 +148,13 @@ class DialogPropunere(QDialog):
                 + (" · simetrie forțată" if self.reguli.simetrie_fortata else "")
                 + (" · redistribuire permisă" if self.reguli.permite_redistribuire else ""))
         self._arata_solutia()
+
+    def _camp(self) -> None:
+        """Rulează din nou cu redistribuirea reazem → câmp activă (regula se salvează în proiect la aplicare)."""
+        from copy import deepcopy
+        r = deepcopy(self.reguli)
+        r.redistribuire_camp = True
+        self.ruleaza(r)
 
     def _verticala(self) -> None:
         self.vrea_verticala = True
@@ -183,6 +199,27 @@ class DialogPropunere(QDialog):
                             it.setForeground(tema().culoare("estompat"))
                     self.tabel.setItem(i, j, it)
         self.detalii.setHtml(self._html(c))
+        self._diagrame(s)
+
+    def _diagrame(self, s) -> None:
+        """Diagrama reazem → câmp pe fiecare deschidere cu redistribuire (soluția curentă)."""
+        from copy import deepcopy
+
+        from ..redistribuire_camp import citeste
+        from ..schite_redistribuire import svg_camp
+        from .widgeturi import widget_svg
+        while self.taburi.count() > 1:
+            w = self.taburi.widget(1)
+            self.taburi.removeTab(1)
+            w.deleteLater()
+        if s is None or not s.redistribuire_camp:
+            return
+        for d, v in zip(self.g.deschideri, s.redistribuire_camp):
+            x = deepcopy(d.intrari)
+            x["redistribuire_camp"] = v
+            if citeste(x):
+                self.taburi.addTab(widget_svg(svg_camp(x, f"Redistribuire reazem → câmp – D{d.index} · {d.eticheta}")),
+                                   f"Diagrama D{d.index}")
 
     def _armare_actuala(self) -> dict:
         from .. import armare as arm

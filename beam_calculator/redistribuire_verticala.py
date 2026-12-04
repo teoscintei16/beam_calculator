@@ -29,6 +29,11 @@ Implementarea:
   MRd,max (se re-armează); proporțional cu rezerva, sau întâi etajele cele mai apropiate;
 - limita fiecărei grinzi: `limita` (implicit 10 %, cel mult 30 %); la grinzile care reazemă pe pereți (grinzi de
   cuplare) cel mult `limita_cuplare` (P 100-1/2013: 20 %);
+- **cascada** (`cascada`, implicit activă): când grinzile vecine sunt și ele deficitare (aceeași grindă nu se poate
+  arma nici la E2, E4, E5), cedează și ele, iar fereastra se lărgește etaj cu etaj (până la `cascada_max`) până
+  când rezerva grinzilor cu capacitate acoperă suma deficitelor – ex. E3 și E5 cedează, E6 / E7 preiau. Echilibrul
+  se păstrează pe toată fereastra (Σ (k − 1)·S = 0); pe lanț, fiecare etaj transmite mai departe cel mult `etaje`
+  niveluri, deci etajele din fereastră trebuie să fie contigue (fără goluri mai mari de `etaje`);
 - transferurile se scriu în `intrari["redistribuire_verticala"]` ({grup, sens, dk, rol, tinta, grinda}); factorul
   unui sens = 1 + Σ dk, aplicat de `proiect.date_grinda`. O analiză nouă a aceleiași ținte le ignoră pe ale ei vechi,
   iar aplicarea le înlocuiește.
@@ -65,10 +70,14 @@ class Setari:
     armare_pusa_intai: bool = True
     toleranta_L: float = 0.05  # m
     rearmare: bool = True
+    cascada: bool = True  # vecinii deficitari cedează și ei, fereastra se lărgește până la `cascada_max`
+    cascada_max: int = 6  # etaje față de țintă
 
     @classmethod
     def din_reguli(cls, reguli) -> "Setari":
         return cls(
+            cascada=bool(getattr(reguli, "redistribuire_verticala_cascada", True)),
+            cascada_max=int(getattr(reguli, "redistribuire_verticala_cascada_max", 6)),
             activa=bool(reguli.redistribuire_verticala),
             etaje=int(reguli.redistribuire_verticala_etaje),
             limita=min(float(reguli.redistribuire_verticala_limita), LIMITA_MAXIMA),
@@ -106,10 +115,22 @@ def are_factori(intrari: dict) -> bool:
     return any(abs(k - 1) > 1e-6 for k in factori(intrari).values())
 
 
+def _origine(grup_: str) -> str:
+    return str(grup_).split(":", 1)[0]
+
+
+def grupuri_legate(g: GrindaProiect) -> set[str]:
+    """Țintele (id-uri) ale căror transferuri o privesc pe `g` ca țintă sau ca grindă care cedează (în cascadă)."""
+    out = {g.id}
+    for d in g.deschideri:
+        out |= {_origine(r.get("grup", "")) for r in inregistrari(d.intrari) if r.get("rol") == "cedeaza"}
+    return out
+
+
 def are_transferuri(pr: Proiect, g: GrindaProiect) -> bool:
-    """Există transferuri cu ținta `g` (pe oricare grindă a proiectului)."""
-    pref = f"{g.id}:"
-    return any(str(r.get("grup", "")).startswith(pref)
+    """Există transferuri cu ținta `g` sau în care `g` cedează (pe oricare grindă a proiectului)."""
+    tinte = grupuri_legate(g)
+    return any(_origine(r.get("grup", "")) in tinte
                for x in pr.grinzi for d in x.deschideri for r in inregistrari(d.intrari))
 
 
@@ -158,9 +179,17 @@ def aliniate(a: GrindaProiect, b: GrindaProiect, toleranta_L: float = 0.05) -> b
         return False
 
 
-def stiva(pr: Proiect, g: GrindaProiect, s: Setari | None = None) -> list[tuple[GrindaProiect, int]]:
-    """Grinzile aliniate cu `g` (inclusiv ea), cu distanța în etaje (+ = deasupra), de sus în jos."""
+def raza_maxima(s: Setari) -> int:
+    return max(s.etaje, s.cascada_max) if s.cascada else s.etaje
+
+
+def stiva(pr: Proiect, g: GrindaProiect, s: Setari | None = None, raza: int | None = None
+          ) -> list[tuple[GrindaProiect, int]]:
+    """Grinzile aliniate cu `g` (inclusiv ea), cu distanța în etaje (+ = deasupra), de sus în jos; cel mult `raza`
+    etaje (implicit `etaje`, iar cu cascada `cascada_max`). Cu cascada, lanțul se oprește la primul gol mai mare de
+    `etaje` niveluri (un etaj fără grinda aliniată în proiect nu poate transmite)."""
     s = s or Setari()
+    raza = raza_maxima(s) if raza is None else raza
     ordine = ordine_etaje(pr)
     if g.etaj not in ordine:
         return [(g, 0)]
@@ -170,8 +199,18 @@ def stiva(pr: Proiect, g: GrindaProiect, s: Setari | None = None) -> list[tuple[
         if x is not g and (x.etaj == g.etaj or x.etaj not in ordine or not aliniate(g, x, s.toleranta_L)):
             continue
         dz = i0 - ordine.index(x.etaj)  # lista e de sus în jos
-        if abs(dz) <= s.etaje and (x is g or not exclus(x.etaj, s.excluse)):
+        if abs(dz) <= raza and (x is g or not exclus(x.etaj, s.excluse)):
             out.append((x, dz))
+    if raza > s.etaje:  # contiguitatea lanțului, pe fiecare parte
+        pastrate = []
+        for semn in (1, -1):
+            ultim = 0
+            for x, dz in sorted((t for t in out if t[1] * semn > 0), key=lambda t: abs(t[1])):
+                if abs(dz) - ultim > s.etaje:
+                    break
+                pastrate.append((x, dz))
+                ultim = abs(dz)
+        out = [t for t in out if t[1] == 0] + pastrate
     return sorted(out, key=lambda t: -t[1])
 
 
@@ -233,10 +272,21 @@ class Membru:
     dk: float = 0.0  # modificarea propusă
     rearmare: bool = False  # donatorul trebuie re-armat (depășește armarea pusă)
     calculata: bool = True  # armarea pusă are un calcul (altfel cap_act = 0: nu se contează pe ea)
+    dist: int = 0  # etaje până la cea mai apropiată grindă care cedează (ordinea „etajele apropiate întâi”)
 
     @property
     def etaj(self) -> str:
         return self.grinda.etaj
+
+    @property
+    def deficitar(self) -> bool:
+        """Nu se poate arma nici cu armarea maximă: trebuie să cedeze moment."""
+        return self.S > TOL and self.cap_max < self.k0 - TOL
+
+    @property
+    def k_tinta(self) -> float:
+        """Factorul până la care coboară o grindă deficitară (rotunjit în jos: MEd,red ≤ MRd,max)."""
+        return max(int(self.cap_max * 1000) / 1000, 0.0)
 
     @property
     def k(self) -> float:
@@ -255,11 +305,13 @@ class AnalizaSens:
     tinta: Membru | None
     donatori: list[Membru] = field(default_factory=list)
     deficitare: list[Membru] = field(default_factory=list)  # alte grinzi ale ferestrei, fără rezervă
-    deficit: float = 0.0  # kNm (în S)
+    cedeaza: list[Membru] = field(default_factory=list)  # cascada: alte grinzi deficitare care cedează și ele
+    deficit: float = 0.0  # kNm (în S), suma tuturor celor care cedează
     rezerva_act: float = 0.0
     rezerva_max: float = 0.0
     ok: bool = True
     motiv: str = ""
+    raza: int = 0  # cât s-a lărgit fereastra (etaje față de țintă)
 
     @property
     def necesar(self) -> bool:
@@ -267,7 +319,7 @@ class AnalizaSens:
 
     @property
     def membri(self) -> list[Membru]:
-        return ([self.tinta] if self.tinta else []) + self.donatori + self.deficitare
+        return ([self.tinta] if self.tinta else []) + self.cedeaza + self.donatori + self.deficitare
 
 
 @dataclass
@@ -355,23 +407,48 @@ def analizeaza(pr: Proiect, g: GrindaProiect, reguli=None, setari: Setari | None
     return AnalizaVerticala(g, s, sensuri, list(dict.fromkeys(avert)), [(x.etaj, dz) for x, dz in membri])
 
 
+def _peste_limita(m: Membru) -> bool:
+    return m.k_tinta < 1 - m.limita - TOL
+
+
 def _echilibreaza(j: int, sens: str, lista: list[Membru], g: GrindaProiect, s: Setari) -> AnalizaSens:
+    """Fereastra ±`etaje`; cu cascada, vecinii deficitari cedează și ei, iar fereastra se lărgește câte un etaj
+    până când rezerva acoperă deficitul (sau până la `cascada_max`)."""
     tinta = next(m for m in lista if m.grinda is g)
     a = AnalizaSens(j, sens, tinta)
-    if tinta.S <= TOL or tinta.cap_max >= tinta.k0 - TOL:
+    if not tinta.deficitar:
         return a  # ținta poate fi armată: nimic de redistribuit
-    k_t = max(int(tinta.cap_max * 1000) / 1000, 0.0)  # rotunjit în jos: MEd,red ≤ MRd,max
-    tinta.dk = k_t - tinta.k0
-    a.deficit = -tinta.dk * tinta.S
-    if k_t < 1 - tinta.limita - TOL:
+    if _peste_limita(tinta):
+        tinta.dk = tinta.k_tinta - tinta.k0
+        a.deficit = -tinta.dk * tinta.S
         a.ok = False
-        a.motiv = (f"momentul ar trebui redus cu {1 - k_t:.0%} (MRd,max / MEd = {tinta.cap_max:.2f}), peste limita de "
-                   f"{tinta.limita:.0%} – mărește secțiunea" + ("" if tinta.limita >= LIMITA_MAXIMA - TOL else
-                                                                 " sau limita din reguli"))
+        a.motiv = (f"momentul ar trebui redus cu {1 - tinta.k_tinta:.0%} (MRd,max / MEd = {tinta.cap_max:.2f}), peste "
+                   f"limita de {tinta.limita:.0%} – mărește secțiunea" + (
+                       "" if tinta.limita >= LIMITA_MAXIMA - TOL else " sau limita din reguli"))
         return a
+    raze = range(s.etaje, raza_maxima(s) + 1) if s.cascada else (s.etaje,)
+    for raza in raze:
+        a = _incearca(j, sens, [m for m in lista if abs(m.dz) <= raza], tinta, s)
+        a.raza = raza
+        if a.ok:
+            break
+    return a
+
+
+def _incearca(j: int, sens: str, lista: list[Membru], tinta: Membru, s: Setari) -> AnalizaSens:
+    a = AnalizaSens(j, sens, tinta)
     for m in lista:
-        if m is tinta:
+        m.dk, m.rearmare = 0.0, False
+    ced = [tinta] + ([m for m in lista if m is not tinta and m.deficitar and not _peste_limita(m)]
+                     if s.cascada else [])
+    for m in ced:
+        m.dk = m.k_tinta - m.k0
+    a.cedeaza = ced[1:]
+    a.deficit = -sum(m.dk * m.S for m in ced)
+    for m in lista:
+        if m in ced:
             continue
+        m.dist = min(abs(m.dz - c.dz) for c in ced)
         if m.sus(False) <= TOL:
             a.deficitare.append(m)
         else:
@@ -380,12 +457,15 @@ def _echilibreaza(j: int, sens: str, lista: list[Membru], g: GrindaProiect, s: S
             a.rezerva_max += m.sus(False) * m.S
     if not a.donatori:
         a.ok = False
-        a.motiv = "nicio grindă aliniată din fereastră nu are rezervă"
+        a.motiv = "nicio grindă aliniată din fereastră nu are rezervă" + (
+            f" (fereastra lărgită până la ±{max(abs(m.dz) for m in lista)} etaje)" if s.cascada else "")
         return a
     if a.rezerva_max < a.deficit - TOL:
         a.ok = False
-        a.motiv = (f"rezerva grinzilor aliniate ({a.rezerva_max:.0f} kNm) nu acoperă deficitul ({a.deficit:.0f} kNm) – "
-                   "mărește secțiunea")
+        a.motiv = (f"rezerva grinzilor aliniate ({a.rezerva_max:.0f} kNm) nu acoperă deficitul ({a.deficit:.0f} kNm"
+                   + (f", cu {len(a.cedeaza)} alte etaje deficitare care cedează" if a.cedeaza else "") + ") – "
+                   "mărește secțiunea" + (" sau importă și alte etaje" if s.cascada else
+                                         " sau activează cascada"))
         return a
     _aloca(a, s)
     return a
@@ -396,7 +476,7 @@ def _aloca(a: AnalizaSens, s: Setari) -> None:
     rest = a.deficit
     faze = (True, False) if s.armare_pusa_intai else (False,)
     if s.ordine == ORDINI[1]:
-        trepte = [[m for m in a.donatori if abs(m.dz) == d] for d in sorted({abs(m.dz) for m in a.donatori})]
+        trepte = [[m for m in a.donatori if m.dist == d] for d in sorted({m.dist for m in a.donatori})]
     else:
         trepte = [a.donatori]
     for cu_pusa in faze:
@@ -422,14 +502,19 @@ def _aloca(a: AnalizaSens, s: Setari) -> None:
 
 
 def anuleaza(pr: Proiect, g: GrindaProiect) -> list[GrindaProiect]:
-    """Șterge transferurile al căror țintă e `g` din toate grinzile proiectului. Întoarce grinzile atinse."""
-    pref = f"{g.id}:"
+    """Șterge din toate grinzile proiectului transferurile al căror țintă e `g`, sau în care `g` cedează (o cascadă
+    pornită de la altă grindă). Întoarce grinzile atinse."""
+    return _sterge(pr, grupuri_legate(g))
+
+
+def _sterge(pr: Proiect, tinte: set[str]) -> list[GrindaProiect]:
+    """Șterge transferurile cu originea (ținta) în `tinte`. Întoarce grinzile atinse."""
     atinse = []
     for x in pr.grinzi:
         sters = False
         for d in x.deschideri:
             v = inregistrari(d.intrari)
-            rest = [r for r in v if not str(r.get("grup", "")).startswith(pref)]
+            rest = [r for r in v if _origine(r.get("grup", "")) not in tinte]
             if len(rest) != len(v):
                 sters = True
                 d.intrari["redistribuire_verticala"] = rest or None
@@ -441,12 +526,12 @@ def anuleaza(pr: Proiect, g: GrindaProiect) -> list[GrindaProiect]:
 def aplica(pr: Proiect, analiza: AnalizaVerticala) -> list[GrindaProiect]:
     """Scrie transferurile sensurilor reușite (le înlocuiește pe cele vechi ale țintei). Întoarce grinzile atinse."""
     g = analiza.grinda
-    atinse = {x.id: x for x in anuleaza(pr, g)}
+    atinse = {x.id: x for x in _sterge(pr, {g.id})}  # doar ale țintei: cascadele altor ținte rămân
     for a in analiza.sensuri:
         if not a.necesar or not a.ok:
             continue
         gr = grup(g, a.deschidere, a.sens)
-        for m, rol in [(a.tinta, "cedeaza")] + [(d, "preia") for d in a.donatori]:
+        for m, rol in [(c, "cedeaza") for c in [a.tinta] + a.cedeaza] + [(d, "preia") for d in a.donatori]:
             if abs(m.dk) <= 1e-6:
                 continue
             intr = m.grinda.deschideri[a.deschidere].intrari
@@ -484,7 +569,12 @@ def text_sens(a: AnalizaSens) -> list[str]:
         return [f"{nume}: armarea încape, nu e nevoie de redistribuire."]
     t = a.tinta
     L = [f"{nume}: {t.etaj} are MRd,max / MEd = {t.cap_max:.3f} → factor {t.k:.3f} "
-         f"(cedează {a.deficit:.0f} kNm din S = {t.S:.0f} kNm)"]
+         f"(cedează {-(t.k - t.k0) * t.S:.0f} kNm din S = {t.S:.0f} kNm)"]
+    for m in a.cedeaza:
+        L.append(f"   {m.etaj} ({m.dz:+d}): deficitară și ea, MRd,max / MEd = {m.cap_max:.3f} → factor {m.k:.3f} "
+                 f"(cedează {-(m.k - m.k0) * m.S:.0f} kNm, în cascadă)")
+    if a.cedeaza or a.raza > 0:
+        L.append(f"   deficit total {a.deficit:.0f} kNm, rezerva {a.rezerva_max:.0f} kNm, fereastra ±{a.raza} etaje")
     if not a.ok:
         L.append(f"   ✘ nu se poate: {a.motiv}")
     for m in a.donatori:
@@ -500,7 +590,8 @@ def text_sens(a: AnalizaSens) -> list[str]:
 def text(an: AnalizaVerticala) -> str:
     s = an.setari
     L = [f"Redistribuire pe verticală pentru {an.grinda.titlu} / {an.grinda.etaj} (±{s.etaje} etaje, limită "
-         f"{s.limita:.0%}, ordine: {s.ordine})",
+         f"{s.limita:.0%}, ordine: {s.ordine}"
+         + (f", cascadă până la ±{raza_maxima(s)} etaje)" if s.cascada else ", fără cascadă)"),
          "  grinzi aliniate: " + (", ".join(f"{e} ({dz:+d})" for e, dz in an.fereastra) or "—")]
     for a in an.sensuri:
         L += ["  " + x for x in text_sens(a)]

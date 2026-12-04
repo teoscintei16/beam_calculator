@@ -58,7 +58,11 @@ PROFILE_IMPLICITE = [
     Profil("2 – relaxare pe rândul 2", 2, 22.0, "", 3, 0, True, "3 bare în rândul 2, dacă geometria permite"),
     Profil("3 – diametre mari", 2, 25.0, "", 3, 0, True,
            "rezervă: Φ25 – excepțional, doar dacă Φ ≤ 22 nu ajunge", rezerva=True),
+    Profil("4 – extrem: Φ28", 2, 28.0, "", 3, 0, True,
+           "rezervă extremă: Φ28 – diametrul maxim, doar dacă nici Φ25 nu ajunge", rezerva=True),
 ]
+# profilele implicite de dinainte de Φ28 (04.12.2026): un proiect salvat cu exact acestea primește și profilul 4
+_PROFILE_FARA_28 = [p.nume for p in PROFILE_IMPLICITE[:4]]
 
 
 # ---------------------------------------------------------------- criterii de comparare
@@ -256,6 +260,35 @@ class Reguli:
     redistribuire_verticala_rearmare: bool = _p(True, "Re-armează automat grinzile atinse", "Redistribuire verticală",
                                                 "La aplicare, propunerea rulează din nou pe grinda țintă și pe cele care "
                                                 "preiau moment.")
+    redistribuire_verticala_cascada: bool = _p(True, "Cascadă: vecinii deficitari cedează și ei", "Redistribuire verticală",
+                                               "Când aceeași grindă nu se poate arma nici pe etajele vecine (ex. E2, E4, "
+                                               "E5), cedează și ele, iar fereastra se lărgește etaj cu etaj până când "
+                                               "etajele cu rezervă (ex. E6, E7, E1) acoperă suma deficitelor. Fiecare "
+                                               "etaj transmite cel mult „Etaje în jos și în sus” niveluri.")
+    redistribuire_verticala_cascada_max: int = _p(6, "Cascadă: fereastra maximă [etaje față de țintă]",
+                                                  "Redistribuire verticală", min=1, max=15)
+
+    # --- redistribuire reazem → câmp (beam_calculator.redistribuire_camp)
+    redistribuire_camp: bool = _p(False, "Permite redistribuirea din reazeme în câmp", "Redistribuire în câmp",
+                                  "Momentele negative de pe reazeme se reduc cu δ, iar câmpul preia diferența "
+                                  "(diagrama coboară pe reazeme și crește în câmp; echilibrul deschiderii se păstrează). "
+                                  "Folosește rezerva câmpului, de regulă mare din cauza regulii As,jos ≥ 50 % As,sus. "
+                                  "La o grindă insuficientă propunerea caută δ minim (≤ limita). SR EN 1992-1-1, 5.5.")
+    redistribuire_camp_limita: float = _p(0.10, "Reducerea maximă a momentului pe reazem", "Redistribuire în câmp",
+                                          "Fracțiune din momentul negativ (0.10 = 10 %). Se verifică și ductilitatea: "
+                                          "1 − δ ≥ 0.44 + 1.25·xu/d și ≥ 0.70 (SR EN 1992-1-1, 5.5 (4)).",
+                                          min=0.0, max=0.20, pas=0.01)
+    redistribuire_camp_din_start: bool = _p(False, "Aplică redistribuirea din start", "Redistribuire în câmp",
+                                            "Toate reazemele pornesc cu momentul negativ redus cu procentul de mai jos, "
+                                            "iar optimizarea pornește direct de aici (nu doar la grinzile insuficiente).")
+    redistribuire_camp_procent_start: float = _p(0.05, "Reducerea din start", "Redistribuire în câmp",
+                                                 min=0.0, max=0.20, pas=0.01)
+    redistribuire_camp_suprarezistenta: float = _p(1.10, "Suprarezistența minimă în câmp", "Redistribuire în câmp",
+                                                   "Când se redistribuie, câmpul se dimensionează la cel puțin acest "
+                                                   "multiplu al momentului din câmp (1.10 = aport de 10 %), dar nu sub "
+                                                   "momentul crescut din echilibru: M_câmp + (δ_I·|M_I| + δ_J·|M_J|)/2.",
+                                                   min=1.0, max=1.5, pas=0.01)
+    redistribuire_camp_pas: float = _p(0.01, "Pasul lui δ", "Redistribuire în câmp", min=0.005, max=0.05, pas=0.005)
 
     # --- bare înclinate
     inclinate_diametre: list = _p([12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0], "Diametrele barelor înclinate [mm]",
@@ -363,6 +396,8 @@ class Reguli:
             if f.name == "profile":
                 nume = {x.name for x in fields(Profil)}
                 v = [Profil(**{k: w for k, w in p.items() if k in nume}) for p in v]
+                if [p.nume for p in v] == _PROFILE_FARA_28:
+                    v.append(deepcopy(PROFILE_IMPLICITE[4]))
             elif f.name.startswith("criterii_"):
                 v = [Criteriu(**{k: w for k, w in c.items() if k in ("cheie", "activ", "prag", "trepte")}) for c in v]
                 v = _completeaza_criterii(f.name, v)

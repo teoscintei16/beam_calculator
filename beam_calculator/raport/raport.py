@@ -127,7 +127,25 @@ def _pas_1(r: RezultatGrinda) -> str:
         eq(r"M_{Ed,st} = \left|M_{min,0}\right|", rf"\left|{num(ef.M_min_0)}\right|", num(s["st"].M_Ed), u="kNm"),
         eq(r"M_{Ed,dr} = \left|M_{min,L}\right|", rf"\left|{num(ef.M_min_L)}\right|", num(s["dr"].M_Ed), u="kNm"),
         _nota_verticala(r),
+        _nota_camp(r),
     ])
+
+
+def _nota_camp(r: RezultatGrinda) -> str:
+    if not r.date.redistribuire_camp:
+        return ""
+    dI, dJ, dM = r.date.redistribuire_camp
+    h = ['<div class="nota">Momentele negative de pe reazeme includ redistribuirea în câmp (SR EN 1992-1-1, 5.5): '
+         f"M<sub>min,0</sub> × (1 − {dI:.2f}), M<sub>min,L</sub> × (1 − {dJ:.2f}); câmpul crește cu {dM:.1f} kNm "
+         "(echilibrul deschiderii: (δ<sub>I</sub>·|M<sub>min,0</sub>| + δ<sub>J</sub>·|M<sub>min,L</sub>|) / 2, cel puțin "
+         "suprarezistența minimă din reguli).</div>"]
+    for v in r.ductilitate:
+        cap = "stânga" if v["sectiune"] == "st" else "dreapta"
+        h.append(rel(rf"1 - \delta_{{{cap[:2]}}} = {num(1 - v['delta'])}", r"\ge",
+                     rf"\max(0.44 + 1.25 \cdot x_u/d,\ 0.70) = {num(v['prag'])}", v["ok"],
+                     f"ductilitatea pe reazemul din {cap}: x<sub>u</sub>/d = {v['xu_d']:.3f} (x<sub>u</sub> din "
+                     "armătura întinsă minus cea comprimată), SR EN 1992-1-1, 5.5 (4)"))
+    return "".join(h)
 
 
 def _nota_verticala(r: RezultatGrinda) -> str:
@@ -389,8 +407,13 @@ def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = No
 # ---------------------------------------------------------------- grinda și proiectul
 
 
+def _img_svg(svg: str, alt: str) -> str:
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f'<div class="schita"><img src="data:image/svg+xml;base64,{b64}" alt="{_e(alt)}"></div>'
+
+
 def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False,
-                  prag_redistribuire: float = 0.9, redistribuire: bool = True) -> str:
+                  prag_redistribuire: float = 0.9, redistribuire: bool = True, elevatie_svg: str | None = None) -> str:
     """Secțiunea unei grinzi: materialele, rezumatul pe deschideri (cu redistribuirea pe reazemele comune),
     apoi fiecare deschidere."""
     from .. import redistribuire as red
@@ -454,6 +477,10 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
                  f"{celula(i, 'dr', r)}<td>{fmt_raport(rv)}</td><td class='t'>{stare}</td></tr>")
     h.append("</table>")
     h.append(_redistribuire_grinda(g, transferuri))
+    if elevatie_svg:
+        h.append("<h3>Redistribuire pe verticală</h3><p class='sub'>Grinzile aliniate de pe etajele vecine și factorii "
+                 "aplicați momentelor din seism (P 100-1/2013, 5.2.3.3.2; NP 007/2025, 4.1.6).</p>")
+        h.append(_img_svg(elevatie_svg, "elevația redistribuirii pe verticală"))
     for i, r, err in rezultate:
         d = g.deschideri[i]
         h.append('<div class="deschidere">')
@@ -464,6 +491,11 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
             for t in transferuri:
                 if i in (t.cedeaza[0], t.preia[0]):
                     h.append(f'<div class="mesaj{" redistr" if t.ok else ""}">{_e(red.text(g, t))}</div>')
+            from ..redistribuire_camp import citeste as _camp
+            if _camp(d.intrari):
+                from ..schite_redistribuire import svg_camp
+                h.append(_img_svg(svg_camp(d.intrari, f"Redistribuire reazem → câmp – D{d.index} · {d.eticheta}"),
+                                  "diagrama redistribuirii în câmp"))
             h.append(raport_deschidere(r, "", (schite or {}).get((g.id, i))))
         h.append("</div>")
     h.append("</section>")
@@ -497,6 +529,18 @@ def document(corp: str, titlu: str, subtitlu: str = "", antet: dict | None = Non
             "algoritm: Algoritm_grinzi_simple.md (pașii 1–14), verificat cu P100-1</p>" + corp + "</body></html>")
 
 
+def _elevatie(proiect: Proiect, g: GrindaProiect) -> str | None:
+    """Elevația redistribuirii pe verticală, dacă grinda are factori aplicați."""
+    from .. import redistribuire_verticala as rv
+    if not any(rv.are_factori(d.intrari) for d in g.deschideri):
+        return None
+    from ..schite_redistribuire import randuri_proiect, svg_elevatie
+    try:
+        return svg_elevatie(randuri_proiect(proiect, g), f"Redistribuire pe verticală – {g.titlu}")
+    except Exception:  # o schiță care nu se poate desena nu oprește raportul
+        return None
+
+
 def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, schite: dict | None = None,
                    titlu: str = "Raport de calcul – grinzi din beton armat") -> str:
     grinzi = proiect.grinzi if grinzi is None else grinzi
@@ -507,7 +551,8 @@ def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, 
         sub.append(f"ENVE: {proiect.combinatie_seismica}, GS: {proiect.combinatie_gravitationala}")
     from ..redistribuire import prag_din_reguli
     prag, activ = prag_din_reguli(proiect.reguli_armare)
-    corp = "".join(raport_grinda(g, schite, prima=(k == 0), prag_redistribuire=prag, redistribuire=activ)
+    corp = "".join(raport_grinda(g, schite, prima=(k == 0), prag_redistribuire=prag, redistribuire=activ,
+                                 elevatie_svg=_elevatie(proiect, g))
                    for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"

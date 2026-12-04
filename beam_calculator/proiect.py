@@ -67,6 +67,8 @@ def intrari_implicite() -> dict:
         "L0": None,  # lumina impusă [m]; None = automat (L − zonele rigide ale reazemelor la ETABS, altfel L)
         # transferurile redistribuirii pe verticală (vezi beam_calculator.redistribuire_verticala); None = fără
         "redistribuire_verticala": None,
+        # redistribuirea reazem → câmp (vezi beam_calculator.redistribuire_camp): {"I": δ, "J": δ, …}; None = fără
+        "redistribuire_camp": None,
         "surse": {},  # câmpurile citite din ETABS: cheie → sursa (ex. "b", "L", "I.M_max", "dc")
     }
 
@@ -297,13 +299,18 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "", L0: float | None
     except ValueError as e:
         raise DateInvalide([str(e)]) from e
     armare = {k: ArmareSectiune.din_configuratie(configuratie(intrari, k)) for k in SECTIUNI}
+    from .redistribuire_camp import factori as _factori_camp
+    from .redistribuire_camp import momente as _momente_camp
+    M_min_0, M_min_L, M_camp, dM_camp = _momente_camp(ef["I"]["M_min"] * kI, ef["J"]["M_min"] * kJ,
+                                                      ef["camp"]["M_max"], intrari)
+    dI, dJ = _factori_camp(intrari)
     return DateGrinda(
         nume=nume,
         eforturi=Eforturi(
             M_max_0=ef["I"]["M_max"] * kJ, M_max_L=ef["J"]["M_max"] * kI,
-            M_min_0=ef["I"]["M_min"] * kI, M_min_L=ef["J"]["M_min"] * kJ,
+            M_min_0=M_min_0, M_min_L=M_min_L,
             V_G_0=ef["I"]["V_G"], V_G_L=ef["J"]["V_G"],
-            M_max_camp=ef["camp"]["M_max"],
+            M_max_camp=M_camp,
         ),
         b=float(intrari["b"]), h=float(intrari["h"]), L=float(intrari["L"]),
         beton=beton,
@@ -317,6 +324,7 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "", L0: float | None
         L0=_lumina_intrari(intrari) if L0 is None else float(L0),
         inclinate=_inclinate(intrari),
         factori_verticala=None if abs(kJ - 1) < 1e-9 and abs(kI - 1) < 1e-9 else (kJ, kI),
+        redistribuire_camp=(dI, dJ, dM_camp) if dI > 0 or dJ > 0 else None,
     )
 
 

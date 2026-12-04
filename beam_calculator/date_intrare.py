@@ -103,6 +103,9 @@ class DateGrinda:
     # redistribuirea pe verticală, deja aplicată în `eforturi`: (k_J, k_I) – sensul „J” = M+ la capătul 0 și M− la
     # L, sensul „I” = M− la 0 și M+ la L; None = fără (vezi beam_calculator.redistribuire_verticala)
     factori_verticala: tuple[float, float] | None = None
+    # redistribuirea reazem → câmp, deja aplicată în `eforturi`: (δ_I, δ_J, ΔM_câmp kNm); None = fără
+    # (vezi beam_calculator.redistribuire_camp)
+    redistribuire_camp: tuple[float, float, float] | None = None
 
     @property
     def L_lumina(self) -> float:

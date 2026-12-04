@@ -96,7 +96,14 @@ cine cedează și cine preia moment (S, MRd/MEd cu armarea pusă și maxim, fact
 poate și avertizările (DC, infrastructură, grinzi pe pereți). **Aplică redistribuirea** scrie transferurile,
 re-armează și recalculează toate grinzile atinse (și cele fără tab deschis); **Anulează transferurile** le șterge.
 Opțiunea e implicit oprită: la primul clic programul întreabă dacă o activează; parametrii sunt în *Setări → Reguli
-de armare → Redistribuire verticală* (vezi [motor_armare.md](motor_armare.md)).
+de armare → Redistribuire verticală* (vezi [motor_armare.md](motor_armare.md)). Cu **cascada** (implicit), etajele
+vecine deficitare cedează și ele, iar fereastra se lărgește până când alte etaje preiau; tabul **Elevație** arată
+grinda pe toate etajele ferestrei, cu factorii și momentele cedate / preluate.
+
+**Redistribuire în câmp** (dialogul propunerii, când secțiunea e insuficientă): rulează propunerea din nou cu
+momentele negative de pe reazeme reduse (δ minim, cel mult limita din reguli) și câmpul crescut; la aplicare,
+opțiunea se activează pentru proiect. Tabul **Diagrama Dn** arată momentele înainte / după. Cu *Reguli → Redistribuire
+în câmp → Aplică redistribuirea din start*, toate reazemele pornesc reduse (implicit 5 %, câmpul ≥ 1.10 × M câmp).
 
 **Fișier → Raport de calcul** (Ctrl+P grinda curentă, Ctrl+Shift+P tot proiectul): pașii 1–14 cu formule formatate
 matematic, valorile înlocuite, verificările și schița armării; export PDF sau HTML.

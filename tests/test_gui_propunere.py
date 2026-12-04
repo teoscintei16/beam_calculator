@@ -247,3 +247,27 @@ def test_propunerea_insuficienta_ofera_redistribuirea_verticala(app):
     assert any("Redistribuire verticală" in m for m in dlg.p.mesaje)
     dlg.btn_verticala.click()
     assert dlg.vrea_verticala
+
+
+def test_dialogul_vertical_are_elevatia(app):
+    from beam_calculator.gui.dialog_vertical import DialogVertical
+    pr = _proiect_vertical()
+    dlg = DialogVertical(pr, pr.grinzi[1], Reguli.din_dict({"redistribuire_verticala": True}))
+    assert [dlg.taburi.tabText(i) for i in range(dlg.taburi.count())] == ["Detalii", "Elevație"]
+    dlg.ruleaza()
+    assert dlg.taburi.count() == 2  # elevația se reface, nu se adaugă
+
+
+def test_butonul_redistribuirii_in_camp_si_diagrama(app):
+    from beam_calculator import redistribuire_verticala as rv
+    g = grinda(1, [(100, 300, 100)], b=300, h=500)
+    cap = rv.capacitate_maxima(g)[0]["st"]
+    g = grinda(1, [(1.05 * cap, 0.3 * cap, 0.5 * cap)], b=300, h=500)
+    dlg = DialogPropunere(g, Reguli())
+    if dlg.p.status != "insuficient":
+        pytest.skip("grinda de test se armează fără redistribuire")
+    assert not dlg.btn_camp.isHidden()
+    dlg.btn_camp.click()
+    assert dlg.reguli.redistribuire_camp and dlg.p.ok, dlg.p.mesaje
+    assert dlg.btn_camp.isHidden()
+    assert any(dlg.taburi.tabText(i).startswith("Diagrama") for i in range(dlg.taburi.count()))

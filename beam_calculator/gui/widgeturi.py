@@ -78,3 +78,14 @@ def urmareste_editarea(w: QWidget) -> None:
     Încărcarea din ETABS blochează semnalele, deci nu declanșează asta."""
     semnal = w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged
     semnal.connect(lambda *_: marcheaza(w, None))
+
+
+def widget_svg(svg: str):
+    """Un SVG (text) afișat cu proporțiile păstrate (schițele redistribuirilor)."""
+    from PySide6.QtCore import QByteArray, Qt
+    from PySide6.QtSvgWidgets import QSvgWidget
+    w = QSvgWidget()
+    w.load(QByteArray(svg.encode("utf-8")))
+    w.renderer().setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
+    w.setMinimumHeight(220)
+    return w

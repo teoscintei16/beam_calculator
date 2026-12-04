@@ -207,6 +207,8 @@ class Solutie:
     profil: int  # indexul profilului
     armare: list  # pe deschideri: {"jos": cfg, "st": cfg, "dr": cfg}
     etrieri: list = field(default_factory=list)  # EtrieriDeschidere pe deschideri (gol = nepropuși)
+    # redistribuirea reazem → câmp folosită (intrari["redistribuire_camp"] pe deschideri); None = nu se atinge
+    redistribuire_camp: list | None = None
 
     @property
     def ok_etrieri(self) -> bool:
@@ -435,8 +437,45 @@ def _solutie(model: Model, stare: dict, met: dict, ip: int) -> Solutie:
 
 
 def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
+    """Propunerea armării. Cu redistribuirea reazem → câmp activă (`Reguli.redistribuire_camp`): din start, toate
+    reazemele pornesc cu momentul negativ redus; altfel, doar dacă grinda e insuficientă se caută δ minim pe
+    reazemele deficitare. Soluția poartă δ folosit (`Solutie.redistribuire_camp`), scris de `aplica`."""
+    from .. import redistribuire_camp as rc
     t0 = time.perf_counter()
     reguli = reguli or Reguli()
+    s = rc.Setari.din_reguli(reguli)
+    lucru = deepcopy(grinda)
+    rc.sterge(lucru)  # se pornește mereu de la momentele din calcul (δ vechi nu se moștenesc)
+    if s.activa and s.din_start:
+        rc.start(lucru, s)
+    p = _propune(lucru, reguli, t0)
+    if p.status == "insuficient" and s.activa:
+        try:
+            delte, motive = rc.necesar(lucru, reguli, s)
+        except DateInvalide:
+            delte, motive = None, []
+        if delte is not None:
+            rc.seteaza(lucru, delte, s, "necesar")
+            p2 = _propune(lucru, reguli, t0)
+            if p2.ok:
+                p = p2
+                p.mesaje.insert(0, "Redistribuire reazem → câmp: " + "; ".join(rc.text(lucru)))
+            else:
+                p.mesaje.append("Nici cu redistribuirea reazem → câmp nu se găsește o soluție.")
+        for m in motive:
+            p.mesaje.append(f"Redistribuirea reazem → câmp nu ajunge: {m}.")
+    elif p.ok and rc.are(lucru):
+        p.mesaje.insert(0, "Redistribuire reazem → câmp: " + "; ".join(rc.text(lucru)))
+    if p.status == "insuficient" and not s.activa:
+        p.mesaje.append("Se poate încerca redistribuirea din reazeme în câmp (Reguli → Redistribuire în câmp).")
+    delte_finale = [deepcopy(d.intrari.get("redistribuire_camp")) for d in lucru.deschideri]
+    for sol in ([p.solutie] if p.solutie else []) + list(p.alternative):
+        sol.redistribuire_camp = delte_finale
+    p.timp = time.perf_counter() - t0
+    return p
+
+
+def _propune(grinda: GrindaProiect, reguli: Reguli, t0: float) -> Propunere:
     try:
         model = construieste_model(grinda, reguli)
     except DateInvalide as ex:
@@ -517,6 +556,9 @@ def aplica(grinda: GrindaProiect, solutie: Solutie, etrieri: bool = True) -> Non
     for d, a in zip(grinda.deschideri, solutie.armare):
         for k, cfg in a.items():
             seteaza_configuratie(d.intrari, k, cfg)
+    if solutie.redistribuire_camp is not None:
+        for d, v in zip(grinda.deschideri, solutie.redistribuire_camp):
+            d.intrari["redistribuire_camp"] = deepcopy(v)
     if etrieri and solutie.etrieri:
         aplica_etrieri(grinda, solutie.etrieri)
 

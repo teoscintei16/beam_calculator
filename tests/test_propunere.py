@@ -165,7 +165,7 @@ def test_profilele_se_relaxeaza_si_diagnosticul_explica_de_ce():
 def test_sectiune_insuficienta():
     p = propune(grinda(1, [(500, 300, 500)], b=250, h=400))
     assert p.status == "insuficient" and p.solutie is None
-    assert len(p.diagnostic) == 4
+    assert len(p.diagnostic) == 5  # profilele 0–4 (4 = Φ28)
 
 
 def test_date_lipsa():

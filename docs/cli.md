@@ -51,6 +51,8 @@ python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--salveaza]
 python -m beam_calculator propune P.grinzi G1 [--reguli r.json] [--alternative] [--aplica [K]] [-o alt.grinzi]
 python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
 python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--limita 0.2] [--permite] [--aplica | --anuleaza]
+                                   [--fara-cascada] [--cascada-max 8] [--schita elevatie.svg]
+python -m beam_calculator diagrama P.grinzi B37@E3 -o schite/B37
 ```
 
 - `vertical` – redistribuirea pe verticală a momentelor din seism pentru o grindă care nu se poate arma
@@ -60,8 +62,15 @@ python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--limita 0.2] [-
   `reguli seteaza --proiect P.grinzi redistribuire_verticala=true` sau rulează o dată cu `--permite`. `--etaje` și
   `--limita` suprascriu regulile doar pentru comandă (limita e plafonată la 0.30). Codul de ieșire 2 = nu se poate.
   `--aplica` scrie transferurile, re-armează grinzile atinse (dacă regula o cere), recalculează și salvează;
-  `--anuleaza` șterge transferurile țintei. Grinzile vecine trebuie să fie în proiect
+  `--anuleaza` șterge transferurile țintei (și cascada în care grinda a cedat). Cascada (vecinii deficitari cedează
+  și ei, fereastra se lărgește până la `--cascada-max` etaje) e implicit activă; `--fara-cascada` o oprește.
+  `--schita` scrie elevația analizei (SVG). Grinzile vecine trebuie să fie în proiect
   (`etabs importa P.grinzi E2 B37`); importul din ETABS salvează și ordinea etajelor.
+
+- `diagrama` – schițele redistribuirilor aplicate unei grinzi, ca SVG: `<prefix>_elevatie.svg` (pe verticală) și
+  `<prefix>_D<n>_camp.svg` (reazem → câmp, pe fiecare deschidere cu δ). Redistribuirea în câmp se activează din
+  reguli (`reguli seteaza --proiect P.grinzi redistribuire_camp=true`, opțional `redistribuire_camp_din_start=true`)
+  și o folosește `propune`.
 
 - `calcul` verifică toate deschiderile cu armarea din proiect și afișează MEd / MRd / ρ pe secțiuni, etrierii și
   mesajele nucleului; `--salveaza` scrie rezumatele în proiect (ca interfața). Redistribuirea pe reazemul comun

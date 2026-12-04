@@ -42,8 +42,9 @@ fiecare rând cu una sau două grupe (prima la colțuri). Exemple: `3Ø20`, `2Ø
    la fiecare pas se păstrează cele mai bune *W* soluții parțiale după comparatorul global. La o grindă simplă
    căutarea e exhaustivă. La final: verificarea redistribuirii, sortarea, alternativele.
 4. **Comparația profilelor** (implicit): soluțiile tuturor profilelor obișnuite se compară între ele (la egalitate
-   câștigă profilul mai strict), ca 3Φ22 să poată bate 5Φ18. Profilul marcat **rezervă** (Φ25) se
-   încearcă doar dacă cele obișnuite nu dau nimic. **Niciodată 3 rânduri** (`randuri_maxim` = 2, peste profile) și
+   câștigă profilul mai strict), ca 3Φ22 să poată bate 5Φ18. Profilele marcate **rezervă** (3: Φ25, apoi 4:
+   Φ28 – diametrul maxim, încercările extreme) se încearcă în ordine doar dacă cele obișnuite nu dau nimic; un
+   proiect salvat cu cele 4 profile implicite vechi primește automat profilul Φ28. **Niciodată 3 rânduri** (`randuri_maxim` = 2, peste profile) și
    rândul 2 nu are mai multe bare decât rândul 1 (`rand_superior_max_bare_rand1`). Opțional, ca în documente: oprire la primul profil cu soluții.
    Fără soluții: „insuficient”, cu motivul pe fiecare profil (ex. „MEd = 520 kNm > cel mai mare MRd posibil = 475 kNm”).
 5. **Etrierii** (`etrieri.py`), pe fiecare soluție: vezi mai jos. Dacă soluția cea mai bună nu are etrieri posibili,
@@ -132,10 +133,20 @@ Algoritmul, pe fiecare deschidere și sens seismic (sensul „J” = moment nega
 3. ținta coboară exact la capacitatea maximă: k = MRd,max / MEd (cea mai mare armare din profile care încape și
    respectă ρmin), rotunjit în jos; dacă reducerea depășește limita, nu se poate;
 4. donatorii (grinzile cu rezervă) preiau ΔS = (1 − k)·S, fiecare cu k ≤ 1 + limita: întâi cu armarea pusă (fără
-   schimbări), apoi până la MRd,max (se re-armează); proporțional cu rezerva sau întâi etajele ±1; Σ (k − 1)·S = 0;
+   schimbări), apoi până la MRd,max (se re-armează); proporțional cu rezerva sau întâi etajele cele mai apropiate
+   de o grindă care cedează; Σ (k − 1)·S = 0;
+   - **cascada** (implicit activă): dacă aceeași grindă e deficitară și pe etajele vecine (ex. E2, E4, E5), cedează
+     și ele până la MRd,max propriu, iar fereastra se lărgește etaj cu etaj (±N, ±N+1, … până la `cascada_max`)
+     până când rezerva etajelor cu capacitate (ex. E6, E7, E1) acoperă suma deficitelor – „E5 dă la E6 sau E7”.
+     Echilibrul se păstrează pe toată fereastra; pe lanț fiecare etaj transmite cel mult N niveluri, deci un gol
+     mai mare de N etaje (grinda lipsește din proiect) oprește lanțul. Un vecin deficitar peste limită nu cedează
+     (rămâne de mărit), dar fereastra trece de el;
 5. „Aplică” scrie transferurile în `intrari["redistribuire_verticala"]` ale grinzilor implicate, le re-armează
    (propunerea, opțional) și le recalculează; calculul aplică factorii (mesaj la rezultate, notă în raport la pasul
-   1). „Anulează transferurile” le șterge. O analiză nouă a aceleiași ținte le înlocuiește pe cele vechi.
+   1). „Anulează transferurile” le șterge – și dintr-o grindă care a cedat în cascada altei ținte (se anulează
+   toată cascada). O analiză nouă a aceleiași ținte le înlocuiește pe cele vechi;
+6. schița: **elevația** (tabul „Elevație” al dialogului, raportul grinzii, `vertical --schita`, `diagrama`) – un
+   rând pe etaj, factorul pe fiecare deschidere și sens și momentul cedat / preluat (roșu / verde).
 
 Parametrii (Setări → Reguli de armare → **Redistribuire verticală**):
 
@@ -150,11 +161,44 @@ Parametrii (Setări → Reguli de armare → **Redistribuire verticală**):
 | `redistribuire_verticala_armare_pusa_intai` | da | întâi rezerva armării existente, apoi re-armare |
 | `redistribuire_verticala_toleranta_L` | 0.05 m | toleranța lungimilor grinzilor aliniate |
 | `redistribuire_verticala_rearmare` | da | la aplicare, propunerea rulează din nou pe grinzile atinse |
+| `redistribuire_verticala_cascada` | da | vecinii deficitari cedează și ei, fereastra se lărgește |
+| `redistribuire_verticala_cascada_max` | 6 | fereastra maximă a cascadei, în etaje față de țintă |
 
-CLI: `vertical P.grinzi B37@E3 [--aplica | --anuleaza] [--etaje N] [--limita 0.2] [--permite]` (docs/cli.md).
+CLI: `vertical P.grinzi B37@E3 [--aplica | --anuleaza] [--etaje N] [--limita 0.2] [--permite] [--fara-cascada]
+[--cascada-max 8] [--schita elevatie.svg]` (docs/cli.md).
 Exemplu real (B37, E1–E5, 400 × 650, MRd,max = 811 kNm cu 5Φ25 / 3Φ25): toate etajele au MEd = 803 … 948 kNm pe
 sensul „J”, rezerva totală e 16 kNm față de un deficit de 194 kNm la E3 – redistribuirea nu ajunge, grinda trebuie
 mărită pe toată verticala.
+
+### Redistribuirea reazem → câmp (modulul `redistribuire_camp.py`)
+
+Opțiune a regulilor, **implicit oprită** (grupul „Redistribuire în câmp”). Momentul negativ de pe reazem se reduce
+cu δ, iar câmpul preia diferența: cu aceleași încărcări, reducerea |M_I| cu δ_I·|M_I| ridică diagrama cu
+δ_I·|M_I|·(1 − x/L), deci la mijloc cu δ_I·|M_I| / 2 (analog la J). Folosește rezerva câmpului, de regulă mare din
+cauza regulii As,jos ≥ 50 % As,sus. Calculul folosește:
+
+- M_min,0 × (1 − δ_I), M_min,L × (1 − δ_J) (doar momentele negative; cele pozitive de pe reazeme rămân);
+- M_câmp + max((δ_I·|M_min,0| + δ_J·|M_min,L|) / 2, (s − 1)·|M_câmp|), cu s = suprarezistența minimă în câmp
+  (implicit 1.10 – „aport de 10 %”); suma de la ambele capete e acoperitoare (pe un sens seismic un singur capăt
+  e negativ);
+- ductilitatea, SR EN 1992-1-1, 5.5 (4), oțel B / C: 1 − δ ≥ 0.44 + 1.25·xu/d (fck ≤ 50) și ≥ 0.70, cu xu din
+  armătura de sus minus cea de jos (comprimată, presupusă curgând); dacă nu trece, verificarea deschiderii pică.
+
+Două moduri: **la cerere** – grinda e insuficientă, propunerea calculează δ minim pe fiecare reazem deficitar
+(MEd > MRd,max), rotunjit în sus la pas, cel mult limita (implicit 10 %), apoi caută din nou; **din start** – toate
+reazemele pornesc cu δ = procentul de start (implicit 5 %) și optimizarea pleacă direct de aici. Pe un reazem
+interior ambele fețe primesc același δ. Soluția poartă δ (`Solutie.redistribuire_camp`); „Aplică” îl scrie în
+`intrari["redistribuire_camp"]`; o propunere nouă pornește mereu de la momentele din calcul. Schița: diagrama
+înainte / după (tabul „Diagrama” al dialogului de propunere, raportul deschiderii, comanda `diagrama`).
+
+| Regulă | Implicit | Ce face |
+|---|---|---|
+| `redistribuire_camp` | nu | activează redistribuirea (butonul „Redistribuire în câmp” al dialogului o activează la cerere) |
+| `redistribuire_camp_limita` | 0.10 | δ maxim pe reazem (cel mult 0.20) |
+| `redistribuire_camp_din_start` | nu | toate reazemele pornesc reduse |
+| `redistribuire_camp_procent_start` | 0.05 | δ din start |
+| `redistribuire_camp_suprarezistenta` | 1.10 | câmpul ≥ s × M_câmp |
+| `redistribuire_camp_pas` | 0.01 | pasul lui δ |
 
 Momentul capabil: implicit metoda **„nucleu”** (cea din verificarea programului: z = d − 0.4x, cu d la centrul de
 greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. Metoda **„simplificat”**

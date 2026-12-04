@@ -9,6 +9,8 @@ Comenzile (detalii: `python -m beam_calculator <comandă> -h`, documentație: do
     calcul                             verificarea grinzilor (nucleul de calcul)
     propune                            motorul de propunere a armării (opțional --aplica)
     raport                             raportul de calcul (HTML sau PDF)
+    vertical                           redistribuirea pe verticală (cu cascadă)
+    diagrama                           schițele redistribuirilor (elevația verticală, reazem → câmp), SVG
     reguli  arata | export | seteaza   regulile motorului de propunere
     etabs   model | grinda | lanturi | schita | importa | reciteste   (ETABS deschis)
 
@@ -577,16 +579,26 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
         s = replace(s, etaje=a.etaje)
     if a.limita is not None:
         s = replace(s, limita=min(a.limita, rv.LIMITA_MAXIMA))
+    if a.cascada is not None:
+        s = replace(s, cascada=a.cascada)
+    if a.cascada_max:
+        s = replace(s, cascada_max=a.cascada_max)
     an = rv.analizeaza(pr, g, reguli, s)
+    if a.schita:
+        from .schite_redistribuire import randuri_analiza, svg_elevatie
+        Path(a.schita).write_text(svg_elevatie(randuri_analiza(an), f"Redistribuire pe verticală – {g.titlu} / "
+                                                                  f"{g.etaj}"), encoding="utf-8")
     d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "etaje": s.etaje, "limita": s.limita,
+         "cascada": s.cascada, "cascada_max": s.cascada_max,
          "fereastra": an.fereastra, "necesar": an.necesar, "ok": an.ok, "avertizari": an.avertizari,
          "sensuri": [{"deschidere": s.deschidere + 1, "sens": s.sens, "necesar": s.necesar, "ok": s.ok,
                       "motiv": s.motiv, "deficit": s.deficit, "rezerva_actuala": s.rezerva_act,
-                      "rezerva_maxima": s.rezerva_max,
+                      "rezerva_maxima": s.rezerva_max, "fereastra_etaje": s.raza,
                       "membri": [{"etaj": m.etaj, "dz": m.dz, "S": m.S, "k0": m.k0, "k": m.k,
                                   "cap_actuala": m.cap_act, "cap_maxima": m.cap_max, "rearmare": m.rearmare,
-                                  "rol": "tinta" if m is s.tinta else "donator" if m in s.donatori else "fara_rezerva"}
-                                 for m in ([s.tinta] + s.donatori + s.deficitare) if m is not None]}
+                                  "rol": "tinta" if m is s.tinta else "cedeaza" if m in s.cedeaza
+                                  else "donator" if m in s.donatori else "fara_rezerva"}
+                                 for m in s.membri]}
                      for s in an.sensuri]}
     L = [rv.text(an)]
     if not a.aplica:
@@ -604,6 +616,31 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
     _salveaza(pr, a.fisier)
     d["aplicat"] = rezultate
     return d, "\n".join(L), 0 if all(r["ok"] for r in rezultate) else 2
+
+
+def cmd_diagrama(a) -> tuple[dict, str]:
+    """Schițele redistribuirilor aplicate unei grinzi: elevația verticală și diagrama reazem → câmp, ca SVG."""
+    from . import redistribuire_verticala as rv
+    from .redistribuire_camp import citeste
+    from .schite_redistribuire import randuri_proiect, svg_camp, svg_elevatie
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    baza = Path(a.iesire)
+    baza = baza.with_suffix("") if baza.suffix.lower() == ".svg" else baza
+    scrise = []
+    if any(rv.are_factori(d.intrari) for d in g.deschideri):
+        cale = baza.parent / f"{baza.name}_elevatie.svg"
+        cale.write_text(svg_elevatie(randuri_proiect(pr, g), f"Redistribuire pe verticală – {g.titlu}"),
+                        encoding="utf-8")
+        scrise.append(str(cale))
+    for d in g.deschideri:
+        if citeste(d.intrari):
+            cale = baza.parent / f"{baza.name}_D{d.index}_camp.svg"
+            cale.write_text(svg_camp(d.intrari, f"Redistribuire reazem → câmp – {g.titlu} D{d.index} · {d.eticheta}"),
+                            encoding="utf-8")
+            scrise.append(str(cale))
+    return {"fisiere": scrise}, ("\n".join(scrise) if scrise else
+                                 f"{g.titlu} / {g.etaj} nu are redistribuiri aplicate (verticală sau în câmp).")
 
 
 def cmd_raport(a) -> tuple[dict, str]:
@@ -1021,6 +1058,18 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("--aplica", action="store_true",
                    help="scrie transferurile, re-armează grinzile atinse, recalculează și salvează")
     x.add_argument("--anuleaza", action="store_true", help="șterge transferurile grinzii țintă și salvează")
+    x.add_argument("--cascada", dest="cascada", action="store_true", default=None,
+                   help="vecinii deficitari cedează și ei, fereastra se lărgește (implicit din reguli: da)")
+    x.add_argument("--fara-cascada", dest="cascada", action="store_false")
+    x.add_argument("--cascada-max", type=int, help="fereastra maximă a cascadei, în etaje (implicit din reguli: 6)")
+    x.add_argument("--schita", help="scrie elevația redistribuirii analizate (SVG)")
+
+    # diagrama
+    x = cmd(sub, "diagrama", cmd_diagrama, "schițele redistribuirilor aplicate unei grinzi (SVG): elevația pe "
+                                           "verticală și diagrama reazem → câmp")
+    x.add_argument("fisier")
+    x.add_argument("grinda")
+    x.add_argument("-o", "--iesire", required=True, help="prefixul fișierelor (ex. schite/B37)")
 
     # raport
     x = cmd(sub, "raport", cmd_raport, "raportul de calcul (HTML sau PDF)")

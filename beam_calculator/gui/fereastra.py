@@ -603,6 +603,9 @@ class FereastraPrincipala(QMainWindow):
             if dlg.vrea_verticala:
                 self.redistribuie_vertical(tab)
             return
+        if dlg.reguli.redistribuire_camp and not self.reguli_armare().redistribuire_camp:
+            self.proiect.reguli_armare = dlg.reguli.ca_dict()  # butonul „Redistribuire în câmp” al dialogului
+            self._seteaza_modificat()
         self.aplica_propunerea(tab, dlg.solutie())
 
     def redistribuie_vertical(self, tab: TabGrinda | None = None) -> None:
