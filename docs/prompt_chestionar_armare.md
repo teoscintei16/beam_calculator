@@ -38,7 +38,11 @@ Rezultatul final trebuie să poată fi **exportat în formatul de reguli al moto
 
 ## Modelul de armare
 
-- **Configurație** = listă de rânduri, de la marginea întinsă spre interior. Un rând = una sau mai multe grupe
+**Reguli hard (le respectă orice soluție generată):** cel mult 2 rânduri; rândul 2 nu are mai multe bare decât
+rândul 1; 3Φ14 e armarea minimă (cel puțin 3 bare în rândul 1, Φ ≥ 14); Φ ≤ 22 (Φ25 doar excepțional);
+rânduri mixte cu 3 trepte între diametre doar de la Φ16 în sus.
+
+- **Configurație** = listă de rânduri (1 sau 2), de la marginea întinsă spre interior. Un rând = una sau mai multe grupe
   (n, Ø). Rândurile pot fi **uniforme** („4Ø20”) sau **mixte** („2Ø22 + 2Ø18”, cu barele mari la colțuri, simetric).
   Notația textului: rândurile se despart cu „/” („3Ø20 / 2Ø16”), grupele cu „+”.
 - **Diametre** disponibile (parametru): 12, 14, 16, 18, 20, 22, 25, 28, 32 mm.
@@ -69,7 +73,7 @@ O **situație** conține: b, h, c, Ø etrier, clasa betonului, oțelul (B500C), 
      ușoare, și cazuri grele.
 
    Ține evidența acoperirii pe celule (b × nivelul de solicitare × zonă) și favorizează celulele puțin vizitate.
-2. **Candidații.** Enumeră exhaustiv configurațiile cu 1–3 rânduri, uniforme și mixte, care încap în b și respectă
+2. **Candidații.** Enumeră exhaustiv configurațiile cu 1–2 rânduri, uniforme și mixte, care încap în b și respectă
    ρmin, ρmax și ξ_lim.
 3. **Comparabilitatea** (foarte important: nu compar mere cu pere):
    - păstrează doar candidații cu `MRd/MEd ≥ 1`, apoi alege o **bandă îngustă** comună, de exemplu toți în
@@ -119,7 +123,7 @@ a ghicit. Acuratețea pe ultimele 50 de întrebări e măsura principală de „
 Fiecare trăsătură e normalizată și are o funcție de calcul separată, ca să pot adăuga ușor altele:
 
 - numărul total de bare și numărul de rânduri;
-- barele din rândul 1, din rândul 2 și din rândul 3;
+- barele din rândul 1 și din rândul 2;
 - Ø max, Ø min și numărul de diametre distincte;
 - rând mixt (da / nu, și pe ce rând);
 - diferența de trepte dintre diametrele unui rând mixt și dintre rânduri;

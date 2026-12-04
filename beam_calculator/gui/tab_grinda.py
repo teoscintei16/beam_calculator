@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
 
 from ..calcul import RezultatGrinda, calculeaza
 from ..date_intrare import DateInvalide
-from ..proiect import GrindaProiect, date_grinda, rezumat
+from ..proiect import GrindaProiect, abateri_reguli, date_grinda, rezumat
 from .armare_schita import VedereDesen, exporta, scena_ansamblu, scena_deschidere
+from ..formatare import raport as fmt_raport
 from .panou_deschidere import PanouDeschidere, PanouMateriale
 from .rezultate import PanouRezultate
 from .tema import CULORI, tema
@@ -222,7 +223,8 @@ class TabGrinda(QWidget):
             return None
         self.rezultate[i] = r
         d.rezultat = rezumat(r)
-        t.rezultate.afiseaza(r, (d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari])
+        t.rezultate.afiseaza(r, (d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari]
+                             + abateri_reguli(d.intrari))
         if arata:
             t.dreapta.setCurrentWidget(t.rezultate)
         self._dupa_calcul()
@@ -281,11 +283,11 @@ class TabGrinda(QWidget):
 
             def raport(k):
                 v = sec.get(k, {}).get("raport")
-                return "—" if v is None and not sec else ("∞" if v is None else f"{v:.2f}")
+                return "—" if v is None and not sec else ("∞" if v is None else fmt_raport(v))
 
             v = "—"
             if r:
-                v = f"{r['V_Rd_s'] / r['V_etr']:.2f}" if r.get("V_etr") else "∞"
+                v = fmt_raport(r['V_Rd_s'] / r['V_etr']) if r.get("V_etr") else "∞"
             x = d.intrari
             valori = (f"D{d.index}", d.eticheta, f"{x['L']:.3f}", f"{x['b']:.0f} × {x['h']:.0f}",
                       raport("st"), raport("jos"), raport("dr"), v,

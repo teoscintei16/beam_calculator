@@ -125,32 +125,114 @@ class Proiect:
 
     @classmethod
     def din_dict(cls, d: dict) -> "Proiect":
-        if d.get("format") != FORMAT:
+        if not isinstance(d, dict) or d.get("format") != FORMAT:
             raise ValueError("Fișierul nu este un proiect de grinzi.")
         if int(d.get("versiune", 0)) > VERSIUNE:
             raise ValueError(f"Proiectul are versiunea {d['versiune']}; programul citește până la {VERSIUNE}.")
-        grinzi = []
-        for g in d.get("grinzi", []):
-            g = dict(g)
-            deschideri = [DeschidereProiect(**_campuri(DeschidereProiect, x)) for x in g.pop("deschideri", [])]
-            for x in deschideri:
-                x.intrari = _completeaza(intrari_implicite(), x.intrari)
-            grinzi.append(GrindaProiect(**_campuri(GrindaProiect, g), deschideri=deschideri))
-        rest = {k: v for k, v in d.items() if k not in ("format", "versiune", "grinzi")}
-        return cls(**_campuri(cls, rest), grinzi=grinzi)
+        try:
+            grinzi = []
+            for g in d.get("grinzi", []):
+                g = dict(g)
+                deschideri = [DeschidereProiect(**_campuri(DeschidereProiect, x)) for x in g.pop("deschideri", [])]
+                for x in deschideri:
+                    x.intrari = _completeaza(intrari_implicite(), x.intrari)
+                gp = GrindaProiect(**_campuri(GrindaProiect, g), deschideri=deschideri)
+                gp.materiale = {**MATERIALE_IMPLICITE, **(gp.materiale or {})}  # fișiere mai vechi / editate
+                grinzi.append(gp)
+            rest = {k: v for k, v in d.items() if k not in ("format", "versiune", "grinzi")}
+            p = cls(**_campuri(cls, rest), grinzi=grinzi)
+        except (TypeError, AttributeError, KeyError) as e:
+            raise ValueError(f"Proiectul e deteriorat (structură neașteptată: {e}).") from e
+        vazute = set()
+        for g in p.grinzi:  # id-uri duble (fișier editat de mână / copiat): fiecare grindă primește unul propriu
+            if not g.id or g.id in vazute:
+                g.id = uuid.uuid4().hex[:12]
+            vazute.add(g.id)
+        return p
 
-    def salveaza(self, cale: str | Path) -> Path:
+    def salveaza(self, cale: str | Path, copie: bool = True) -> Path:
+        """Scriere atomică; cu `copie`, versiunea anterioară a fișierului rămâne în `*.grinzi.bak`."""
         cale = Path(cale)
         if not cale.suffix:
             cale = cale.with_suffix(EXTENSIE)
         tmp = cale.with_name(cale.name + ".tmp")
         tmp.write_text(json.dumps(self.ca_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+        if copie and cale.exists():
+            try:
+                bak = cale.with_name(cale.name + ".bak")
+                bak.write_bytes(cale.read_bytes())
+            except OSError:
+                pass  # copia de siguranță nu oprește salvarea
         tmp.replace(cale)  # scriere atomică: un fișier vechi nu se strică dacă salvarea e întreruptă
         return cale
 
     @classmethod
     def incarca(cls, cale: str | Path) -> "Proiect":
         return cls.din_dict(json.loads(Path(cale).read_text(encoding="utf-8")))
+
+
+# ---------------------------------------------------------------- import / export de grinzi
+
+
+def cheie_grinda(g: GrindaProiect) -> tuple:
+    """Identitatea unei grinzi între proiecte: lanțul ETABS + etaj, sau (manual) titlul + etajul."""
+    return ("lant", g.lant_id, g.etaj) if g.lant_id else ("titlu", g.titlu.strip().lower(), g.etaj)
+
+
+def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
+                   dubluri: str = "redenumeste") -> tuple[list[GrindaProiect], list[str], list[str]]:
+    """Copiază grinzile din `sursa` (toate sau `ids`) în `dest`, cu id-uri noi.
+
+    `dubluri`: ce se face cu o grindă care există deja în `dest` (același lanț + etaj, sau același titlu +
+    etaj): "redenumeste" (se adaugă cu titlul „… (2)”), "sari", "inlocuieste".
+    Întoarce (grinzile adăugate, titlurile sărite, avertizările)."""
+    alese = [g for g in sursa.grinzi if ids is None or g.id in ids]
+    avert = []
+    if not dest.model_etabs and not dest.grinzi:
+        dest.model_etabs = sursa.model_etabs  # proiect gol: preia modelul grinzilor
+    if sursa.model_etabs and dest.model_etabs and Path(sursa.model_etabs).name.lower() != Path(dest.model_etabs).name.lower():
+        avert.append(f"Grinzile vin din modelul {Path(sursa.model_etabs).name}, proiectul e pe "
+                     f"{Path(dest.model_etabs).name}: recitirea din ETABS poate să nu le mai găsească.")
+    for nume, a, b in (("combinația seismică", sursa.combinatie_seismica, dest.combinatie_seismica),
+                       ("combinația gravitațională", sursa.combinatie_gravitationala, dest.combinatie_gravitationala)):
+        if a and b and a != b:
+            avert.append(f"Proiectele au altă {nume} ({a} / {b}): eforturile grinzilor importate rămân cele citite "
+                         "cu combinația lor până la o recitire.")
+    adaugate, sarite = [], []
+    for g in alese:
+        nou = deepcopy(g)
+        nou.id = uuid.uuid4().hex[:12]
+        existente = [x for x in dest.grinzi if cheie_grinda(x) == cheie_grinda(g)]
+        if existente:
+            if dubluri == "sari":
+                sarite.append(g.titlu)
+                continue
+            if dubluri == "inlocuieste":
+                i = dest.grinzi.index(existente[0])
+                nou.id = existente[0].id
+                dest.grinzi[i] = nou
+                adaugate.append(nou)
+                continue
+            titluri = {x.titlu for x in dest.grinzi}
+            k = 2
+            while f"{g.titlu} ({k})" in titluri:
+                k += 1
+            nou.titlu = f"{g.titlu} ({k})"
+            if g.lant_id:  # copia nu mai e legată de lanț (altfel două grinzi ar avea același lanț)
+                nou.lant_id = ""
+                nou.sursa = "manual" if g.sursa == "etabs" else g.sursa
+                nou.avertizari = list(nou.avertizari) + [
+                    f"Copie importată a grinzii {g.titlu}: nu se mai recitește din ETABS."]
+        dest.grinzi.append(nou)
+        adaugate.append(nou)
+    return adaugate, sarite, avert
+
+
+def proiect_cu_grinzi(sursa: Proiect, ids: list[str]) -> Proiect:
+    """Un proiect nou cu aceleași setări (model, combinații, reguli, antet) și doar grinzile alese."""
+    p = deepcopy(sursa)
+    p.grinzi = [g for g in p.grinzi if g.id in ids]
+    return p
 
 
 def _campuri(cls, d: dict) -> dict:
@@ -217,6 +299,26 @@ def configuratie(intrari: dict, cheie: str) -> _arm.Configuratie:
     """Armarea secțiunii `cheie` (jos / st / dr): detaliul pe rânduri, dacă există, altfel n1Ø1 + n2Ø2."""
     detaliu = (intrari.get("armare_detaliu") or {}).get(cheie)
     return _arm.din_json(detaliu) if detaliu else _arm.din_lista(intrari["armare"][cheie])
+
+
+RANDURI_MAXIM = 2  # regulă hard a programului (vezi propunere.Reguli.randuri_maxim)
+NUME_SECTIUNI = {"st": "reazem stânga", "jos": "câmp (jos)", "dr": "reazem dreapta"}
+
+
+def abateri_reguli(intrari: dict) -> list[str]:
+    """Armătura introdusă (manual, din ETABS sau dintr-un proiect vechi) față de regulile hard ale programului:
+    cel mult 2 rânduri, rândul 2 fără mai multe bare decât rândul 1. Avertizări, nu erori: calculul rămâne valid."""
+    out = []
+    for k in SECTIUNI:
+        try:
+            cfg = configuratie(intrari, k)
+        except (TypeError, ValueError, IndexError):
+            continue
+        if len(cfg) > RANDURI_MAXIM:
+            out.append(f"{NUME_SECTIUNI[k]}: {len(cfg)} rânduri de bare – regula programului: cel mult {RANDURI_MAXIM}.")
+        if cfg and any(_arm.bare_rand(r) > _arm.bare_rand(cfg[0]) for r in cfg[1:]):
+            out.append(f"{NUME_SECTIUNI[k]}: un rând interior are mai multe bare decât rândul 1 ({_arm.text(cfg)}).")
+    return out
 
 
 def seteaza_configuratie(intrari: dict, cheie: str, cfg: _arm.Configuratie) -> None:

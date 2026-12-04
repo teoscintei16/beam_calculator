@@ -18,6 +18,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath,
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView
 
 from .. import armare as arm
+from ..formatare import raport as fmt_raport
 from ..date_intrare import E_IMPLICIT
 from ..proiect import SECTIUNI, DeschidereProiect, GrindaProiect, configuratie
 
@@ -70,6 +71,15 @@ def _reazem_mm(r: dict) -> tuple[float, float]:
 def text_armare(a) -> str:
     """„3Ø20”, „2Ø22 + 2Ø16”, „3Ø20 / 2Ø16” (rândurile, de la margine spre interior)."""
     return arm.text(a if not a or isinstance(a[0], tuple) else arm.din_lista(a))
+
+
+def raport_sectiune(rezultat: dict | None, cheie: str) -> tuple[str, str] | None:
+    """(„1.05 ✔”, culoarea) pentru M_Rd / M_Ed din ultimul calcul al secțiunii, sau None (necalculată)."""
+    s = ((rezultat or {}).get("sectiuni") or {}).get(cheie) or {}
+    if s.get("raport") is None:
+        return None
+    ok = bool(s.get("ok"))
+    return f"{fmt_raport(s['raport'])} {'✔' if ok else '✘'}", ("ok" if ok else "eroare")
 
 
 def text_etrieri(etrieri) -> str:
@@ -212,7 +222,13 @@ def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale:
     D.text(f"st: {text_armare(g.arm['st'])}", f_st + 60, -170, "armatura", TEXT, "stanga", True)
     D.text(f"dr: {text_armare(g.arm['dr'])}", f_dr - 60, -170, "armatura", TEXT, "dreapta", True)
     D.text(f"jos: {text_armare(g.arm['jos'])}", (f_st + f_dr) / 2, g.h + 430, "armatura", TEXT, "centru", True)
-    D.text(f"etrieri: {text_etrieri(g.etrieri)}", (f_st + f_dr) / 2, g.h + 590, "etrier", TEXT_MIC, "centru")
+    D.text(f"etrieri: {text_etrieri(g.etrieri)}", (f_st + f_dr) / 2, g.h + 690, "etrier", TEXT_MIC, "centru")
+    # M_Rd / M_Ed lângă armătură (din ultimul calcul)
+    for cheie, x, y, ancora in (("st", f_st + 60, -320, "stanga"), ("dr", f_dr - 60, -320, "dreapta"),
+                                ("jos", (f_st + f_dr) / 2, g.h + 545, "centru")):
+        r = raport_sectiune(rezultat, cheie)
+        if r:
+            D.text(f"M_Rd / M_Ed = {r[0]}", x, y, r[1], TEXT_MIC, ancora, True)
 
     # cote
     y_cota = g.h + JOS_REAZEM + 200
@@ -291,7 +307,7 @@ def _sectiune(D: _Desen, g: _G, cx: float, y0: float, S: float, titlu: str, sus,
     D.text(f"jos: {text_armare(jos)}", cx, rand + 140, "armatura", TEXT_MIC, "centru")
     if rez and rez.get("raport") is not None:
         ok = bool(rez.get("ok"))
-        D.text(f"M_Rd / M_Ed ({cheie}) = {rez['raport']:.2f}  {'✔' if ok else '✘'}", cx, rand + 300,
+        D.text(f"M_Rd / M_Ed ({cheie}) = {fmt_raport(rez['raport'])}  {'✔' if ok else '✘'}", cx, rand + 300,
                "ok" if ok else "eroare", TEXT_MIC, "centru", True)
 
 
@@ -332,6 +348,9 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
         D.text(nume, (f_st + f_dr) / 2, -SUS_REAZEM - 110 * k, "cota", TEXT, "centru", True)
         D.text(f"jos: {text_armare(x_.arm['jos'])}", (f_st + f_dr) / 2, x_.h + 170 * k, "armatura", TEXT_MIC,
                "centru")
+        r = raport_sectiune(d.rezultat, "jos")
+        if r:
+            D.text(f"M_Rd / M_Ed = {r[0]}", (f_st + f_dr) / 2, x_.h + 300 * k, r[1], TEXT_MIC, "centru", True)
         D.cota(x0, x0 + x_.L, h_max + JOS_REAZEM + 250, f"{x_.L / 1000:.3f} m")
     # barele de pe reazeme: capetele lanțului și perechile de deschideri vecine
     n = len(geo)
@@ -346,20 +365,40 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
             for rand, r in enumerate(a, start=1):
                 y = st.y_sus(rand, a)
                 D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura", max(arm.diametru_max_rand(r), 14))
-            D.text(text_armare(a), (f_st + f_dr) / 2, -170 * k, "armatura", TEXT_MIC, "centru", True)
+            cx = (f_st + f_dr) / 2
+            D.text(text_armare(a), cx, -170 * k, "armatura", TEXT_MIC, "centru", True)
+            # reazem comun: M_Rd / M_Ed pentru fiecare deschidere (stânga | dreapta)
+            r_st = raport_sectiune(g.deschideri[i - 1].rezultat, "dr")
+            r_dr = raport_sectiune(g.deschideri[i].rezultat, "st")
+            if r_st or r_dr:
+                y = -310 * k
+                D.text("|", cx, y, "cota", TEXT_MIC, "centru")
+                if r_st:
+                    D.text(f"D{g.deschideri[i - 1].index}: {r_st[0]}", cx - 40 * k, y, r_st[1], TEXT_MIC, "dreapta", True)
+                if r_dr:
+                    D.text(f"D{g.deschideri[i].index}: {r_dr[0]}", cx + 40 * k, y, r_dr[1], TEXT_MIC, "stanga", True)
             continue
         if st is not None:
             _bare_sus(D, st, "dr", f_st, st.dr_in + st.dr_out - 60, -1, st.L0 / 3)
             D.text(text_armare(st.arm["dr"]), f_st - 40, -170 * k, "armatura", TEXT_MIC, "dreapta", True)
+            r = raport_sectiune(g.deschideri[i - 1].rezultat, "dr")
+            if r:
+                D.text(f"D{g.deschideri[i - 1].index}: {r[0]}", f_st - 40, -310 * k, r[1], TEXT_MIC, "dreapta", True)
         if dr is not None:
             _bare_sus(D, dr, "st", f_dr, dr.st_in + dr.st_out - 60, +1, dr.L0 / 3)
             D.text(text_armare(dr.arm["st"]), f_dr + 40, -170 * k, "armatura", TEXT_MIC, "stanga", True)
+            r = raport_sectiune(g.deschideri[i].rezultat, "st")
+            if r:
+                D.text(f"D{g.deschideri[i].index}: {r[0]}", f_dr + 40, -310 * k, r[1], TEXT_MIC, "stanga", True)
     stanga = xs[0] - geo[0].st_out
+    if any(d.rezultat for d in g.deschideri):
+        D.text("Deasupra reazemelor și sub câmpuri: M_Rd / M_Ed din ultimul calcul, pe deschideri.",
+               stanga, -SUS_REAZEM - 250 * k, "cota", TEXT_MIC * 0.9)
     total = xs[-1] + geo[-1].L - xs[0]
     y_total = h_max + JOS_REAZEM + 250 + 310 * k
     D.cota(xs[0], xs[-1] + geo[-1].L, y_total, f"L total = {total / 1000:.3f} m")
     if titlu:
-        D.text(titlu, stanga, -SUS_REAZEM - 420 * k, "cota", TEXT * 1.4, "stanga", True)
+        D.text(titlu, stanga, -SUS_REAZEM - 450 * k, "cota", TEXT * 1.4, "stanga", True)
     D.text(NOTA, stanga, y_total + 340 * k, "cota", TEXT_MIC * 0.9)
 
 

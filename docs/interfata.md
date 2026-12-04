@@ -27,7 +27,20 @@
    - **Ansamblu**: desenul armării întregii grinzi (deschiderile la abscisa lor, pereții traversați vizibili, barele de sus continue peste reazemele interioare) și tabelul cu rapoartele $M_{Rd}/M_{Ed}$, $V_{Rd,s}/V_{etr}$ pe deschideri;
    - **D1 · B28**, **D2 · B48**, … – un sub-tab pe deschidere: formularul (geometrie, eforturi pe I / câmp / J cu stațiile, armare, etrieri) și, în dreapta, **Schița armării** și **Rezultate**. **Calculează deschiderea (F5)**.
 5. Valorile citite din ETABS au fundal albastru și sursa în tooltip; dacă modifici o valoare, marcajul dispare. Orice modificare invalidează rezultatul deschiderii (simbolul revine la ○).
-6. **Salvează** (Ctrl+S) – proiectul într-un fișier `*.grinzi`, vezi [proiect.md](proiect.md).
+6. **Salvează** (Ctrl+S) – proiectul într-un fișier `*.grinzi`, vezi [proiect.md](proiect.md). Versiunea anterioară
+   rămâne în `*.grinzi.bak`; dacă un proiect nu se poate citi, mesajul spune că există copia.
+
+**Fișier → Proiecte recente**: ultimele 8 proiecte deschise sau salvate; un fișier care nu mai există se scoate din
+listă când îl alegi.
+
+**Fișier → Importă grinzi din alt proiect…** (Ctrl+I): alegi proiectul și bifezi grinzile; se copiază cu materialele,
+eforturile, armarea, etrierii și avertizările lor, cu id-uri noi, iar rezultatele se recalculează. O grindă care
+există deja (același lanț ETABS + etaj, sau același titlu + etaj la cele manuale) se adaugă ca copie redenumită
+„B28 (2)” (dezlegată de lanț: nu se mai recitește din ETABS), se sare sau o înlocuiește pe cea existentă. Avertizare
+dacă proiectul sursă e pe alt model ETABS sau pe alte combinații.
+
+**Fișier → Exportă grinzi ca proiect nou…**: grinzile bifate (implicit cea curentă) într-un `*.grinzi` nou, cu
+modelul, combinațiile, regulile de armare și datele pentru raport ale proiectului deschis.
 
 Fără ETABS: **Grindă → Grindă nouă, introdusă manual…** (Ctrl+M) – titlu, etaj, număr de deschideri, lungime.
 
@@ -37,6 +50,11 @@ Fără ETABS: **Grindă → Grindă nouă, introdusă manual…** (Ctrl+M) – t
 
 - elevația deschiderii: reazemele (stâlp, perete, grindă; asimetrice – spre deschidere și dincolo de nod), betonul, barele de jos ancorate în reazeme, barele de pe reazeme pe $L_0/3$ în deschidere, etrierii la pasul introdus;
 - secțiunile 1-1, 2-2, 3-3 la scara 2, cu barele pe rânduri și rezultatul verificării pe fiecare secțiune;
+- **$M_{Rd}/M_{Ed}$ lângă armătură**, din ultimul calcul (verde ✔ / roșu ✘): în elevația deschiderii deasupra
+  etichetelor „st” / „dr” și sub „jos”; în ansamblu, deasupra fiecărui reazem și sub fiecare câmp. Pe un reazem
+  comun a două deschideri apar ambele valori, „D1: 1.05 ✔ | D2: 0.98 ✘” (stânga | dreapta), pe reazemele separate
+  fiecare lângă armătura ei. O deschidere necalculată sau modificată după calcul nu are raport;
+- rapoartele se rotunjesc **în jos** peste tot (schiță, tabel, raport, CLI): 0.998 apare 0.99, nu „1.00 ✘”;
 - cote: lumina desenată $L_0$ și $L$ ax la ax;
 - **Exportă schița…** (Ctrl+E): PDF (A3 landscape, 300 dpi), PNG sau SVG, pe fundal alb indiferent de temă. Exportă ansamblul sau deschiderea afișată.
 
@@ -80,6 +98,7 @@ Aceleași operații, fără interfață: [cli.md](cli.md) (`propune`, `raport`, 
 | | |
 |---|---|
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | proiect nou / deschide / salvează / salvează ca |
+| Ctrl+I | importă grinzi din alt proiect |
 | Ctrl+M | grindă nouă introdusă manual |
 | F5 / Shift+F5 | calculează deschiderea afișată (sau toată grinda, din Ansamblu) / toate grinzile |
 | Ctrl+E | exportă schița |
@@ -93,7 +112,18 @@ Aceleași operații, fără interfață: [cli.md](cli.md) (`propune`, `raport`, 
 
 În proiect: tot ce ține de grinzi (vezi [proiect.md](proiect.md)), plus combinațiile, barele ignorate, limita peretelui și regulile de lanț.
 
-Prin `QSettings` (registrul Windows, `beam_calculator/Grinzi`): tema, combinațiile alese, barele ignorate implicite, materialele ultimei grinzi (implicite pentru grinzile noi), limita peretelui traversat, regulile de grinzi continue pe fișierul modelului, ultimul director de proiect și poziția ferestrei.
+Prin `QSettings` (registrul Windows, `beam_calculator/Grinzi`): tema, combinațiile alese, barele ignorate implicite, materialele ultimei grinzi (implicite pentru grinzile noi), limita peretelui traversat, regulile de grinzi continue pe fișierul modelului, regulile de armare și datele pentru raport implicite, proiectele recente, ultimul director de proiect și poziția ferestrei.
+
+Materialele implicite se iau automat din grinda afișată la salvare și la închidere; **Setări → Materialele grinzii
+curente devin implicite** le fixează explicit.
+
+**Setări → Exportă / Importă / Resetează setările programului…** (`gui/setari_program.py`): un fișier JSON
+(`"format": "beam_calculator.setari"`) cu tot ce e mai sus, fără poziția ferestrei, directorul și proiectele recente
+(țin de calculator). La import fiecare valoare se verifică (regulile de armare cu tipul și limitele lor, clasa
+betonului, tema); cele greșite se sar și se listează. Regulile de lanț sunt pe calea fișierului modelului, deci
+folosesc doar pe un calculator unde modelul e în același loc. Tema se aplică imediat; regulile, materialele și antetul
+se aplică proiectelor și grinzilor noi (proiectul deschis își păstrează valorile). Resetarea cere confirmare și nu
+atinge proiectele salvate.
 
 ## Module
 
@@ -106,6 +136,8 @@ Prin `QSettings` (registrul Windows, `beam_calculator/Grinzi`): tema, combinați
 | `armare_schita.py` | desenele armării (deschidere, ansamblu), vederea cu zoom și exportul PNG / SVG / PDF |
 | `rezultate.py` | sumarul HTML al calculului |
 | `dialoguri.py` | barele ignorate, grinda manuală |
+| `dialog_import.py` | alegerea grinzilor de importat / exportat |
+| `setari_program.py` | exportul, importul și resetarea setărilor (QSettings), proiectele recente |
 | `dialog_propunere.py`, `dialog_reguli.py` | propunerea de armare și editorul regulilor (construit din metadatele `Reguli`) |
 | `dialog_raport.py` | raportul de calcul (QtWebEngine), exportul PDF / HTML |
 | `tema.py` | temele deschisă / închisă (paletă, foaie de stil, culorile desenelor) |

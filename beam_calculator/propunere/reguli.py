@@ -56,9 +56,7 @@ PROFILE_IMPLICITE = [
            "Φ ≤ 22; rânduri mixte (2 diametre apropiate, simetric) doar dacă evită un diametru mai mare, "
            "mai multe bare sau un rând în plus"),
     Profil("2 – relaxare pe rândul 2", 2, 22.0, "", 3, 0, True, "3 bare în rândul 2, dacă geometria permite"),
-    Profil("3 – trei rânduri", 3, 22.0, "", 3, 2, True,
-           "rezervă: 3 rânduri (max 2 bare în rândul 3), doar dacă profilele 0–2 nu dau soluții", rezerva=True),
-    Profil("4 – diametre mari", 3, 25.0, "", 3, 2, True,
+    Profil("3 – diametre mari", 2, 25.0, "", 3, 0, True,
            "rezervă: Φ25 – excepțional, doar dacă Φ ≤ 22 nu ajunge", rezerva=True),
 ]
 
@@ -109,8 +107,11 @@ class Reguli:
                                       "Bare preferate în rândul 1, după lățime", "Rânduri",
                                       "Perechi [b maxim în mm, număr maxim de bare]: profilele cu „auto” limitează rândul 1 "
                                       "(„preferabil max 3 sau 4 bare, în funcție de lățime”).", tip="tabel_latime")
+    randuri_maxim: int = _p(2, "Număr maxim de rânduri", "Rânduri",
+                            "Regulă hard, peste profile: niciodată 3 rânduri (decizie 04.12.2026). Pune 3 doar dacă "
+                            "vrei să permiți un profil cu 3 rânduri.", min=1, max=3)
     rand_superior_max_bare_rand1: bool = _p(True, "Rândurile 2 și 3 nu au mai multe bare decât rândul 1", "Rânduri",
-                                            "Barele rândurilor interioare stau sub barele rândului 1.")
+                                            "Regulă hard: barele rândurilor interioare stau sub barele rândului 1.")
     rand_superior_diametru_max_rand1: bool = _p(True, "Rândurile 2 și 3 au Φ ≤ Φ max din rândul 1", "Rânduri")
 
     # --- rânduri mixte
@@ -292,10 +293,12 @@ class Reguli:
         r = cls()
         if not d:
             return r
+        if not isinstance(d, dict):
+            raise ValueError("regulile trebuie să fie un obiect JSON")
         for f in fields(cls):
             if f.name not in d:
                 continue
-            v = d[f.name]
+            v = _verifica_tip(f, getattr(r, f.name), d[f.name])
             if f.name == "profile":
                 nume = {x.name for x in fields(Profil)}
                 v = [Profil(**{k: w for k, w in p.items() if k in nume}) for p in v]
@@ -314,6 +317,34 @@ class Reguli:
         if d.get("format") not in (None, "beam_calculator.reguli_armare"):
             raise ValueError("Fișierul nu conține reguli de armare.")
         return cls.din_dict(d)
+
+
+def _verifica_tip(f, implicit, v):
+    """Valoarea din fișier, de același tip cu cea implicită și în limitele câmpului; altfel ValueError
+    (o valoare greșită ar strica motorul abia la propunere, departe de cauză)."""
+    m = f.metadata or {}
+    if isinstance(implicit, bool):
+        if not isinstance(v, bool):
+            raise ValueError(f"{f.name}: aștept true / false, nu {v!r}")
+        return v
+    if isinstance(implicit, (int, float)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"{f.name}: aștept un număr, nu {v!r}")
+        if isinstance(implicit, int) and float(v) != int(v):
+            raise ValueError(f"{f.name}: aștept un număr întreg, nu {v!r}")
+        if ("min" in m and v < m["min"]) or ("max" in m and v > m["max"]):
+            raise ValueError(f"{f.name} = {v} în afara limitelor [{m.get('min', '–')}, {m.get('max', '–')}]")
+        return type(implicit)(v)
+    if isinstance(implicit, str):
+        if not isinstance(v, str):
+            raise ValueError(f"{f.name}: aștept un text, nu {v!r}")
+        if m.get("variante") and v not in m["variante"]:
+            raise ValueError(f"{f.name} = {v!r}; variante: {', '.join(m['variante'])}")
+        return v
+    if isinstance(implicit, list):
+        if not isinstance(v, list) or (f.name in ("profile",) or f.name.startswith("criterii_")) and                 not all(isinstance(x, dict) for x in v):
+            raise ValueError(f"{f.name}: aștept o listă")
+    return v
 
 
 def campuri_editabile() -> list:

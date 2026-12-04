@@ -14,7 +14,7 @@ soluția pe zone, alternativele, profilele încercate și verificarea fiecărei 
 
 | Modul | Rol |
 |---|---|
-| `reguli.py` | `Reguli` (toți parametrii, cu etichetă / grup / ajutor / limite pentru editor), `Profil`, `Criteriu`; JSON |
+| `reguli.py` | `Reguli` (toți parametrii, cu etichetă / grup / ajutor / limite pentru editor), `Profil`, `Criteriu`; JSON, verificat la citire (tipul și limitele fiecărui câmp: o valoare greșită dă eroare clară, nu o cădere a motorului) |
 | `candidati.py` | configurațiile admise de un profil pentru o lățime: rânduri uniforme și mixte, spațiul liber dintre bare |
 | `zone.py` | `Sectiune`, `Parte`, `Zona`, `Entitate`; `evalueaza(entitate, configurație)` → `Varianta` (As, MEd, MRd) |
 | `criterii.py` | metricile unei soluții și comparatorul lexicografic (aceleași funcții pentru o zonă și pentru grindă) |
@@ -42,8 +42,9 @@ fiecare rând cu una sau două grupe (prima la colțuri). Exemple: `3Ø20`, `2Ø
    la fiecare pas se păstrează cele mai bune *W* soluții parțiale după comparatorul global. La o grindă simplă
    căutarea e exhaustivă. La final: verificarea redistribuirii, sortarea, alternativele.
 4. **Comparația profilelor** (implicit): soluțiile tuturor profilelor obișnuite se compară între ele (la egalitate
-   câștigă profilul mai strict), ca 3Φ22 să poată bate 5Φ18. Profilele marcate **rezervă** (3 rânduri, Φ25) se
-   încearcă doar dacă cele obișnuite nu dau nimic. Opțional, ca în documente: oprire la primul profil cu soluții.
+   câștigă profilul mai strict), ca 3Φ22 să poată bate 5Φ18. Profilul marcat **rezervă** (Φ25) se
+   încearcă doar dacă cele obișnuite nu dau nimic. **Niciodată 3 rânduri** (`randuri_maxim` = 2, peste profile) și
+   rândul 2 nu are mai multe bare decât rândul 1 (`rand_superior_max_bare_rand1`). Opțional, ca în documente: oprire la primul profil cu soluții.
    Fără soluții: „insuficient”, cu motivul pe fiecare profil (ex. „MEd = 520 kNm > cel mai mare MRd posibil = 475 kNm”).
 5. **Etrierii** (`etrieri.py`), pe fiecare soluție: vezi mai jos. Dacă soluția cea mai bună nu are etrieri posibili,
    se alege prima alternativă care are.

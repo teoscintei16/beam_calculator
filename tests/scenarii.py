@@ -76,7 +76,7 @@ def scenarii_fixe() -> list[Scenariu]:
         S("doar câmp", _grinda([(0, 150, 0)]), asteptat="ok"),
         S("doar reazeme", _grinda([(200, 0, 180)]), asteptat="ok"),
         S("moment pozitiv mare pe reazeme (seism)", _grinda([(250, 60, 260)], Mmax_capete=[(180, 190)]), asteptat="ok"),
-        S("foarte mare → profil 3/4", _grinda([(500, 300, 510)]), asteptat="ok"),
+        S("foarte mare → profil de rezervă", _grinda([(420, 250, 430)]), asteptat="ok"),
         S("insuficientă", _grinda([(500, 300, 500)], b=250, h=400), asteptat="insuficient"),
         # 3Φ14 (minimul) nu încape în 200 mm cu 5 cm între bare: insuficientă cu regulile implicite
         S("îngustă b = 200", _grinda([(60, 50, 70)], b=200, h=450), asteptat="insuficient"),
@@ -278,12 +278,14 @@ def _reguli_hard(p, s, r: Reguli, prof: Profil) -> list[str]:
         if not cfg:
             out.append(f"{et}: fără bare")
             continue
-        if len(cfg) > prof.max_randuri:
+        if len(cfg) > min(prof.max_randuri, r.randuri_maxim):
             out.append(f"{et}: prea multe rânduri")
         if arm.bare_rand(cfg[0]) < r.min_bare_rand1:
             out.append(f"{et}: prea puține bare în rândul 1")
         if any(arm.bare_rand(x) < r.min_bare_rand_superior for x in cfg[1:]):
             out.append(f"{et}: prea puține bare într-un rând superior")
+        if r.rand_superior_max_bare_rand1 and any(arm.bare_rand(x) > arm.bare_rand(cfg[0]) for x in cfg[1:]):
+            out.append(f"{et}: rândul 2 are mai multe bare decât rândul 1")
         if arm.diametru_max(cfg) > prof.max_diametru + 1e-9 or min(arm.diametre(cfg)) < r.diametru_minim - 1e-9:
             out.append(f"{et}: diametru în afara limitelor")
         if not set(arm.diametre(cfg)) <= {float(x) for x in r.diametre}:

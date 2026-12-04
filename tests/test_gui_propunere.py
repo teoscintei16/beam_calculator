@@ -84,7 +84,7 @@ def test_dialogul_pentru_sectiune_insuficienta(app):
     dlg = DialogPropunere(grinda(1, [(500, 300, 500)], b=250, h=400), Reguli())
     assert not dlg.btn_aplica.isEnabled() and dlg.solutie() is None
     assert "insuficient" in dlg.lbl_stare.text()
-    assert "Profil 4" in dlg.detalii.toPlainText()
+    assert "Profil 3" in dlg.detalii.toPlainText()
 
 
 def test_aplicarea_pe_grinda_din_proiect(fereastra):

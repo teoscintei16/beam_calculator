@@ -131,6 +131,17 @@ def r_profil(p):
     return p.reguli.profile[p.solutie.profil]
 
 
+def test_niciodata_trei_randuri_si_randul_2_sub_randul_1():
+    from beam_calculator.propunere.reguli import Profil
+    r = Reguli()
+    p = Profil("trei", 3, 25.0, "", 3, 2, True)
+    toate = candidati.genereaza(p, r, 400, 10)
+    assert toate and all(len(c) <= 2 for c in toate)  # randuri_maxim = 2 bate profilul
+    assert all(arm.bare_rand(c[1]) <= arm.bare_rand(c[0]) for c in toate if len(c) > 1)
+    r.randuri_maxim = 3
+    assert any(len(c) == 3 for c in candidati.genereaza(p, r, 400, 10))
+
+
 def test_comparare_intre_profile_3fi22_bate_5fi18():
     """Cu profilele comparate (implicit), o armare cu bare mai puține și mai groase din profilul 1 bate
     armarea cu multe bare subțiri din profilul 0."""
@@ -143,17 +154,18 @@ def test_comparare_intre_profile_3fi22_bate_5fi18():
 
 
 def test_profilele_se_relaxeaza_si_diagnosticul_explica_de_ce():
-    p = propune(grinda(1, [(500, 300, 510)]))
-    assert p.ok and p.solutie.profil == 4  # rezervă: Φ25 pe 3 rânduri
+    p = propune(grinda(1, [(420, 250, 430)]))
+    assert p.ok and p.solutie.profil == 3  # rezervă: Φ25
     assert r_profil(p).rezerva and any("profilul de rezervă" in m for m in p.mesaje)
-    assert len(p.diagnostic) == 4 and "MEd = 500.0 kNm > cel mai mare MRd posibil" in p.diagnostic[0]
+    assert all(len(v.cfg) <= 2 for v in p.solutie.variante.values())
+    assert len(p.diagnostic) == 3 and "MEd = 420.0 kNm > cel mai mare MRd posibil" in p.diagnostic[0]
     assert all(x["ok"] for x in p.verificare)
 
 
 def test_sectiune_insuficienta():
     p = propune(grinda(1, [(500, 300, 500)], b=250, h=400))
     assert p.status == "insuficient" and p.solutie is None
-    assert len(p.diagnostic) == 5
+    assert len(p.diagnostic) == 4
 
 
 def test_date_lipsa():
@@ -373,7 +385,7 @@ def test_etrierii_pasul_maxim_dupa_dc():
 
 
 def test_etrieri_imposibili_aleg_alta_solutie_sau_semnaleaza():
-    g = grinda(1, [(300, 200, 320)], b=250, h=450, L=2.0)
+    g = grinda(1, [(280, 200, 290)], b=250, h=450, L=2.0)
     for d in g.deschideri:
         d.intrari["eforturi"]["I"]["V_G"] = 400.0
         d.intrari["eforturi"]["J"]["V_G"] = -400.0

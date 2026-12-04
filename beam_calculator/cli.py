@@ -27,7 +27,9 @@ from dataclasses import fields
 from pathlib import Path
 
 from . import armare as arm
+from .formatare import raport as fmt_raport
 from .proiect import (
+    abateri_reguli,
     CAPETE,
     EFORTURI,
     SECTIUNI,
@@ -151,7 +153,7 @@ def calculeaza_grinda(g: GrindaProiect) -> list[dict]:
         d.rezultat = rezumat(r)
         out.append({**x, **d.rezultat,
                      "armare": {k: arm.text(configuratie(d.intrari, k)) for k in SECTIUNI},
-                     "avertizari": list((d.etabs or {}).get("avertizari", []))})
+                     "avertizari": list((d.etabs or {}).get("avertizari", [])) + abateri_reguli(d.intrari)})
     return out
 
 
@@ -167,7 +169,7 @@ def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
         for k in SECTIUNI:
             s = r["sectiuni"][k]
             L.append(f"    {nume[k]:10} {r['armare'][k]:22} MEd {s['M_Ed']:8.1f}  MRd {s['M_Rd']:8.1f}  "
-                     f"MRd/MEd {s['raport']:5.2f}  ρ {s['rho']:.4f} (min {s['rho_min']:.4f})  {'ok' if s['ok'] else 'NU'}")
+                     f"MRd/MEd {fmt_raport(s['raport'], 2, 5)}  ρ {s['rho']:.4f} (min {s['rho_min']:.4f})  {'ok' if s['ok'] else 'NU'}")
         L.append(f"    etrieri: Vetr {r['V_etr']:.1f} kN, VRd,s {r['V_Rd_s']:.1f} kN  {'ok' if r['ok_etrieri'] else 'NU'}"
                  + ("; bare înclinate necesare" if r["inclinate"] else "") + ("; cuplare" if r["cuplare"] else "")
                  + ("" if r["ok_completare"] else "; câmp ≤ 50 % din reazeme (7.3)"))
@@ -231,6 +233,38 @@ def cmd_proiect_antet(a) -> tuple[dict, str]:
     if a.valori:
         _salveaza(pr, a.fisier)
     return dict(pr.antet), "\n".join(f"  {chei[k]:20} {pr.antet.get(k, '—')}  ({k})" for k in chei)
+
+
+def cmd_proiect_importa(a) -> tuple[dict, str]:
+    from .proiect import importa_grinzi
+    pr = _incarca(a.fisier)
+    if Path(a.sursa).resolve() == Path(a.fisier).resolve():
+        raise EroareCli("Sursa e chiar proiectul în care importi.")
+    sursa = _incarca(a.sursa)
+    ids = [g.id for g in _grinzi(sursa, a.grinzi)] if a.grinzi else None
+    adaugate, sarite, avert = importa_grinzi(pr, sursa, ids, a.dubluri)
+    if adaugate:
+        _salveaza(pr, a.fisier)
+    linii = [f"Importate {len(adaugate)} grinzi din {Path(a.sursa).name}: "
+             + (", ".join(f"{g.titlu}@{g.etaj}" if g.etaj else g.titlu for g in adaugate) or "—")]
+    if sarite:
+        linii.append("Sărite (există deja): " + ", ".join(sarite))
+    linii += [f"Atenție: {x}" for x in avert]
+    return ({"importate": [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj} for g in adaugate], "sarite": sarite,
+             "avertizari": avert}, "\n".join(linii))
+
+
+def cmd_proiect_exporta(a) -> tuple[dict, str]:
+    from .proiect import proiect_cu_grinzi
+    pr = _incarca(a.fisier)
+    tinta = Path(a.iesire)
+    if tinta.resolve() == Path(a.fisier).resolve():
+        raise EroareCli("Alege alt fișier decât proiectul sursă.")
+    if tinta.exists() and not a.suprascrie:
+        raise EroareCli(f"{tinta} există deja (folosește --suprascrie)")
+    nou = proiect_cu_grinzi(pr, [g.id for g in _grinzi(pr, a.grinzi)])
+    cale = _salveaza(nou, str(tinta))
+    return {"fisier": cale, "grinzi": len(nou.grinzi)}, f"Exportate {len(nou.grinzi)} grinzi în {cale}."
 
 
 def cmd_grinda_nou(a) -> tuple[dict, str]:
@@ -380,7 +414,10 @@ def reguli_pentru(a, pr: Proiect | None):
         except (OSError, ValueError, TypeError) as e:
             raise EroareCli(f"{a.reguli}: {e}") from e
     if pr is not None and pr.reguli_armare:
-        return Reguli.din_dict(pr.reguli_armare), "proiect"
+        try:
+            return Reguli.din_dict(pr.reguli_armare), "proiect"
+        except (ValueError, TypeError) as e:
+            raise EroareCli(f"regulile de armare ale proiectului nu sunt valide: {e}") from e
     return Reguli(), "implicite"
 
 
@@ -419,7 +456,7 @@ def cmd_propune(a) -> tuple[dict, str, int]:
     L.append(f"  profil {d['solutie']['profil']}")
     for z in d["solutie"]["zone"]:
         L.append(f"  {z['eticheta']:42} {z['armare']:22} As {z['As']:7.0f}  MEd {z['M_Ed']:8.1f}  "
-                 f"MRd {z['M_Rd']:8.1f}  {z['raport']:5.2f}")
+                 f"MRd {z['M_Rd']:8.1f}  {fmt_raport(z['raport'], 2, 5)}")
     for e in d["solutie"]["etrieri"]:
         L.append(f"  etrieri {e['eticheta']}: {e['text']} {'' if e['ok'] else '– NU AJUNG '}({e['motiv']})")
     for v in prop.verificare:
@@ -822,6 +859,18 @@ def parser() -> argparse.ArgumentParser:
                                            "sef_proiect, proiectat, verificat, data; valoare goală = șterge)")
     x.add_argument("fisier")
     x.add_argument("valori", nargs="*", metavar="cheie=valoare")
+    x = cmd(s, "importa", cmd_proiect_importa, "copiază grinzi din alt proiect (cu id-uri noi; rezultatele "
+                                               "se recalculează cu `calculeaza`)")
+    x.add_argument("fisier", help="proiectul în care se importă")
+    x.add_argument("sursa", help="proiectul din care se copiază")
+    x.add_argument("grinzi", nargs="*", help="grinzile sursei (număr, id, titlu, titlu@etaj); implicit toate")
+    x.add_argument("--dubluri", choices=("redenumeste", "sari", "inlocuieste"), default="redenumeste",
+                   help="grinzile care există deja (același lanț + etaj sau titlu + etaj); implicit redenumește")
+    x = cmd(s, "exporta", cmd_proiect_exporta, "salvează grinzi într-un proiect nou, cu aceleași setări")
+    x.add_argument("fisier")
+    x.add_argument("grinzi", nargs="*", help="implicit toate")
+    x.add_argument("-o", "--iesire", required=True, help="proiectul nou (*.grinzi)")
+    x.add_argument("--suprascrie", action="store_true")
 
     # grinda
     s = grupa("grinda", "grinzile proiectului (selectate după număr, id, titlu sau titlu@etaj)")

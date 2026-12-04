@@ -37,8 +37,19 @@ from PySide6.QtWidgets import (
 
 from ..etabs import lanturi
 from ..etabs.furnizor import SetariEtabs, citeste_model
-from ..proiect import EXTENSIE, MATERIALE_IMPLICITE, GrindaProiect, Proiect, deschideri_manuale
+from ..proiect import (
+    EXTENSIE,
+    MATERIALE_IMPLICITE,
+    GrindaProiect,
+    Proiect,
+    cheie_grinda,
+    deschideri_manuale,
+    importa_grinzi,
+    proiect_cu_grinzi,
+)
 from ..propunere import Reguli, aplica
+from . import setari_program as sp
+from .dialog_import import DialogAlegeGrinzi
 from .dialog_propunere import DialogPropunere
 from .dialog_reguli import DialogReguli
 from .dialoguri import DialogGrindaManuala, DialogIgnorate
@@ -48,6 +59,7 @@ from .tema import MODURI, tema
 
 ORGANIZATIE, APLICATIE = "beam_calculator", "Grinzi"
 FILTRU = f"Proiect grinzi (*{EXTENSIE});;Toate fișierele (*)"
+FILTRU_SETARI = "Setări Grinzi (*.json);;Toate fișierele (*)"
 
 
 class FereastraPrincipala(QMainWindow):
@@ -171,6 +183,11 @@ class FereastraPrincipala(QMainWindow):
         m = self.menuBar().addMenu("&Fișier")
         for a in (self.act_nou, self.act_deschide, self.act_salveaza, self.act_salveaza_ca):
             m.addAction(a)
+        self.meniu_recente = m.addMenu("Proiecte recente")
+        self._actualizeaza_recente()
+        m.addSeparator()
+        m.addAction("Importă grinzi din alt proiect…", QKeySequence("Ctrl+I"), lambda: self.importa_grinzi())
+        m.addAction("Exportă grinzi ca proiect nou…", lambda: self.exporta_grinzi())
         m.addSeparator()
         m.addAction("Exportă schița…", QKeySequence("Ctrl+E"), self._exporta_curent)
         m.addAction("Raport de calcul – grinda curentă…", QKeySequence("Ctrl+P"), lambda: self.raport())
@@ -194,6 +211,12 @@ class FereastraPrincipala(QMainWindow):
         s.addAction("Reguli de armare…", lambda: self.editeaza_reguli())
         s.addAction("Date pentru raport…", self.editeaza_antet)
         s.addAction("Recitește geometria din ETABS", lambda: self.incarca_schita(recitire=True))
+        s.addSeparator()
+        s.addAction("Materialele grinzii curente devin implicite", self.seteaza_materiale_implicite)
+        s.addSeparator()
+        s.addAction("Exportă setările programului…", lambda: self.exporta_setarile())
+        s.addAction("Importă setările programului…", lambda: self.importa_setarile())
+        s.addAction("Resetează setările programului…", lambda: self.reseteaza_setarile())
 
         v = self.menuBar().addMenu("&Vizualizare")
         meniu_tema = v.addMenu("Temă")
@@ -510,8 +533,9 @@ class FereastraPrincipala(QMainWindow):
         if self.proiect.reguli_armare:
             try:
                 return Reguli.din_dict(self.proiect.reguli_armare)
-            except (ValueError, TypeError, KeyError):
-                pass
+            except (ValueError, TypeError, KeyError) as e:
+                self.statusBar().showMessage(f"Regulile de armare ale proiectului nu sunt valide ({e}); "
+                                             "folosesc regulile implicite.")
         return self.reguli_implicite() or Reguli()
 
     def antet_implicit(self) -> dict:
@@ -636,6 +660,7 @@ class FereastraPrincipala(QMainWindow):
             QMessageBox.warning(self, "Salvare", f"Proiectul nu a putut fi salvat:\n\n{e}")
             return False
         self.setari.setValue("proiect/director", str(self.cale.parent))
+        self._adauga_recent(self.cale)
         self._memoreaza_materiale()
         self._seteaza_modificat(False)
         self.statusBar().showMessage(f"Proiect salvat: {self.cale}")
@@ -684,12 +709,14 @@ class FereastraPrincipala(QMainWindow):
                 return False
         try:
             p = Proiect.incarca(cale)
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            QMessageBox.warning(self, "Deschidere", f"Proiectul nu a putut fi citit:\n\n{e}")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            QMessageBox.warning(self, "Deschidere", f"Proiectul nu a putut fi citit:\n\n{e}"
+                                + self._sugestie_bak(cale))
             return False
         self._goleste_taburi()
         self.proiect, self.cale = p, Path(cale)
         self.setari.setValue("proiect/director", str(self.cale.parent))
+        self._adauga_recent(self.cale)
         self.lant.sb_perete.blockSignals(True)
         self.lant.sb_perete.setValue(p.perete_max)
         self.lant.sb_perete.blockSignals(False)
@@ -699,12 +726,8 @@ class FereastraPrincipala(QMainWindow):
         if self.model_lanturi is not None:
             self.model_lanturi.ignorate = list(p.ignorate)
             self.lant.seteaza_model(self.model_lanturi, self.lant.etaj, p.reguli or self._reguli_salvate())
-        for g in p.grinzi:  # rezultatele se refac din date (calculul e determinist)
-            tab = self.arata_grinda(g.id)
-            for i, d in enumerate(g.deschideri):
-                if d.rezultat is not None:
-                    tab.calculeaza_deschiderea(i, arata=False)
-            tab.taburi.setCurrentIndex(0)
+        for g in p.grinzi:
+            self._deschide_cu_rezultate(g)
         self._actualizeaza_arbore()
         self.taburi.setCurrentIndex(1 if p.grinzi else 0)
         self._seteaza_modificat(False)
@@ -715,10 +738,204 @@ class FereastraPrincipala(QMainWindow):
         self.statusBar().showMessage(f"Proiect deschis: {self.cale} ({len(p.grinzi)} grinzi){avert}")
         return True
 
+    def _deschide_cu_rezultate(self, g: GrindaProiect) -> TabGrinda:
+        """Tabul grinzii, cu rezultatele refăcute din date (calculul e determinist)."""
+        tab = self.arata_grinda(g.id)
+        for i, d in enumerate(g.deschideri):
+            if d.rezultat is not None:
+                tab.calculeaza_deschiderea(i, arata=False)
+        tab.taburi.setCurrentIndex(0)
+        return tab
+
+    @staticmethod
+    def _sugestie_bak(cale) -> str:
+        bak = Path(str(cale) + ".bak")
+        return (f"\n\nExistă o copie a versiunii anterioare: {bak.name} (redenumește-o în {EXTENSIE} ca s-o deschizi)."
+                if bak.exists() else "")
+
+    # ------------------------------------------------------------ proiecte recente
+
+    def _adauga_recent(self, cale) -> None:
+        sp.adauga_recent(self.setari, cale)
+        self._actualizeaza_recente()
+
+    def _actualizeaza_recente(self) -> None:
+        if not hasattr(self, "meniu_recente"):
+            return
+        self.meniu_recente.clear()
+        lista = sp.recente(self.setari)
+        for c in lista:
+            a = self.meniu_recente.addAction(f"{Path(c).name}   —   {Path(c).parent}")
+            a.setStatusTip(c)
+            a.triggered.connect(lambda _=False, c=c: self.deschide_recent(c))
+        if lista:
+            self.meniu_recente.addSeparator()
+            self.meniu_recente.addAction("Golește lista", self._goleste_recente)
+        self.meniu_recente.setEnabled(bool(lista))
+
+    def _goleste_recente(self) -> None:
+        self.setari.remove("proiect/recente")
+        self._actualizeaza_recente()
+
+    def deschide_recent(self, cale: str) -> bool:
+        if not Path(cale).exists():
+            QMessageBox.warning(self, "Proiecte recente", f"Fișierul nu mai există:\n{cale}\n\nL-am scos din listă.")
+            sp.scoate_recent(self.setari, cale)
+            self._actualizeaza_recente()
+            return False
+        return self.deschide_proiect(cale)
+
+    # ------------------------------------------------------------ import / export de grinzi
+
+    def importa_grinzi(self, cale: str | Path | None = None, ids: list[str] | None = None,
+                       dubluri: str = "redenumeste") -> list[GrindaProiect]:
+        """Copiază grinzi din alt proiect `*.grinzi` în cel deschis. Cu `cale` dată, fără dialoguri."""
+        interactiv = cale is None
+        if cale is None:
+            cale, _ = QFileDialog.getOpenFileName(self, "Importă grinzi din proiectul",
+                                                  str(self.setari.value("proiect/director", "")), FILTRU)
+            if not cale:
+                return []
+        try:
+            sursa = Proiect.incarca(cale)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            QMessageBox.warning(self, "Import", f"Proiectul nu a putut fi citit:\n\n{e}")
+            return []
+        if self.cale and Path(cale).resolve() == self.cale.resolve():
+            QMessageBox.information(self, "Import", "Ăsta e proiectul deschis.")
+            return []
+        if not sursa.grinzi:
+            QMessageBox.information(self, "Import", "Proiectul nu are grinzi.")
+            return []
+        self._sincronizeaza()
+        if interactiv:
+            existente = {cheie_grinda(g) for g in self.proiect.grinzi}
+            dlg = DialogAlegeGrinzi(sursa.grinzi, "Importă grinzi", f"Din {Path(cale).name}. Grinzile se copiază "
+                                    "cu materialele, eforturile, armarea și regulile de lanț ale lor; rezultatele "
+                                    "se recalculează.", existente=existente, parent=self)
+            if dlg.exec() != DialogAlegeGrinzi.DialogCode.Accepted or not dlg.ids():
+                return []
+            ids, dubluri = dlg.ids(), dlg.dubluri()
+        adaugate, sarite, avert = importa_grinzi(self.proiect, sursa, ids, dubluri)
+        for g in adaugate:
+            vechi = self.taburi_grinzi.pop(g.id, None)  # grinda înlocuită: tabul vechi arată alt obiect
+            if vechi is not None:
+                self.taburi.removeTab(self.taburi.indexOf(vechi))
+                vechi.deleteLater()
+            self._deschide_cu_rezultate(g)
+        if adaugate:
+            self._seteaza_modificat()
+        self._actualizeaza_arbore()
+        mesaj = f"Importate {len(adaugate)} grinzi din {Path(cale).name}"
+        if sarite:
+            mesaj += f"; sărite (există deja): {', '.join(sarite)}"
+        self.statusBar().showMessage(mesaj)
+        if interactiv and avert:
+            QMessageBox.information(self, "Import", mesaj + ".\n\n" + "\n".join(avert))
+        return adaugate
+
+    def exporta_grinzi(self, cale: str | Path | None = None, ids: list[str] | None = None) -> Path | None:
+        """Salvează grinzile alese (implicit: grinda curentă) într-un proiect nou, cu aceleași setări."""
+        self._sincronizeaza()
+        if not self.proiect.grinzi:
+            QMessageBox.information(self, "Export", "Proiectul nu are grinzi.")
+            return None
+        if cale is None:
+            tab = self.taburi.currentWidget()
+            curenta = {tab.g.id} if isinstance(tab, TabGrinda) else None
+            dlg = DialogAlegeGrinzi(self.proiect.grinzi, "Exportă grinzi ca proiect nou",
+                                    "Proiectul nou păstrează modelul ETABS, combinațiile, regulile și datele pentru "
+                                    "raport ale proiectului deschis.", cu_dubluri=False, bifate=curenta, parent=self)
+            if dlg.exec() != DialogAlegeGrinzi.DialogCode.Accepted or not dlg.ids():
+                return None
+            ids = dlg.ids()
+            initial = str(Path(str(self.setari.value("proiect/director", ""))) / f"grinzi_export{EXTENSIE}")
+            cale, _ = QFileDialog.getSaveFileName(self, "Exportă grinzile în proiectul", initial, FILTRU)
+            if not cale:
+                return None
+        if self.cale and Path(cale).resolve() == self.cale.resolve():
+            QMessageBox.warning(self, "Export", "Alege alt fișier decât proiectul deschis.")
+            return None
+        p = proiect_cu_grinzi(self.proiect, ids if ids is not None else [g.id for g in self.proiect.grinzi])
+        try:
+            cale = p.salveaza(cale)
+        except OSError as e:
+            QMessageBox.warning(self, "Export", f"Proiectul nu a putut fi salvat:\n\n{e}")
+            return None
+        self.statusBar().showMessage(f"Exportate {len(p.grinzi)} grinzi în {cale}")
+        return Path(cale)
+
+    # ------------------------------------------------------------ setările programului
+
     def _memoreaza_materiale(self) -> None:
+        """La salvare și la închidere, materialele grinzii afișate devin implicite pentru grinzile noi."""
         tab = self.taburi.currentWidget()
         if isinstance(tab, TabGrinda):
             self.setari.setValue("materiale/implicite", json.dumps(tab.materiale.materiale()))
+
+    def seteaza_materiale_implicite(self) -> bool:
+        tab = self.taburi.currentWidget()
+        if not isinstance(tab, TabGrinda):
+            QMessageBox.information(self, "Materiale implicite", "Deschide întâi grinda ale cărei materiale le vrei.")
+            return False
+        m = tab.materiale.materiale()
+        self.setari.setValue("materiale/implicite", json.dumps(m))
+        self.statusBar().showMessage(f"Materiale implicite pentru grinzile noi: {m.get('beton')}, fyk = {m.get('fyk')}")
+        return True
+
+    def exporta_setarile(self, cale: str | Path | None = None) -> Path | None:
+        if cale is None:
+            initial = str(Path(str(self.setari.value("proiect/director", ""))) / "setari_grinzi.json")
+            cale, _ = QFileDialog.getSaveFileName(self, "Exportă setările programului", initial, FILTRU_SETARI)
+            if not cale:
+                return None
+        try:
+            cale = sp.exporta(self.setari, cale)
+        except OSError as e:
+            QMessageBox.warning(self, "Setări", f"Setările nu au putut fi salvate:\n\n{e}")
+            return None
+        self.statusBar().showMessage(f"Setări exportate: {cale}")
+        return cale
+
+    def importa_setarile(self, cale: str | Path | None = None) -> list[str]:
+        interactiv = cale is None
+        if cale is None:
+            cale, _ = QFileDialog.getOpenFileName(self, "Importă setările programului",
+                                                  str(self.setari.value("proiect/director", "")), FILTRU_SETARI)
+            if not cale:
+                return []
+        try:
+            importate, sarite = sp.importa(self.setari, cale)
+        except ValueError as e:
+            QMessageBox.warning(self, "Setări", str(e))
+            return []
+        self._aplica_setarile()
+        mesaj = (f"Importate {len(importate)} setări. Regulile, materialele și datele pentru raport se aplică "
+                 "proiectelor și grinzilor noi; proiectul deschis își păstrează valorile lui.")
+        if sarite:
+            mesaj += "\n\nSărite:\n" + "\n".join(f"• {x}" for x in sarite)
+        self.statusBar().showMessage(f"Setări importate din {Path(cale).name}: {len(importate)}")
+        if interactiv:
+            QMessageBox.information(self, "Setări", mesaj)
+        return importate
+
+    def reseteaza_setarile(self, confirmat: bool = False) -> bool:
+        if not confirmat:
+            r = QMessageBox.question(
+                self, "Resetează setările",
+                "Revin la valorile din program: tema, combinațiile, barele ignorate, regulile de lanț, materialele, "
+                "regulile de armare și datele pentru raport implicite. Proiectele salvate nu se schimbă.\n\n"
+                "Exportă întâi setările dacă vrei să le poți reface. Continui?")
+            if r != QMessageBox.StandardButton.Yes:
+                return False
+        sp.reseteaza(self.setari)
+        self._aplica_setarile()
+        self.statusBar().showMessage("Setările programului au revenit la valorile implicite.")
+        return True
+
+    def _aplica_setarile(self) -> None:
+        """Ce ține de program (nu de proiect) se aplică imediat: tema."""
+        self.schimba_tema(str(self.setari.value("interfata/tema", "auto")), memoreaza=False)
 
     def closeEvent(self, ev) -> None:
         if not self._confirma_abandonarea():

@@ -23,6 +23,8 @@ sau `titlu@etaj` când titlul se repetă pe mai multe etaje. **Deschiderile** (`
 python -m beam_calculator proiect nou  P.grinzi [--seism "121.T1_ENVE SEISM"] [--grav "900.GS"] [--suprascrie]
 python -m beam_calculator proiect info P.grinzi
 python -m beam_calculator proiect antet P.grinzi [lucrare="Bloc P+10" beneficiar=… sef_proiect=… verificat=… …]
+python -m beam_calculator proiect importa P.grinzi SURSA.grinzi [G1 G2@P …] [--dubluri redenumeste|sari|inlocuieste]
+python -m beam_calculator proiect exporta P.grinzi [G1 …] -o NOU.grinzi [--suprascrie]
 python -m beam_calculator grinda  nou     P.grinzi --titlu G1 [--etaj P] [--deschideri 3] [--L 6] [--reazeme-separate]
 python -m beam_calculator grinda  arata   P.grinzi G1 [--deschidere 2]
 python -m beam_calculator grinda  seteaza P.grinzi G1 [--deschidere 1-2] cheie=valoare …

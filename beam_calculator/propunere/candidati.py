@@ -98,7 +98,7 @@ def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float) -> list[arm.C
         return True
 
     out: list[arm.Configuratie] = []
-    max_r = max(1, min(int(profil.max_randuri), 3))
+    max_r = max(1, min(int(profil.max_randuri), int(reguli.randuri_maxim), 3))
     for r1 in rand1:
         out.append((r1,))
         if max_r < 2:

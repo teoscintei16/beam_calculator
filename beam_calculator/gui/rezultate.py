@@ -7,6 +7,7 @@ from html import escape
 from PySide6.QtWidgets import QTextBrowser
 
 from ..calcul import RezultatGrinda
+from ..formatare import raport as fmt_raport
 from .tema import tema
 
 NUME_SECTIUNI = {"jos": "jos (inferior)", "st": "st (reazem stânga)", "dr": "dr (reazem dreapta)"}
@@ -65,7 +66,7 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
          "M_Rd/M_Ed", "ρ [%]", "Stare"],
         [
             [NUME_SECTIUNI[k], f"{s.M_Ed:.2f}", f"{s.d:.1f}", f"{s.As:.0f}", f"{s.As_nec:.0f}", f"{s.x:.1f}",
-             f"{s.M_Rd:.2f}", f"{s.raport_M:.3f}", f"{s.rho * 100:.3f}",
+             f"{s.M_Rd:.2f}", fmt_raport(s.raport_M, 3), f"{s.rho * 100:.3f}",
              _stare(s.ok_moment, text_nu="M_Rd < M_Ed") + ("" if s.ok_rho_min else " " + _stare(False, text_nu="ρ < ρ_min"))]
             for k, s in r.sectiuni.items()
         ],
@@ -92,7 +93,7 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
             ["V_max [kN]", f"{f.V_max:.1f}"],
             ["V_etr [kN]", f"{f.V_etr:.1f}"],
             ["V_Rd,s [kN]", f"{f.V_Rd_s:.1f}"],
-            ["V_Rd,s / V_etr", f"{f.raport_V:.3f}  {_stare(f.ok_etrieri)}"],
+            ["V_Rd,s / V_etr", f"{fmt_raport(f.raport_V, 3)}  {_stare(f.ok_etrieri)}"],
             ["(A_sw/s)_nec [mm²/100 mm]", f"{f.Asw_s_nec:.1f}"],
         ]
         + ([["A_si,nec [mm²/direcție]", f"{f.Asi_nec:.0f}"]] if f.Asi_nec is not None else []),

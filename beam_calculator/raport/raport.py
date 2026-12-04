@@ -18,6 +18,7 @@ import math
 from .. import armare as arm
 from ..calcul import ETA, LAMBDA, L_PE_H_CUPLARE, ZETA_LIMITA, RezultatGrinda, calculeaza
 from ..date_intrare import C_MIN, ClasaDuctilitate, DateInvalide
+from ..formatare import raport as fmt_raport
 from ..proiect import GrindaProiect, Proiect, date_grinda
 from .formule import formula as F
 from .formule import num
@@ -205,7 +206,7 @@ def _pas_7(r: RezultatGrinda) -> str:
          "<th>M<sub>Rd</sub>/M<sub>Ed</sub></th><th>7.1</th><th>ρ</th><th>ρ<sub>min</sub></th><th>7.2</th></tr>"]
     for k in SECTIUNI:
         s = r.sectiuni[k]
-        rap = "∞" if not math.isfinite(s.raport_M) else f"{s.raport_M:.3f}"
+        rap = fmt_raport(s.raport_M, 3)
         h.append(f"<tr><td class='t'>{NUME[k]}</td><td>{s.M_Ed:.2f}</td><td>{s.M_Rd:.2f}</td><td>{rap}</td>"
                  f"<td>{_ok(s.ok_moment)}</td><td>{s.rho * 100:.3f} %</td><td>{s.rho_min * 100:.3f} %</td>"
                  f"<td>{_ok(s.ok_rho_min)}</td></tr>")
@@ -352,7 +353,7 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
             h.append(f"<tr><td class='t'>D{d.index} · {_e(d.eticheta)}</td><td class='t' colspan='7'>date incomplete</td>"
                      f"<td class='t'>{_ok(False)}</td></tr>")
             continue
-        rap = [("∞" if not math.isfinite(r.sectiuni[k].raport_M) else f"{r.sectiuni[k].raport_M:.2f}")
+        rap = [fmt_raport(r.sectiuni[k].raport_M)
                for k in ("st", "jos", "dr")]
         rv = r.forte_taietoare.raport_V
         arm_t = [_e(arm.text(r.date.armare(k).configuratie())) for k in SECTIUNI]
