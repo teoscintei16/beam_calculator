@@ -1,6 +1,6 @@
 # HANDOFF – pentru cine continuă munca (om sau AI)
 
-Stare la **04.12.2026**, ramura `feature/propunere-armare` (ultimul commit de cod: `2732210`). Citește întâi
+Stare la **04.12.2026**, ramura `main` (ultimul commit de cod: `2732210`). Citește întâi
 [README.md](README.md), apoi documentul acesta, apoi [docs/motor_armare.md](docs/motor_armare.md) – acolo e
 descris în detaliu tot ce face motorul.
 
@@ -187,12 +187,15 @@ plan). E3 identic cu testul anterior. B77 + B126 E4–E6 sunt cazul de test pent
 2. Rulare pe tot modelul (S2–E11) și raport pe etaje, cu sumarul redistribuirilor.
 3. Plan de armare pe etaj (toate grinzile pe planul etajului, cu armarea în text).
 4. Extragerea cantităților de armătură (kg pe grindă / etaj).
-5. Integrarea în `main` (PR din `feature/propunere-armare`; `main` e cu ~20 de commit-uri în urmă).
+5. Chestionarul de preferințe de armare (`origin/feature/chestionar`, 2 commit-uri pornite din `ecce0fa`, neintegrate):
+   de văzut cu utilizatorul dacă se mai aduce peste motorul actual.
 
 ## 9. Starea git
 
-- `origin` = `github.com/teoscintei16/beam_calculator`; ramura de lucru `feature/propunere-armare` (urmărește
-  `origin/feature/propunere-armare`), `main` la `e19f7d4` (interfața inițială).
+- `origin` = `github.com/teoscintei16/beam_calculator`. **`main` conține tot** (adus la zi pe 04.12.2026, fast-forward
+  din `feature/propunere-armare`, care a rămas identică).
+- `backup/main-vechi` (`e19f7d4`) = `main` de dinainte (doar interfața inițială), păstrat ca backup.
+- Utilizatorul folosește doar push / pull: lucrul nou pe o ramură `feature/…`, apoi adus în `main` doar la cererea lui.
 - Ramurile vechi deja integrate (`feature/grinzi-continue`, `feature/interfata-taburi`) au fost șterse local.
 - Ignorate: `API ETABS/` (documentația API, licențiată, locală), `verificare_*/`, `*.bak`, cache-uri.
 - `Algoritm grinzi simple.docx` e originalul utilizatorului; `Algoritm_grinzi_simple.md` e versiunea folosită în cod
