@@ -31,4 +31,5 @@ a secțiunii; în plus redistribuirea aleasă manual în tabul „Schiță inter
 3. **Ordinea încercărilor** la o grindă insuficientă: reazeme ale grinzii → reazem → câmp (10 %) → în plan (5 %) →
    în elevație (5 %, ±2), combinate; mesaj clar dacă tot nu ajunge (fără propunerea de mărire a secțiunii).
 4. De verificat: limitarea sumei reducerilor combinate pe aceeași secțiune (de decis cu utilizatorul).
-5. Rerulare pe `verificare_E3_v2/stiva.grinzi` (E1–E9, P) și raportul E3; B77 + B126 la E4–E6 sunt cazul de test.
+5. Rerulare pe proiectul real și raportul E3; B77 + B126 la E4–E6 sunt cazul de test. (Făcut: `verificare_E3_E11/`,
+   local – 324 / 324 grinzi verificate; vezi HANDOFF.md.)
