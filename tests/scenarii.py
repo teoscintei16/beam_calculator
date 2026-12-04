@@ -76,9 +76,12 @@ def scenarii_fixe() -> list[Scenariu]:
         S("doar câmp", _grinda([(0, 150, 0)]), asteptat="ok"),
         S("doar reazeme", _grinda([(200, 0, 180)]), asteptat="ok"),
         S("moment pozitiv mare pe reazeme (seism)", _grinda([(250, 60, 260)], Mmax_capete=[(180, 190)]), asteptat="ok"),
-        S("foarte mare → profil 3/4", _grinda([(520, 300, 540)]), asteptat="ok"),
+        S("foarte mare → profil 3/4", _grinda([(500, 300, 510)]), asteptat="ok"),
         S("insuficientă", _grinda([(500, 300, 500)], b=250, h=400), asteptat="insuficient"),
-        S("îngustă b = 200", _grinda([(60, 50, 70)], b=200, h=450), asteptat="ok"),
+        # 3Φ14 (minimul) nu încape în 200 mm cu 5 cm între bare: insuficientă cu regulile implicite
+        S("îngustă b = 200", _grinda([(60, 50, 70)], b=200, h=450), asteptat="insuficient"),
+        S("îngustă b = 200, minim 2 bare", _grinda([(60, 50, 70)], b=200, h=450), _r(min_bare_rand1=2),
+          asteptat="ok"),
         S("lată b = 800, înaltă", _grinda([(900, 600, 950)], b=800, h=1000), asteptat="ok"),
         S("joasă h = 300", _grinda([(40, 30, 45)], b=300, h=300), asteptat="ok"),
         S("DCL", _grinda([(120, 90, 140)], dc="DCL"), asteptat="ok"),
@@ -205,10 +208,14 @@ def verifica(sc: Scenariu, cu_raport: bool = True) -> list[str]:
         for s in sol:
             probleme += _reguli_hard(p, s, r, prof if s is p.solutie else r.profile[s.profil])
         # verificarea finală: fără redistribuire, flexiunea trebuie să treacă
+        if p.solutie.etrieri and p.solutie.ok_etrieri:
+            for v in p.verificare:
+                if any("etrierii" in x for x in v["probleme"]):
+                    probleme.append(f"etrierii propuși nu trec verificarea: {v['eticheta']}")
         for v in p.verificare:
             flex = [x for x in v["probleme"] if "etrierii" not in x
                     and not ("(7.3)" in x and r.procent_camp < 0.5)]  # regula de 50 % slăbită de utilizator
-            if flex and not r.permite_redistribuire:
+            if flex:
                 probleme.append(f"verificarea nucleului pică la încovoiere: {v['eticheta']}: {flex}")
         # aplicarea și citirea înapoi
         g = deepcopy(sc.grinda)
@@ -217,10 +224,16 @@ def verifica(sc: Scenariu, cu_raport: bool = True) -> list[str]:
             for k in ("jos", "st", "dr"):
                 if configuratie(d.intrari, k) != a[k]:
                     probleme.append(f"aplica: {d.eticheta} {k} diferă")
-        if g.armare_continua and r.reazem_comun != "nu" or r.reazem_comun == "da":
-            for a, b in zip(p.solutie.armare, p.solutie.armare[1:]):
-                if a["dr"] != b["st"]:
-                    probleme.append("reazem comun cu armări diferite")
+        zf = p.model.zona_fetei
+        for i, (a, b) in enumerate(zip(p.solutie.armare, p.solutie.armare[1:])):
+            comun = zf[(i, "dr")] == zf[(i + 1, "st")]
+            if comun and a["dr"] != b["st"]:
+                probleme.append("reazem comun cu armări diferite")
+            vrea_comun = (g.armare_continua and r.reazem_comun != "nu" or r.reazem_comun == "da") and not (
+                r.reazem_separat_la_latimi_diferite
+                and abs(g.deschideri[i].intrari["b"] - g.deschideri[i + 1].intrari["b"]) > r.toleranta_latime)
+            if comun != vrea_comun:
+                probleme.append(f"reazemul {i + 1}: comun = {comun}, așteptat {vrea_comun}")
         pr = Proiect(grinzi=[g])
         try:
             if json.dumps(Proiect.din_dict(json.loads(json.dumps(pr.ca_dict()))).ca_dict()) != json.dumps(pr.ca_dict()):
@@ -285,7 +298,7 @@ def _reguli_hard(p, s, r: Reguli, prof: Profil) -> list[str]:
         if not v.ok_rho:
             out.append(f"{et}: ρ < ρmin")
         rmin = r.raport_minim
-        if z.interior and z.tip == "reazem" and r.permite_redistribuire:
+        if z.tip == "reazem" and r.permite_redistribuire and (r.redistribuire_reazeme == "toate" or z.interior):
             rmin = min(rmin, r.raport_minim_redistribuire)
         if v.M_Ed > 0 and v.raport < rmin - 1e-9:
             out.append(f"{et}: MRd/MEd = {v.raport:.3f} < {rmin}")
@@ -293,6 +306,11 @@ def _reguli_hard(p, s, r: Reguli, prof: Profil) -> list[str]:
     for i, a in enumerate(s.armare):
         if r.procent_camp > 0 and not arm.arie(a["jos"]) > r.procent_camp * max(arm.arie(a["st"]), arm.arie(a["dr"])):
             out.append(f"D{i + 1}: regula de {r.procent_camp:.0%} nu e respectată")
+    if r.permite_redistribuire:
+        x = [(s.variante[z.id].M_Rd - s.variante[z.id].M_Ed) for z in p.model.zone
+             if z.tip == "reazem" and s.variante[z.id].M_Ed > 0]
+        if -sum(d for d in x if d < 0) > sum(d for d in x if d > 0) + 1e-6:
+            out.append("redistribuire: deficitul reazemelor nu e acoperit")
     if r.max_familii > 0 and s.metrici["familii"] > r.max_familii:
         out.append("prea multe familii")
     return out

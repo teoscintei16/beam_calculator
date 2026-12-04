@@ -8,7 +8,7 @@ le salvează în proiect, ca implicite sau într-un fișier JSON.
 
 Interfața: butonul **Propune armarea…** din tabul grinzii (sau *Grindă → Propune armarea…*, Ctrl+R) arată
 soluția pe zone, alternativele, profilele încercate și verificarea fiecărei deschideri; **Aplică armarea** o scrie
-în formulare și recalculează grinda. Etrierii nu fac parte din propunere.
+în formulare (împreună cu etrierii propuși) și recalculează grinda.
 
 ## Module
 
@@ -19,6 +19,7 @@ soluția pe zone, alternativele, profilele încercate și verificarea fiecărei 
 | `zone.py` | `Sectiune`, `Parte`, `Zona`, `Entitate`; `evalueaza(entitate, configurație)` → `Varianta` (As, MEd, MRd) |
 | `criterii.py` | metricile unei soluții și comparatorul lexicografic (aceleași funcții pentru o zonă și pentru grindă) |
 | `motor.py` | `propune(grinda, reguli) → Propunere`, `aplica(grinda, solutie)`, `verifica(grinda, solutie)` |
+| `etrieri.py` | etrierii propuși pe deschideri (Φ, pas, ramuri), după armarea longitudinală |
 
 Configurațiile folosesc modelul general din `beam_calculator/armare.py`: rânduri de la margine spre interior,
 fiecare rând cu una sau două grupe (prima la colțuri). Exemple: `3Ø20`, `2Ø22 + 2Ø16` (un rând mixt),
@@ -28,7 +29,9 @@ fiecare rând cu una sau două grupe (prima la colțuri). Exemple: `3Ø20`, `2Ø
 
 1. **Modelul grinzii.** Pentru *n* deschideri: *n* câmpuri, 2 reazeme exterioare și *n − 1* reazeme interioare.
    Un reazem interior e **comun** (o singură armare, MEd = maximul celor două părți, MRd = minimul, geometria
-   verificată pe ambele secțiuni) sau **separat** (două zone). Secțiunile și momentele vin din nucleu
+   verificată pe ambele secțiuni) sau **separat** (două zone). Unde **lățimea** se schimbă între deschideri,
+   reazemul e separat automat (armătura de sus nu se continuă); unde se schimbă doar **înălțimea**, rămâne comun
+   (dimensionat pe secțiunea mai slabă), iar armătura de jos e oricum separată pe deschideri. Secțiunile și momentele vin din nucleu
    (`momente_de_calcul`, acoperirile ≥ 20 mm, Øw max, e, ρmin după DC). La **simetrie forțată**, zonele în oglindă
    (reazemele grinzii simple; la grinzile continue, față de mijloc) devin o singură entitate.
 2. **Profilele**, în ordine. Pentru fiecare entitate: toate configurațiile profilului, filtrate de regulile hard
@@ -38,10 +41,41 @@ fiecare rând cu una sau două grupe (prima la colțuri). Exemple: `3Ø20`, `2Ø
 3. **Căutarea globală** (beam search): reazemele de la stânga la dreapta, fiecare câmp imediat după reazemele lui;
    la fiecare pas se păstrează cele mai bune *W* soluții parțiale după comparatorul global. La o grindă simplă
    căutarea e exhaustivă. La final: verificarea redistribuirii, sortarea, alternativele.
-4. **Oprire** la primul profil cu soluții (ca în documente) sau, opțional, comparația soluțiilor tuturor profilelor.
+4. **Comparația profilelor** (implicit): soluțiile tuturor profilelor obișnuite se compară între ele (la egalitate
+   câștigă profilul mai strict), ca 3Φ22 să poată bate 5Φ18. Profilele marcate **rezervă** (3 rânduri, Φ25) se
+   încearcă doar dacă cele obișnuite nu dau nimic. Opțional, ca în documente: oprire la primul profil cu soluții.
    Fără soluții: „insuficient”, cu motivul pe fiecare profil (ex. „MEd = 520 kNm > cel mai mare MRd posibil = 475 kNm”).
-5. **Verificarea** soluției cu nucleul de calcul (`calculeaza`) pe fiecare deschidere, inclusiv forța tăietoare
-   (MRd mai mare ⇒ forță tăietoare de calcul mai mare).
+5. **Etrierii** (`etrieri.py`), pe fiecare soluție: vezi mai jos. Dacă soluția cea mai bună nu are etrieri posibili,
+   se alege prima alternativă care are.
+6. **Verificarea** soluției cu nucleul de calcul (`calculeaza`) pe fiecare deschidere, cu etrierii propuși.
+
+Etrierii propuși pot schimba Φw, deci d: zonele se dimensionează cu Φw cel mai mare posibil (MRd, lățimea) și se
+verifică la ρmin cu Φw cel mai mic (acoperitor în ambele sensuri).
+
+### Etrierii
+
+Pentru fiecare deschidere, cu armarea longitudinală propusă (MRd mai mare ⇒ forță tăietoare de calcul mai mare, de
+aceea un raport MRd/MEd mic ajută): se încearcă perechile ramuri / Φ în ordine (implicit 2 ramuri Φ8, Φ10, Φ12,
+apoi 3 ramuri, apoi 4 – mai multe ramuri în loc de Φ14) și, pentru fiecare, cel mai mare pas (rotunjit la 25 mm)
+care dă VRd,s ≥ Vetr (pașii 8–12) și respectă pasul maxim din zona critică:
+
+| DC | Pas maxim (implicit, de verificat cu P100-1 §5.3.4.1.2) |
+|---|---|
+| DCH | min(h/4, 150 mm, 7·Φl,min) |
+| DCM | min(h/4, 200 mm, 8·Φl,min) |
+| DCL | min(0.75·d, 300 mm) |
+
+Pasul nu coboară sub 100 mm decât dacă nicio pereche nu ajunge altfel (minim absolut 75 mm). Ramurile ≤ barele din
+rândul 1; Φw ≥ 0.25·Φl,max. Opțional, aceiași etrieri pe toată grinda. Parametrii: grupul „Etrieri” din reguli.
+
+### Redistribuirea
+
+Doar momente negative (reazeme), niciodată în câmp. Un reazem poate rămâne cu MRd/MEd ≥ 0.9 dacă deficitul lui
+(MEd − MRd) e preluat de alte reazeme ale aceleiași grinzi care au surplus: Σ surplusuri ≥ Σ deficite. Implicit orice
+reazem poate ceda (`redistribuire_reazeme` = „toate”; sau doar cele interioare); oricare reazem poate prelua.
+Bilanțul se verifică în căutare imediat după ultimul reazem, deci soluțiile fără acoperire nu ocupă locurile din
+beam search. Propunerea arată cine cedează și cine preia; verificarea pe deschidere arată deficitul ca avertizare
+„acoperit prin redistribuire”.
 
 Momentul capabil: implicit metoda **„nucleu”** (cea din verificarea programului: z = d − 0.4x, cu d la centrul de
 greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. Metoda **„simplificat”**
@@ -56,10 +90,10 @@ greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. 
 | ρmin = 0.5·fctm/fyk | din nucleu, după DC (DCL: max(0.26·fctm/fyk, 0.0013)) |
 | câmp ≥ 50 % din max(reazeme) | `procent_camp` (0.5), strict „>”, ca pasul 7.3 |
 | spațiu de 5 cm pentru vibrare | `spatiu_vibrare` (50), `diametru_max_agregat` (16) + `rezerva_agregat` (5), `acoperire_laterala` (25) |
-| min 2 bare în rândul 1 | `min_bare_rand1` (2) |
+| min 2 bare în rândul 1; **3Φ14 e armarea minimă absolută** (decizie 04.12.2026) | `min_bare_rand1` (**3**) |
 | Φ ≥ 14 | `diametru_minim` (14), `diametre` (14…28) |
 | max 2 diametre pe rând, min 2 bare din fiecare | rândul mixt are exact 2 grupe; `mix_min_bare_pe_diametru` (2) |
-| pasul maxim între diametre pe un rând | `mix_max_trepte` (3), `mix_max_diferenta_mm` (0 = fără) |
+| pasul maxim între diametre pe un rând | `mix_max_trepte` (3), dar sub Φ16 cel mult `mix_trepte_diametre_mici` (2): 2Φ22 + 2Φ16 da, 2Φ20 + 2Φ14 nu (`mix_diametru_mic` = 16); `mix_max_diferenta_mm` (0 = fără) |
 | configurație simetrică | `mix_simetric` (nu se acceptă număr impar din ambele diametre); diametrul mare la colțuri |
 | rând mixt doar dacă aduce avantaj | `mix_doar_daca_aduce_avantaj`, `mix_avantaj_raport` (0.10) |
 | „preferabil max 3 sau 4 bare în rândul 1, după lățime” | `bare_rand1_dupa_latime` ([250→3, 350→4, 500→5, ∞→6]) și „auto” în profile |
@@ -67,21 +101,24 @@ greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. 
 | simetrie forțată, Med = max | `simetrie_fortata` |
 | se permit diametre diferite pe rând | `permite_diametre_mixte` |
 | armare comună pe reazemul interior | `reazem_comun` („grinda” = bifa din tabul grinzii, „da”, „nu”) |
-| redistribuire ≥ 0.9, doar pe reazeme interioare, ΣMRd/ΣMEd ≥ 1, alt reazem cu surplus | `permite_redistribuire` (nu), `raport_minim_redistribuire` (0.9) |
+| redistribuire ≥ 0.9, doar momente negative, deficitul preluat de alte reazeme | `permite_redistribuire` (nu), `raport_minim_redistribuire` (0.9), `redistribuire_reazeme` („toate”) |
+| reazem separat la schimbarea lățimii | `reazem_separat_la_latimi_diferite` (da), `toleranta_latime` (1 mm) |
+| etrieri | grupul „Etrieri”: `propune_etrieri`, `etrieri_diametre` (8, 10, 12), `etrieri_ramuri` (2, 3, 4), `etrieri_ordine`, pașii, `etrieri_uniformi` |
 | număr maxim de familii | `max_familii` (0 = oricâte), `familii_separate_pe_tip` |
 | zone similare | `toleranta_similaritate` (15 %) |
-| profilele 0–4 | tabelul `profile` (editabil: se pot adăuga, șterge, reordona) |
+| profilele 0–4 | tabelul `profile` (editabil: se pot adăuga, șterge, reordona, marca „rezervă”) |
 | ordinea de comparare | `criterii_simpla`, `criterii_continua` (reordonabile, dezactivabile, cu praguri) |
 
 ## Contradicții din documente și cum sunt rezolvate
 
 | Unde | Ce spun documentele | Implicit | Parametru |
 |---|---|---|---|
-| Profilul 0 | textul: max **Φ18**; pseudocodul: max **Φ25** | Φ18 (textul e mai explicit) | `profile[0].max_diametru` |
+| Profilul 0 | textul: max **Φ18**; pseudocodul: max **Φ25** | **Φ20**; restul profilelor Φ22, Φ25 doar în profilul de rezervă (decizie 04.12.2026) | `profile[k].max_diametru` |
+| Oprirea la primul profil | documentele opresc la primul profil cu soluții | **comparație** între profilele obișnuite (decizie 04.12.2026) | `oprire_la_primul_profil`, `Profil.rezerva` |
 | Pasul între diametre | ±2 diametre (o deschidere), ±3 (continue), „o treaptă sau 4 mm” (pseudocod) | **3 trepte**: exemplul ideal 2Φ22 + 2Φ16 are 3 trepte | `mix_max_trepte`, `mix_max_diferenta_mm` |
-| Bare în rândul 2 | „mic” = 1–2 bare | min **2** (sub barele de colț) | `min_bare_rand_superior` |
-| MRd/MEd ≤ 1.5 | regulă hard, dar o zonă cu moment mic e guvernată de ρmin sau de regula de 50 % și nu o poate respecta | **toleranța constructivă**: dacă cea mai mică arie posibilă depășește deja 1.5, se acceptă ariile cu cel mult +35 % peste ea | `toleranta_constructiva` |
-| Comparatorul: diametrul maxim | „diametru maxim mai mic dacă diferența de bare ≤ 1” contrazice exemplele „2Φ18 în loc de 3Φ16”, „2Φ16 în loc de 3Φ14” | criteriul se aplică doar dacă diametrele diferă cu **≥ 2 trepte**: reproduce toate exemplele (2Φ18 > 3Φ16, 3Φ14 > 2Φ18, 3Φ20 > 2Φ25, 2Φ16 > 3Φ14, 2Φ20 > 4Φ14) | `Criteriu.prag`, `Criteriu.trepte` |
+| Bare în rândul 2 | „mic” = 1–2 bare | min **2** (sub barele de colț); 1 doar la cerere | `min_bare_rand_superior` |
+| MRd/MEd ≤ 1.5 | regulă hard, dar o zonă cu moment mic e guvernată de 3Φ14, ρmin sau regula de 50 % și nu o poate respecta | **armare constructivă**: raportul nu mai contează; dacă cea mai mică arie posibilă depășește deja 1.5, se acceptă ariile cu cel mult +35 % peste ea | `toleranta_constructiva` |
+| Comparatorul: diametrul maxim | „diametru maxim mai mic dacă diferența de bare ≤ 1” contrazice exemplele „2Φ18 în loc de 3Φ16”, „2Φ16 în loc de 3Φ14” | criteriul se aplică doar dacă diametrele diferă cu **≥ 2 trepte**: reproduce toate exemplele (2Φ18 > 3Φ16, 3Φ14 > 2Φ18, 3Φ20 > 2Φ25, 2Φ16 > 3Φ14, 2Φ20 > 4Φ14); cu o diferență de bare mai mare decide numărul de bare (3Φ22 > 5Φ18) | `Criteriu.prag`, `Criteriu.trepte` |
 | Pragul de bare la nivel de grindă | diferența de bare se compară pe total | pragul se înmulțește cu numărul de zone (altfel un singur criteriu „pe total” nu mai deosebește nimic la 3 sau 2n + 1 zone) | `prag_bare_pe_zona` |
 | Momentul capabil | text: z = d − 0.4x; pseudocod: 0.85·As·fyd·d pe rânduri | **„nucleu”**, ca verificarea programului | `metoda_Mrd`, `coef_simplificat` |
 | Regula de 50 % | pseudocod „≥”, algoritmul de verificare (7.3) „>” | **strict >**, ca verificarea | — |

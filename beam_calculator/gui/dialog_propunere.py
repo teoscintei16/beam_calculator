@@ -103,8 +103,11 @@ class DialogPropunere(QDialog):
             for k, s in enumerate([p.solutie] + p.alternative):
                 m = s.metrici
                 eticheta = "Cea mai bună" if k == 0 else f"Alternativa {k}"
+                et = ("" if not s.etrieri else
+                      ", etrieri " + ("✔" if s.ok_etrieri else "✘") + " " +
+                      " / ".join(dict.fromkeys(e.text for e in s.etrieri if e.ok)))
                 self.cb_solutie.addItem(f"{eticheta}: {m['bare']} bare, Φmax {m['dmax']:g}, "
-                                        f"{m['familii']} familii, As {m['arie']:.0f} mm²", k)
+                                        f"{m['familii']} familii, As {m['arie']:.0f} mm²{et}", k)
         self.cb_solutie.blockSignals(False)
         self.cb_solutie.setEnabled(p.ok)
         self.btn_aplica.setEnabled(p.ok)
@@ -202,6 +205,14 @@ class DialogPropunere(QDialog):
                      f"{m['familii']} familii, {m['tranzitii']} schimbări, {m['randuri']} rânduri, {m['bare']} bare, "
                      f"Φmax {m['dmax']:g}, {m['randuri_mixte']} rânduri mixte, {m['diametre_distincte']} diametre, "
                      f"asimetrii {m['simetrie']}, Σ|MRd/MEd − 1| = {m['raport']:.2f}, As = {m['arie']:.0f} mm²")
-        h.append(f"<p style='color:{c['estompat']}'>Etrierii nu fac parte din propunere: verifică forța tăietoare după "
-                 "aplicare (MRd mai mare înseamnă forță tăietoare de calcul mai mare).</p>")
+        if s is not None and s.etrieri:
+            h.append("<b>Etrieri propuși</b> (se aplică odată cu armarea)<ul>")
+            for e in s.etrieri:
+                culoare = c["ok"] if e.ok else c["eroare"]
+                h.append(f"<li><span style='color:{culoare}'>{'✔' if e.ok else '✘'} {e.eticheta}: {e.text}</span>"
+                         f" – {e.motiv}</li>")
+            h.append("</ul>")
+        elif s is not None:
+            h.append(f"<p style='color:{c['estompat']}'>Etrierii nu se propun (Reguli → Etrieri): verifică forța "
+                     "tăietoare după aplicare (MRd mai mare înseamnă forță tăietoare de calcul mai mare).</p>")
         return "".join(h)

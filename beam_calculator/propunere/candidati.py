@@ -37,7 +37,10 @@ def mix_admis(n1: int, d1: float, n2: int, d2: float, reguli: Reguli) -> bool:
     if n1 < max(2, reguli.mix_min_bare_pe_diametru) or n2 < reguli.mix_min_bare_pe_diametru:
         return False
     lista = sorted({float(x) for x in reguli.diametre})
-    if _trepte(lista, d1, d2) > reguli.mix_max_trepte:
+    maxim = reguli.mix_max_trepte
+    if d2 < reguli.mix_diametru_mic - 1e-9:  # diametre mici: 2Φ20 + 2Φ14 e exagerat
+        maxim = min(maxim, reguli.mix_trepte_diametre_mici)
+    if _trepte(lista, d1, d2) > maxim:
         return False
     if reguli.mix_max_diferenta_mm > 0 and d1 - d2 > reguli.mix_max_diferenta_mm + 1e-9:
         return False

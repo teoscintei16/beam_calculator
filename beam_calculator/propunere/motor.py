@@ -25,6 +25,7 @@ from ..calcul import calculeaza, momente_de_calcul, rho_minim
 from ..date_intrare import C_MIN, E_IMPLICIT, DateInvalide, valideaza
 from ..proiect import GrindaProiect, date_grinda, seteaza_configuratie
 from . import candidati
+from .etrieri import aplica_etrieri, propune_etrieri
 from .criterii import Stat, compara, metrici
 from .reguli import Profil, Reguli
 from .zone import Entitate, Parte, Sectiune, Varianta, Zona, evalueaza
@@ -42,6 +43,7 @@ class Model:
     perechi_similare: list[tuple[int, int]]  # zone simetrice cu aceeași secțiune și momente apropiate
     etichete: list[str]  # deschiderile
     zona_fetei: dict  # (deschidere, fața) → indexul zonei
+    mesaje: list = field(default_factory=list)  # observații despre model (ex. reazeme separate la schimbarea lățimii)
 
     @property
     def n(self) -> int:
@@ -72,6 +74,27 @@ class Model:
         return out + [e for e in asteapta if e not in puse]
 
 
+def raport_minim(ent: Entitate, reguli: Reguli) -> float:
+    """MRd/MEd minim al unei entități: pragul de redistribuire pe reazemele care pot ceda moment."""
+    if ent.tip == "reazem" and reguli.permite_redistribuire and (
+            reguli.redistribuire_reazeme == "toate" or ent.interior):
+        return min(reguli.raport_minim, reguli.raport_minim_redistribuire)
+    return reguli.raport_minim
+
+
+def redistribuire(model: Model, stare: dict) -> list[tuple[str, float, float]] | None:
+    """Bilanțul momentelor negative: întoarce [(zona, MRd − MEd, MRd/MEd)] pe reazeme dacă deficitele (sub 1)
+    sunt acoperite de surplusurile celorlalte reazeme ale grinzii, altfel None. Câmpurile nu participă."""
+    x = []
+    for k, z in enumerate(model.zone):
+        v = stare.get(model.entitate_zonei[k])
+        if z.tip == "reazem" and v is not None and v.M_Ed > 0:
+            x.append((z.id, v.M_Rd - v.M_Ed, v.raport))
+    deficit = -sum(d for _, d, _ in x if d < 0)
+    surplus = sum(d for _, d, _ in x if d > 0)
+    return x if deficit <= surplus + 1e-9 else None
+
+
 def reazem_comun(grinda: GrindaProiect, reguli: Reguli) -> bool:
     if reguli.reazem_comun == "da":
         return True
@@ -100,10 +123,14 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
             if ex_:
                 erori += [f"{et[i]}: {m}" for m in ex_]
                 continue
-        Ow = max((float(s[0]) for s in x.get("etrieri") or []), default=8.0)
+        Ow = Ow_rho = max((float(s[0]) for s in x.get("etrieri") or []), default=8.0)
+        if reguli.propune_etrieri and reguli.etrieri_diametre:
+            # etrierii propuși pot schimba d: MRd și lățimea cu Φ cel mai mare, ρmin cu cel mai mic (acoperitor)
+            Ow = max(Ow, max(float(v) for v in reguli.etrieri_diametre))
+            Ow_rho = min(Ow_rho, min(float(v) for v in reguli.etrieri_diametre))
         e = E_IMPLICIT if dg.e is None else dg.e
         rho = rho_minim(dg)
-        f = dict(fcd=dg.beton.fcd, fyd=dg.otel.fyd, rho_min=rho)
+        f = dict(fcd=dg.beton.fcd, fyd=dg.otel.fyd, rho_min=rho, Ow_rho=Ow_rho)
         jos.append(Sectiune(dg.b, dg.h, max(dg.c_inf, C_MIN), Ow, e, **f))
         sus.append(Sectiune(dg.b, dg.h, max(dg.c_sup, C_MIN), Ow, e, **f))
         M.append(momente_de_calcul(dg))
@@ -112,11 +139,23 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
 
     n = len(et)
     comun = reazem_comun(grinda, reguli)
+    mesaje = []
+    comun_j = {}
+    for j in range(1, n):
+        a, b = sus[j - 1], sus[j]
+        latimi = abs(a.b - b.b) > reguli.toleranta_latime
+        comun_j[j] = comun and not (latimi and reguli.reazem_separat_la_latimi_diferite)
+        if comun and latimi and reguli.reazem_separat_la_latimi_diferite:
+            mesaje.append(f"Reazemul {et[j - 1]}–{et[j]}: lățimi diferite ({a.b:g} / {b.b:g} mm), armătura de pe "
+                          "reazem nu se continuă – fiecare parte are armarea ei.")
+        elif comun and abs(a.h - b.h) > reguli.toleranta_latime:
+            mesaje.append(f"Reazemul {et[j - 1]}–{et[j]}: înălțimi diferite ({a.h:g} / {b.h:g} mm), armătura de sus "
+                          "se continuă (dimensionată pe secțiunea mai slabă), cea de jos diferă.")
     reazeme = [Zona("R0", "reazem", "Reazem stânga" if n == 1 else f"Reazem exterior stânga ({et[0]})",
                     [Parte(0, "st", sus[0], M[0]["st"])])]
     for j in range(1, n):
         a, b = Parte(j - 1, "dr", sus[j - 1], M[j - 1]["dr"]), Parte(j, "st", sus[j], M[j]["st"])
-        if comun:
+        if comun_j[j]:
             reazeme.append(Zona(f"R{j}", "reazem", f"Reazem interior {et[j - 1]}–{et[j]}", [a, b], interior=True))
         else:
             reazeme.append(Zona(f"R{j}a", "reazem", f"Reazem {et[j - 1]} dreapta", [a], interior=True))
@@ -154,7 +193,8 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
             ent.zone.append(z)
             ent.id += "=" + z.id
         entitate_zonei[k] = idx[g]
-    return Model(zone, entitati, entitate_zonei, secvente, [p for p in oglinda if similare(*p)], et, zona_fetei)
+    return Model(zone, entitati, entitate_zonei, secvente, [p for p in oglinda if similare(*p)], et, zona_fetei,
+                 mesaje)
 
 
 # ---------------------------------------------------------------- rezultatul
@@ -166,6 +206,11 @@ class Solutie:
     metrici: dict
     profil: int  # indexul profilului
     armare: list  # pe deschideri: {"jos": cfg, "st": cfg, "dr": cfg}
+    etrieri: list = field(default_factory=list)  # EtrieriDeschidere pe deschideri (gol = nepropuși)
+
+    @property
+    def ok_etrieri(self) -> bool:
+        return all(e.ok for e in self.etrieri)
 
     def text(self, model: Model) -> list[str]:
         return [f"{z.eticheta}: {self.variante[z.id].text}" for z in model.zone]
@@ -227,9 +272,7 @@ class _Cautare:
         return self.evaluate[e]
 
     def raport_minim(self, ent: Entitate) -> float:
-        if ent.tip == "reazem" and ent.interior and self.r.permite_redistribuire:
-            return min(self.r.raport_minim, self.r.raport_minim_redistribuire)
-        return self.r.raport_minim
+        return raport_minim(ent, self.r)
 
     def valide(self, e: int, As_nec: float = 0.0) -> list[Varianta]:
         """Variantele care respectă regulile hard, ordonate cu comparatorul local. `As_nec` – aria pe care
@@ -319,13 +362,7 @@ class _Cautare:
         return metrici(self.alocare(stare), perechi, r.familii_separate_pe_tip, self.m.secvente)
 
     def ok_redistribuire(self, stare: dict) -> bool:
-        if not self.r.permite_redistribuire:
-            return True
-        x = [stare[self.m.entitate_zonei[k]] for k, z in enumerate(self.m.zone) if z.tip == "reazem" and z.interior]
-        x = [(v.M_Rd, v.M_Ed) for v in x if v.M_Ed > 0]
-        if all(mrd >= med - 1e-9 for mrd, med in x):
-            return True
-        return sum(a for a, _ in x) >= sum(b for _, b in x) - 1e-9 and any(mrd > med + 1e-9 for mrd, med in x)
+        return redistribuire(self.m, stare) is not None
 
     def compara(self, a, b) -> int:
         return compara(a[1], b[1], self.criterii, self.r)
@@ -337,7 +374,9 @@ class _Cautare:
                 self.pool.setdefault(ent.tip, set()).update(v.cfg for v in self.valide(e)[: max(1, r.variante_per_zona)])
         W = max(1, int(r.latime_cautare))
         stari: list[tuple[dict, dict]] = [({}, {})]
-        for e in m.ordine():
+        ordine = m.ordine()
+        ultimul_reazem = max((e for e in ordine if m.entitati[e].tip == "reazem"), key=ordine.index, default=None)
+        for e in ordine:
             ent = m.entitati[e]
             noi = []
             for stare, _ in stari:
@@ -353,14 +392,15 @@ class _Cautare:
                 noi = [x for x in noi if x[1]["familii"] <= r.max_familii]
                 if not noi:
                     raise _FaraSolutie(f"nicio soluție nu are cel mult {r.max_familii} familii de armare")
+            if r.permite_redistribuire and e == ultimul_reazem:  # toate reazemele sunt alese: bilanțul
+                noi = [x for x in noi if self.ok_redistribuire(x[0])]
+                if not noi:
+                    raise _FaraSolutie("redistribuirea nu se justifică: deficitul reazemelor sub 1 nu poate fi "
+                                       "preluat de surplusul celorlalte reazeme")
             if len(noi) > W:
                 noi.sort(key=cmp_to_key(self.compara))
                 noi = noi[:W]
             stari = noi
-        stari = [x for x in stari if self.ok_redistribuire(x[0])]
-        if not stari:
-            raise _FaraSolutie("redistribuirea pe reazemele interioare nu e justificată (ΣMRd < ΣMEd sau niciun "
-                               "reazem cu surplus)")
         stari.sort(key=cmp_to_key(self.compara))
         return stari
 
@@ -401,16 +441,23 @@ def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
     stat: dict = {}
     gasite: list[tuple[tuple[dict, dict], int]] = []
     diagnostic = []
-    for ip, profil in enumerate(reguli.profile):
-        c = _Cautare(model, reguli, profil, ip, stat)
-        try:
-            sol = c.cauta()
-        except _FaraSolutie as ex:
-            diagnostic.append(f"Profil {profil.nume}: {ex}")
-            continue
-        gasite += [(x, ip) for x in sol]
-        if reguli.oprire_la_primul_profil:
+    rezerva = False
+    for doar_rezerva in (False, True):  # profilele de rezervă: doar dacă cele obișnuite nu dau nimic
+        if gasite:
             break
+        for ip, profil in enumerate(reguli.profile):
+            if bool(profil.rezerva) != doar_rezerva:
+                continue
+            c = _Cautare(model, reguli, profil, ip, stat)
+            try:
+                sol = c.cauta()
+            except _FaraSolutie as ex:
+                diagnostic.append(f"Profil {profil.nume}: {ex}")
+                continue
+            gasite += [(x, ip) for x in sol]
+            rezerva = doar_rezerva
+            if reguli.oprire_la_primul_profil or doar_rezerva:
+                break
 
     if not gasite:
         return Propunere("insuficient", model, reguli, diagnostic=diagnostic,
@@ -427,23 +474,51 @@ def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
             vazute.add(cheie)
             unice.append(((s, met), ip))
     solutii = [_solutie(model, s, met, ip) for (s, met), ip in unice[: 1 + max(0, int(reguli.alternative))]]
-    prop = Propunere("ok", model, reguli, solutii[0], solutii[1:], diagnostic=diagnostic)
-    prop.verificare = verifica(grinda, solutii[0])
-    if reguli.permite_redistribuire and any(v.raport < 1 for v in solutii[0].variante.values()):
-        prop.mesaje.append("Soluția folosește redistribuirea pe reazemele interioare (MRd/MEd < 1 local).")
+    mesaje = list(model.mesaje)
+    if reguli.propune_etrieri:
+        for s in solutii:
+            g = deepcopy(grinda)
+            aplica(g, s, etrieri=False)
+            s.etrieri = propune_etrieri(g, reguli)
+        if not solutii[0].ok_etrieri:
+            k = next((i for i, s in enumerate(solutii) if s.ok_etrieri), None)
+            if k is not None:
+                mesaje.append(f"Soluția cea mai bună după criterii nu are etrieri posibili "
+                              f"({'; '.join(e.motiv for e in solutii[0].etrieri if not e.ok)}); s-a ales "
+                              f"alternativa {k}, care are.")
+                solutii.insert(0, solutii.pop(k))
+            else:
+                mesaje.append("Etrierii nu ajung pentru nicio soluție: " +
+                              "; ".join(f"{e.eticheta}: {e.motiv}" for e in solutii[0].etrieri if not e.ok))
+    prop = Propunere("ok", model, reguli, solutii[0], solutii[1:], mesaje=mesaje, diagnostic=diagnostic)
+    prop.verificare = verifica(grinda, solutii[0], reguli)
+    if rezerva:
+        prop.mesaje.append(f"Soluția folosește profilul de rezervă „{reguli.profile[solutii[0].profil].nume}”: "
+                           "profilele obișnuite nu au dat nicio soluție.")
+    bilant = redistribuire(model, {model.entitate_zonei[k]: solutii[0].variante[z.id]
+                                   for k, z in enumerate(model.zone)}) or []
+    if any(d < -1e-9 for _, d, _ in bilant):
+        ced = ", ".join(f"{z} (MRd/MEd = {q:.2f}, −{-d:.1f} kNm)" for z, d, q in bilant if d < -1e-9)
+        prim = ", ".join(f"{z} (+{d:.1f} kNm)" for z, d, _ in bilant if d > 1e-9)
+        prop.mesaje.append(f"Redistribuire a momentelor negative: {ced} cedează, preiau {prim}.")
     prop.timp = time.perf_counter() - t0
     return prop
 
 
-def aplica(grinda: GrindaProiect, solutie: Solutie) -> None:
-    """Scrie armarea soluției în datele deschiderilor (stirrupii și restul datelor rămân)."""
+def aplica(grinda: GrindaProiect, solutie: Solutie, etrieri: bool = True) -> None:
+    """Scrie armarea soluției în datele deschiderilor; cu `etrieri`, și etrierii propuși (dacă sunt posibili).
+    Restul datelor rămân."""
     for d, a in zip(grinda.deschideri, solutie.armare):
         for k, cfg in a.items():
             seteaza_configuratie(d.intrari, k, cfg)
+    if etrieri and solutie.etrieri:
+        aplica_etrieri(grinda, solutie.etrieri)
 
 
-def verifica(grinda: GrindaProiect, solutie: Solutie) -> list[dict]:
-    """Verificarea completă a fiecărei deschideri cu nucleul de calcul, cu armarea propusă."""
+def verifica(grinda: GrindaProiect, solutie: Solutie, reguli: Reguli | None = None) -> list[dict]:
+    """Verificarea completă a fiecărei deschideri cu nucleul de calcul, cu armarea propusă. Cu redistribuirea
+    permisă, un reazem cu MRd ≥ prag · MEd apare ca avertizare (deficitul e preluat de alte reazeme)."""
+    prag = (reguli.raport_minim_redistribuire if reguli is not None and reguli.permite_redistribuire else None)
     g = deepcopy(grinda)
     aplica(g, solutie)
     out = []
@@ -455,9 +530,12 @@ def verifica(grinda: GrindaProiect, solutie: Solutie) -> list[dict]:
         except DateInvalide as ex:
             out.append({"eticheta": et, "ok": False, "probleme": list(ex.erori), "avertizari": []})
             continue
-        prob = []
+        prob, av = [], []
         for k, s in r.sectiuni.items():
-            if not s.ok_moment:
+            if not s.ok_moment and prag is not None and k != "jos" and s.M_Rd >= prag * s.M_Ed - 1e-6:
+                av.append(f"{nume[k]}: MRd = {s.M_Rd:.1f} < MEd = {s.M_Ed:.1f} kNm (MRd/MEd = "
+                          f"{s.M_Rd / s.M_Ed:.2f}), acoperit prin redistribuire")
+            elif not s.ok_moment:
                 prob.append(f"{nume[k]}: MRd = {s.M_Rd:.1f} < MEd = {s.M_Ed:.1f} kNm")
             if not s.ok_rho_min:
                 prob.append(f"{nume[k]}: ρ = {s.rho:.4f} < ρmin = {s.rho_min:.4f}")
@@ -466,10 +544,9 @@ def verifica(grinda: GrindaProiect, solutie: Solutie) -> list[dict]:
         if not r.forte_taietoare.ok_etrieri:
             prob.append(f"etrierii nu mai sunt suficienți: VRd,s = {r.forte_taietoare.V_Rd_s:.1f} < "
                         f"Vetr = {r.forte_taietoare.V_etr:.1f} kN (forța tăietoare crește cu MRd)")
-        av = []
         if r.forte_taietoare.inclinate_necesare:
             av.append("sunt necesare bare înclinate")
         if r.cuplare.activa:
             av.append("avertizare: grindă de cuplare")
-        out.append({"eticheta": et, "ok": r.ok, "probleme": prob, "avertizari": av})
+        out.append({"eticheta": et, "ok": not prob, "probleme": prob, "avertizari": av})
     return out

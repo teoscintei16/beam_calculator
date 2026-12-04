@@ -509,8 +509,24 @@ def grinda_din_lant(sap, ml: ModelLanturi, lant: Chain, setari: SetariEtabs = Se
     return GrindaProiect(
         titlu=" + ".join(ml.etichete_reale(lant)) or " + ".join(ml.etichete(lant)), etaj=lant.story,
         sursa="etabs", lant_id=lant.id, membri=ml.etichete(lant),
-        materiale=dict(materiale or MATERIALE_IMPLICITE), deschideri=deschideri, avertizari=list(lant.warnings),
+        materiale=dict(materiale or MATERIALE_IMPLICITE), deschideri=deschideri,
+        avertizari=list(lant.warnings) + avertizari_sectiune(deschideri),
     )
+
+
+def avertizari_sectiune(deschideri) -> list[str]:
+    """Schimbările de secțiune între deschiderile vecine: la lățimi diferite armătura de pe reazem nu se
+    continuă; la înălțimi diferite se continuă doar cea de sus."""
+    out = []
+    for a, b in zip(deschideri, deschideri[1:]):
+        xa, xb = a.intrari, b.intrari
+        if abs(float(xa["b"]) - float(xb["b"])) > 1.0:
+            out.append(f"Lățimea se schimbă între {a.eticheta} și {b.eticheta} ({xa['b']:g} → {xb['b']:g} mm): "
+                       "armătura de pe reazem nu se continuă, fiecare deschidere are armarea ei pe reazem.")
+        elif abs(float(xa["h"]) - float(xb["h"])) > 1.0:
+            out.append(f"Înălțimea se schimbă între {a.eticheta} și {b.eticheta} ({xa['h']:g} → {xb['h']:g} mm): "
+                       "armătura de sus se continuă, cea de jos diferă.")
+    return out
 
 
 def lant_grinda(ml: ModelLanturi, g) -> Chain:

@@ -30,6 +30,7 @@ class Sectiune:
     fcd: float
     fyd: float
     rho_min: float
+    Ow_rho: float | None = None  # Φ etrier pentru verificarea ρmin (cel mai mic posibil: d cel mai mare)
 
     def d(self, cfg: arm.Configuratie) -> float:
         return arm.inaltime_utila(cfg, self.h, self.c, self.Ow, self.e)
@@ -44,7 +45,9 @@ class Sectiune:
         return M if z > 0 else 0.0
 
     def ok_rho(self, cfg: arm.Configuratie) -> bool:
-        return arm.arie(cfg) >= self.rho_min * self.b * self.d(cfg) - 1e-9
+        Ow = self.Ow if self.Ow_rho is None else self.Ow_rho
+        d = arm.inaltime_utila(cfg, self.h, self.c, Ow, self.e)
+        return arm.arie(cfg) >= self.rho_min * self.b * d - 1e-9
 
     def As_min(self) -> float:
         """Aria minimă orientativă (cu d pentru un rând de Ø20), pentru mesaje."""

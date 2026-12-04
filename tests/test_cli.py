@@ -148,3 +148,26 @@ def test_python_m_beam_calculator(proiect):
     r = subprocess.run([sys.executable, "-m", "beam_calculator", "proiect", "info", str(proiect), "--json"],
                        capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0 and json.loads(r.stdout)["grinzi"][0]["titlu"] == "G1"
+
+
+def test_antetul_raportului(proiect, tmp_path, capsys):
+    cod, d = rulez(capsys, "proiect", "antet", proiect, "lucrare=Bloc P+10", "beneficiar=SC Test SRL",
+                   "sef_proiect=Ing. A", "verificat=Ing. B")
+    assert cod == 0 and d["lucrare"] == "Bloc P+10"
+    assert Proiect.incarca(proiect).antet["verificat"] == "Ing. B"
+    cod, d = rulez(capsys, "proiect", "antet", proiect, "beneficiar=")
+    assert "beneficiar" not in d
+    cod, d = rulez(capsys, "proiect", "antet", proiect, "necunoscut=1")
+    assert cod == 1
+    rulez(capsys, "raport", proiect, "-o", tmp_path / "r.html", "--fara-schite")
+    h = (tmp_path / "r.html").read_text(encoding="utf-8")
+    assert "Bloc P+10" in h and "class='cartus'" in h and "Ing. A" in h and "P100-1" in h
+
+
+def test_propune_arata_etrierii(proiect, capsys):
+    cod, d = rulez(capsys, "propune", proiect, "1")
+    assert d["solutie"]["etrieri"] and all(e["ok"] for e in d["solutie"]["etrieri"])
+    cod, d = rulez(capsys, "propune", proiect, "1", "--aplica")
+    g = Proiect.incarca(proiect).grinzi[0]
+    assert [x.intrari["etrieri"][0] for x in g.deschideri] == [
+        [e["diametru"], e["pas"], e["ramuri"]] for e in d["solutie"]["etrieri"]]

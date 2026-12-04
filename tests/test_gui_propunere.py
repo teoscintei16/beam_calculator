@@ -168,3 +168,20 @@ def test_raportul_din_fereastra(fereastra):
     h = cale.read_text(encoding="utf-8")
     assert "data:image/svg+xml;base64," in h  # schița armării e inclusă
     assert fereastra.raport(tot=True, arata_dialogul=False).exists()
+
+
+def test_dialogul_datelor_pentru_raport(app):
+    from beam_calculator.gui.dialog_antet import DialogAntet
+    d = DialogAntet({"lucrare": "Bloc", "faza": "PT"})
+    assert d.campuri["lucrare"].text() == "Bloc"
+    d.campuri["verificat"].setText("  Ing. B ")
+    d.campuri["faza"].setText("")
+    assert d.antet() == {"lucrare": "Bloc", "verificat": "Ing. B"}
+
+
+def test_antetul_din_fereastra_se_pastreaza_ca_implicit(fereastra):
+    fereastra.proiect.antet = {"lucrare": "Bloc"}
+    fereastra.setari.setValue("raport/antet", '{"proiectant": "Firma"}')
+    assert fereastra.antet_implicit() == {"proiectant": "Firma"}
+    fereastra.proiect_nou()
+    assert fereastra.proiect.antet == {"proiectant": "Firma"}

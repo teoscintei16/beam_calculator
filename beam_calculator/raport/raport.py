@@ -53,6 +53,11 @@ td.t, th.t { text-align: left; }
 .schita img { max-width: 100%; max-height: 120mm; border: 1px solid #e5e7eb; }
 .mesaj { background: #fffbeb; border-left: 3px solid #b45309; padding: 4px 8px; margin: 6px 0; }
 .eroare { background: #fef2f2; border-left: 3px solid #b91c1c; padding: 4px 8px; margin: 6px 0; }
+table.antet { width: 100%; margin: 0 0 10px 0; }
+table.antet td { text-align: left; }
+table.antet td.e { width: 28%; color: #6b7280; background: #f9fafb; }
+table.cartus { width: 100%; margin: 4px 0 14px 0; }
+table.cartus td, table.cartus th { text-align: left; height: 26px; }
 """
 
 
@@ -368,12 +373,31 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
     return "".join(h)
 
 
-def document(corp: str, titlu: str, subtitlu: str = "") -> str:
-    data = _dt.datetime.now().strftime("%d.%m.%Y %H:%M")
+def antet_html(antet: dict | None) -> str:
+    """Datele lucrării și cartușul cu semnături (doar câmpurile completate)."""
+    from ..proiect import CAMPURI_ANTET
+    a = {k: str(v).strip() for k, v in (antet or {}).items() if str(v or "").strip()}
+    if not a:
+        return ""
+    semn = ("sef_proiect", "proiectat", "verificat")
+    randuri = "".join(f"<tr><td class='e'>{_e(et)}</td><td>{_e(a[k])}</td></tr>"
+                      for k, et in CAMPURI_ANTET if k in a and k not in semn)
+    h = f"<table class='antet'>{randuri}</table>" if randuri else ""
+    if any(k in a for k in semn):
+        et = dict(CAMPURI_ANTET)
+        h += ("<table class='cartus'><tr><th>Funcția</th><th>Numele</th><th style='width:35%'>Semnătura</th></tr>"
+              + "".join(f"<tr><td>{_e(et[k])}</td><td>{_e(a.get(k, ''))}</td><td></td></tr>" for k in semn)
+              + "</table>")
+    return h
+
+
+def document(corp: str, titlu: str, subtitlu: str = "", antet: dict | None = None) -> str:
+    data = (antet or {}).get("data") or _dt.datetime.now().strftime("%d.%m.%Y %H:%M")
     return ("<!DOCTYPE html><html lang='ro'><head><meta charset='utf-8'>"
             f"<title>{_e(titlu)}</title><style>{CSS}</style></head><body>"
-            f"<h1>{_e(titlu)}</h1><p class='sub'>{_e(subtitlu)}{' · ' if subtitlu else ''}generat {data} · "
-            "algoritm: Algoritm_grinzi_simple.md (pașii 1–14)</p>" + corp + "</body></html>")
+            f"<h1>{_e(titlu)}</h1>{antet_html(antet)}"
+            f"<p class='sub'>{_e(subtitlu)}{' · ' if subtitlu else ''}{_e(data)} · "
+            "algoritm: Algoritm_grinzi_simple.md (pașii 1–14), verificat cu P100-1</p>" + corp + "</body></html>")
 
 
 def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, schite: dict | None = None,
@@ -387,4 +411,4 @@ def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, 
     corp = "".join(raport_grinda(g, schite, prima=(k == 0)) for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"
-    return document(corp, titlu, " · ".join(sub))
+    return document(corp, titlu, " · ".join(sub), proiect.antet)

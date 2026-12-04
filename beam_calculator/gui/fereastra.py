@@ -56,7 +56,7 @@ class FereastraPrincipala(QMainWindow):
         self.setari = setari or QSettings(ORGANIZATIE, APLICATIE)
         self.sap = None  # SapModel după conectare
         self.model_lanturi: lanturi.ModelLanturi | None = None  # geometria, citită o dată pe conexiune
-        self.proiect = Proiect(ignorate=self._ignorate_implicite())
+        self.proiect = Proiect(ignorate=self._ignorate_implicite(), antet=self.antet_implicit())
         self.cale: Path | None = None
         self.modificat = False
         self.intreaba_la_inchidere = True  # testele o opresc
@@ -192,6 +192,7 @@ class FereastraPrincipala(QMainWindow):
         s = self.menuBar().addMenu("&Setări")
         s.addAction("Bare ignorate (dummy)…", self.alege_ignorate)
         s.addAction("Reguli de armare…", lambda: self.editeaza_reguli())
+        s.addAction("Date pentru raport…", self.editeaza_antet)
         s.addAction("Recitește geometria din ETABS", lambda: self.incarca_schita(recitire=True))
 
         v = self.menuBar().addMenu("&Vizualizare")
@@ -513,6 +514,23 @@ class FereastraPrincipala(QMainWindow):
                 pass
         return self.reguli_implicite() or Reguli()
 
+    def antet_implicit(self) -> dict:
+        try:
+            return dict(json.loads(str(self.setari.value("raport/antet", "{}") or "{}")))
+        except (ValueError, TypeError):
+            return {}
+
+    def editeaza_antet(self) -> bool:
+        from .dialog_antet import DialogAntet
+        dlg = DialogAntet(self.proiect.antet, self)
+        if dlg.exec() != DialogAntet.DialogCode.Accepted:
+            return False
+        self.proiect.antet = dlg.antet()
+        if dlg.cb_implicite.isChecked():
+            self.setari.setValue("raport/antet", json.dumps(self.proiect.antet, ensure_ascii=False))
+        self._seteaza_modificat()
+        return True
+
     def editeaza_reguli(self, parinte=None) -> Reguli | None:
         dlg = DialogReguli(self.reguli_armare(), self.reguli_implicite(), parinte or self)
         if dlg.exec() != DialogReguli.DialogCode.Accepted:
@@ -648,7 +666,7 @@ class FereastraPrincipala(QMainWindow):
                                combinatie_seismica=self.cb_seism.currentText(),
                                combinatie_gravitationala=self.cb_grav.currentText(),
                                model_etabs=self.lbl_model.toolTip(),
-                               reguli=[list(r) for r in self.lant.reguli])
+                               reguli=[list(r) for r in self.lant.reguli], antet=self.antet_implicit())
         if self.model_lanturi is not None:
             self.lant.seteaza_ignorate(self.proiect.ignorate)
         self.cale = None

@@ -42,7 +42,8 @@ from .widgeturi import LOCALE
 
 COLOANE_PROFIL = (("nume", "Nume"), ("max_randuri", "Rânduri max"), ("max_diametru", "Φ max"),
                   ("max_bare_rand1", "Bare rând 1"), ("max_bare_rand2", "Bare rând 2"),
-                  ("max_bare_rand3", "Bare rând 3"), ("permite_mix", "Rând mixt"), ("descriere", "Descriere"))
+                  ("max_bare_rand3", "Bare rând 3"), ("permite_mix", "Rând mixt"), ("rezerva", "Rezervă"),
+                  ("descriere", "Descriere"))
 
 
 def _numere(text: str) -> list[float]:
@@ -221,7 +222,8 @@ class DialogReguli(QDialog):
         hh = self.profile.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setStretchLastSection(True)
-        info = QLabel("Motorul încearcă profilele în ordine și se oprește la primul care dă soluții (vezi Căutare). "
+        info = QLabel("Motorul compară soluțiile profilelor obișnuite (sau se oprește la primul cu soluții, vezi "
+                      "Căutare); profilele „Rezervă” se încearcă doar dacă celelalte nu dau nimic. "
                       "„Bare rând 1”: auto = după lățime (tabul Rânduri), un număr, sau gol = doar geometria. "
                       "„Bare rând 2/3” = 0 interzice rândul.")
         info.setWordWrap(True)
@@ -246,7 +248,7 @@ class DialogReguli(QDialog):
         t.insertRow(r)
         for j, (cheie, _) in enumerate(COLOANE_PROFIL):
             v = getattr(p, cheie)
-            if cheie == "permite_mix":
+            if cheie in ("permite_mix", "rezerva"):
                 it = QTableWidgetItem()
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(Qt.CheckState.Checked if v else Qt.CheckState.Unchecked)
@@ -270,7 +272,7 @@ class DialogReguli(QDialog):
             v = {}
             for j, (cheie, _) in enumerate(COLOANE_PROFIL):
                 it = t.item(r, j)
-                if cheie == "permite_mix":
+                if cheie in ("permite_mix", "rezerva"):
                     v[cheie] = it.checkState() == Qt.CheckState.Checked
                     continue
                 text = it.text().strip() if it else ""

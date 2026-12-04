@@ -22,6 +22,7 @@ sau `titlu@etaj` când titlul se repetă pe mai multe etaje. **Deschiderile** (`
 ```
 python -m beam_calculator proiect nou  P.grinzi [--seism "121.T1_ENVE SEISM"] [--grav "900.GS"] [--suprascrie]
 python -m beam_calculator proiect info P.grinzi
+python -m beam_calculator proiect antet P.grinzi [lucrare="Bloc P+10" beneficiar=… sef_proiect=… verificat=… …]
 python -m beam_calculator grinda  nou     P.grinzi --titlu G1 [--etaj P] [--deschideri 3] [--L 6] [--reazeme-separate]
 python -m beam_calculator grinda  arata   P.grinzi G1 [--deschidere 2]
 python -m beam_calculator grinda  seteaza P.grinzi G1 [--deschidere 1-2] cheie=valoare …
@@ -49,11 +50,14 @@ python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [-
 
 - `calcul` verifică toate deschiderile cu armarea din proiect și afișează MEd / MRd / ρ pe secțiuni, etrierii și
   mesajele nucleului; `--salveaza` scrie rezumatele în proiect (ca interfața).
-- `propune` rulează motorul de propunere (docs/motor_armare.md) și arată soluția pe zone, verificarea fiecărei
-  deschideri și, cu `--alternative`, alternativele. **Regulile**: `--reguli fișier` > regulile proiectului (puse din
+- `propune` rulează motorul de propunere (docs/motor_armare.md) și arată soluția pe zone, etrierii propuși,
+  verificarea fiecărei deschideri și, cu `--alternative`, alternativele. **Regulile**: `--reguli fișier` > regulile proiectului (puse din
   interfață sau cu `reguli seteaza --proiect`) > cele implicite. Regulile „implicite” ale interfeței (QSettings) nu
   se folosesc în CLI: exportă-le din interfață într-un fișier, dacă e nevoie. `--aplica` scrie soluția recomandată
-  (`--aplica 2` = alternativa 2) în deschideri, recalculează grinda și salvează proiectul (sau în `-o`).
+  (`--aplica 2` = alternativa 2) în deschideri, cu etrierii propuși, recalculează grinda și salvează proiectul
+  (sau în `-o`).
+- `proiect antet` arată sau setează datele lucrării din antetul și cartușul raportului (lucrare, amplasament,
+  beneficiar, proiectant, nr_proiect, faza, sef_proiect, proiectat, verificat, data; `cheie=` șterge).
 - `raport` recalculează grinzile alese și scrie raportul de calcul (pașii 1–14, formulele, schițele armării). PDF-ul
   se tipărește cu QtWebEngine fără fereastră (`QT_QPA_PLATFORM=offscreen` e pus automat); fără QtWebEngine, doar HTML.
 

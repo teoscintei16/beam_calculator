@@ -217,6 +217,22 @@ def cmd_proiect_info(a) -> tuple[dict, str]:
     return d, "\n".join(L)
 
 
+def cmd_proiect_antet(a) -> tuple[dict, str]:
+    from .proiect import CAMPURI_ANTET
+    pr = _incarca(a.fisier)
+    chei = dict(CAMPURI_ANTET)
+    for k, v in _atribuiri(a.valori or []):
+        if k not in chei:
+            raise EroareCli(f"câmp necunoscut „{k}”. Câmpuri: {', '.join(chei)}")
+        if v:
+            pr.antet[k] = v
+        else:
+            pr.antet.pop(k, None)
+    if a.valori:
+        _salveaza(pr, a.fisier)
+    return dict(pr.antet), "\n".join(f"  {chei[k]:20} {pr.antet.get(k, '—')}  ({k})" for k in chei)
+
+
 def cmd_grinda_nou(a) -> tuple[dict, str]:
     pr = _incarca(a.fisier)
     g = GrindaProiect(a.titlu, etaj=a.etaj or "", armare_continua=not a.reazeme_separate)
@@ -376,6 +392,10 @@ def _solutie_dict(prop, s) -> dict:
                      "armare": v.text, "As": round(v.As, 1), "M_Rd": round(v.M_Rd, 2), "raport": round(v.raport, 3)})
     return {"profil": prop.reguli.profile[s.profil].nume, "zone": zone,
             "armare": [{k: arm.text(c) for k, c in x.items()} for x in s.armare],
+            "etrieri": [{"deschidere": e.deschidere + 1, "eticheta": e.eticheta, "ok": e.ok, "diametru": e.diametru,
+                         "pas": e.pas, "ramuri": e.ramuri, "text": e.text, "V_etr": round(e.V_etr, 2),
+                         "V_Rd_s": round(e.V_Rd_s, 2), "s_max": round(e.s_max, 1), "motiv": e.motiv}
+                        for e in s.etrieri],
             "metrici": {k: v for k, v in s.metrici.items() if isinstance(v, (int, float, str))}}
 
 
@@ -400,6 +420,8 @@ def cmd_propune(a) -> tuple[dict, str, int]:
     for z in d["solutie"]["zone"]:
         L.append(f"  {z['eticheta']:42} {z['armare']:22} As {z['As']:7.0f}  MEd {z['M_Ed']:8.1f}  "
                  f"MRd {z['M_Rd']:8.1f}  {z['raport']:5.2f}")
+    for e in d["solutie"]["etrieri"]:
+        L.append(f"  etrieri {e['eticheta']}: {e['text']} {'' if e['ok'] else '– NU AJUNG '}({e['motiv']})")
     for v in prop.verificare:
         L.append(f"  verificare {v['eticheta']}: {'OK' if v['ok'] else 'NU TRECE'}"
                  + "".join(f"\n    - {p}" for p in v["probleme"]) + "".join(f"\n    · {w}" for w in v["avertizari"]))
@@ -408,7 +430,8 @@ def cmd_propune(a) -> tuple[dict, str, int]:
     if a.alternative:
         for k, alt in enumerate(d["alternative"], 1):
             L.append(f"  alternativa {k} (profil {alt['profil']}): "
-                     + "; ".join(f"{z['zona']} {z['armare']}" for z in alt["zone"]))
+                     + "; ".join(f"{z['zona']} {z['armare']}" for z in alt["zone"])
+                     + ("; etrieri " + ", ".join(e["text"] for e in alt["etrieri"]) if alt["etrieri"] else ""))
     elif prop.alternative:
         L.append(f"  ({len(prop.alternative)} alternative: --alternative le arată)")
     if a.aplica is not None:
@@ -794,6 +817,11 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("--suprascrie", action="store_true")
     x = cmd(s, "info", cmd_proiect_info, "datele proiectului și lista grinzilor")
     x.add_argument("fisier")
+    x = cmd(s, "antet", cmd_proiect_antet, "datele lucrării pentru raport: arată sau setează cheie=valoare "
+                                           "(lucrare, amplasament, beneficiar, proiectant, nr_proiect, faza, "
+                                           "sef_proiect, proiectat, verificat, data; valoare goală = șterge)")
+    x.add_argument("fisier")
+    x.add_argument("valori", nargs="*", metavar="cheie=valoare")
 
     # grinda
     s = grupa("grinda", "grinzile proiectului (selectate după număr, id, titlu sau titlu@etaj)")

@@ -5,7 +5,7 @@
 | **Versiune** | 1.1 – 03.12.2026 (din dosarul de lucru v2.3; termenii explicați la fiecare formulă) |
 | **Origine** | Logica foii `B4` din `Calcul_grinzi.xlsx`, corectată și completată cu deciziile de proiectare din 03.12.2026 |
 | **Domeniu** | Grinzi simple (necuplate), dimensionate la capete pentru eforturile din gruparea seismică, cu forța tăietoare din capacitate |
-| **Stare normativă** | Armarea minimă după EN 1998-1 / EN 1992-1-1; avertizarea „grindă de cuplare” după CR 2-1-1.1/2022. **Nu a fost încă comparat cu P100-1.** |
+| **Stare normativă** | Armarea minimă după EN 1998-1 / EN 1992-1-1; avertizarea „grindă de cuplare” după CR 2-1-1.1/2022. **Verificat cu P100-1 de utilizator (04.12.2026).** |
 | **Unități** | mm, N/mm², kN, kNm, m (doar pentru $L$). Separator zecimal „.” |
 
 ---
@@ -455,4 +455,4 @@ Este grinda **E8** din `Calcul_grinzi.xlsx`, foaia `B4`.
 - **EN 1998-1:2004**, 5.4.3.1.2(5)P, ec. (5.12) – armarea minimă a grinzilor în DCM/DCH. Text consultat din surse secundare; de confirmat pe SR EN 1998-1 și anexa națională.
 - **EN 1992-1-1:2004**, 9.2.1.1(1), ec. (9.1N) – armarea minimă în DCL. De confirmat pe SR EN 1992-1-1 și anexa națională.
 - **CR 2-1-1.1/2022**, 1.3 (definiția grinzii de cuplare), rel. (5.15), (5.16). Din conversia transmisă de utilizator (marcată „verificat_ai”, fără verificare umană).
-- **`Calcul_grinzi.xlsx`, foaia `B4`** – logica de calcul inițială. Restul pașilor (capacitatea, forța tăietoare din capacitate, criteriul $\zeta$, etrierii) reproduc fișierul sursă, cu corecțiile hotărâte. **Nu au fost comparați cu P100-1.**
+- **`Calcul_grinzi.xlsx`, foaia `B4`** – logica de calcul inițială. Restul pașilor (capacitatea, forța tăietoare din capacitate, criteriul $\zeta$, etrierii) reproduc fișierul sursă, cu corecțiile hotărâte. Verificați cu P100-1 de utilizator (04.12.2026).

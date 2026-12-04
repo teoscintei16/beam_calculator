@@ -45,6 +45,12 @@ MATERIALE_IMPLICITE = {"beton": "C30/37", "fyk": 500.0, "fyd": 435.0, "gamma_Rd"
 # reazemul la un capăt al deschiderii: „zona” = cât intră reazemul spre deschidere de la nod (zona rigidă),
 # „dincolo” = cât se întinde de cealaltă parte a nodului (m); un stâlp de 40 cm: 0.20 / 0.20
 REAZEM_IMPLICIT = {"tip": "stâlp", "zona": 0.20, "dincolo": 0.20}
+# datele lucrării pentru antetul și cartușul raportului de calcul: (cheie, eticheta)
+CAMPURI_ANTET = (
+    ("lucrare", "Lucrarea"), ("amplasament", "Amplasament"), ("beneficiar", "Beneficiar"),
+    ("proiectant", "Proiectant (firma)"), ("nr_proiect", "Nr. proiect"), ("faza", "Faza"),
+    ("sef_proiect", "Șef proiect"), ("proiectat", "Proiectat"), ("verificat", "Verificat"), ("data", "Data"),
+)
 
 
 def intrari_implicite() -> dict:
@@ -106,6 +112,7 @@ class Proiect:
     grinzi: list[GrindaProiect] = field(default_factory=list)
     note: str = ""
     reguli_armare: dict = field(default_factory=dict)  # regulile motorului de propunere; gol = implicite
+    antet: dict = field(default_factory=dict)  # datele lucrării pentru raport (CAMPURI_ANTET)
 
     def grinda(self, id_: str) -> GrindaProiect | None:
         return next((g for g in self.grinzi if g.id == id_), None)

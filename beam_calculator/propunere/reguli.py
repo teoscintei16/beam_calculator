@@ -38,6 +38,7 @@ class Profil:
     max_bare_rand3: int = 0
     permite_mix: bool = False
     descriere: str = ""
+    rezerva: bool = False  # se încearcă doar dacă profilele obișnuite nu dau nicio soluție
 
     def limita_rand1(self, b: float, reguli: "Reguli") -> int | None:
         v = str(self.max_bare_rand1).strip().lower()
@@ -49,14 +50,16 @@ class Profil:
 
 
 PROFILE_IMPLICITE = [
-    Profil("0 – strict", 2, 18.0, "auto", 2, 0, False,
-           "max 2 rânduri, Φ ≤ 18, max 2 bare în rândul 2, rânduri uniforme, rândul 1 după lățime"),
-    Profil("1 – optimizare fină pe rând", 2, 25.0, "auto", 2, 0, True,
-           "Φ ≤ 25; rânduri mixte (2 diametre apropiate, simetric) doar dacă evită un diametru mai mare, "
+    Profil("0 – strict", 2, 20.0, "auto", 2, 0, False,
+           "max 2 rânduri, Φ ≤ 20, max 2 bare în rândul 2, rânduri uniforme, rândul 1 după lățime"),
+    Profil("1 – optimizare fină pe rând", 2, 22.0, "auto", 2, 0, True,
+           "Φ ≤ 22; rânduri mixte (2 diametre apropiate, simetric) doar dacă evită un diametru mai mare, "
            "mai multe bare sau un rând în plus"),
-    Profil("2 – relaxare pe rândul 2", 2, 25.0, "", 3, 0, True, "3 bare în rândul 2, dacă geometria permite"),
-    Profil("3 – relaxare pe diametru", 2, 28.0, "", 3, 0, True, "Φ ≤ 28 – diametre foarte mari, doar ca ultimă soluție"),
-    Profil("4 – relaxare pe numărul de rânduri", 3, 28.0, "", 3, 2, True, "3 rânduri (max 2 bare în rândul 3): soluție de avarie"),
+    Profil("2 – relaxare pe rândul 2", 2, 22.0, "", 3, 0, True, "3 bare în rândul 2, dacă geometria permite"),
+    Profil("3 – trei rânduri", 3, 22.0, "", 3, 2, True,
+           "rezervă: 3 rânduri (max 2 bare în rândul 3), doar dacă profilele 0–2 nu dau soluții", rezerva=True),
+    Profil("4 – diametre mari", 3, 25.0, "", 3, 2, True,
+           "rezervă: Φ25 – excepțional, doar dacă Φ ≤ 22 nu ajunge", rezerva=True),
 ]
 
 
@@ -96,8 +99,9 @@ class Reguli:
     diametru_minim: float = _p(14.0, "Diametrul minim [mm]", "Diametre", "Regulă hard: Φ ≥ 14.", min=6, max=40)
 
     # --- bare pe rânduri
-    min_bare_rand1: int = _p(2, "Minim bare în rândul 1", "Rânduri", "Regulă hard: cel puțin 2 bare (la colțuri).",
-                             min=2, max=10)
+    min_bare_rand1: int = _p(3, "Minim bare în rândul 1", "Rânduri",
+                             "Regulă hard: 3Φ14 e armarea minimă absolută, deci cel puțin 3 bare în rândul 1 "
+                             "(documentele cer cel puțin 2, la colțuri).", min=2, max=10)
     min_bare_rand_superior: int = _p(2, "Minim bare în rândurile 2 și 3", "Rânduri",
                                      "Documentele numesc „mic” 1–2 bare în rândul 2; implicit 2 (sub barele de colț). "
                                      "Pune 1 ca să permiți o singură bară centrală.", min=1, max=10)
@@ -116,7 +120,12 @@ class Reguli:
     mix_max_trepte: int = _p(3, "Diferența maximă între diametre [trepte]", "Rânduri mixte",
                              "Trepte în lista diametrelor (14→20 = 3 trepte). Documentele dau ±2 (o deschidere), ±3 "
                              "(continue) și „o treaptă sau 4 mm” (pseudocod); exemplul ideal 2Φ22 + 2Φ16 cere 3 trepte, "
-                             "deci implicit 3.", min=1, max=6)
+                             "deci implicit 3 – dar numai pentru diametre mari (vezi mai jos).", min=1, max=6)
+    mix_diametru_mic: float = _p(16.0, "Diametre mici: Φ mic al rândului sub [mm]", "Rânduri mixte",
+                                 "Când diametrul mic al rândului mixt e sub această valoare, diferența maximă e cea de "
+                                 "mai jos: 2Φ22 + 2Φ16 e bun, 2Φ20 + 2Φ14 nu.", min=0, max=40)
+    mix_trepte_diametre_mici: int = _p(2, "Diferența maximă între diametre mici [trepte]", "Rânduri mixte",
+                                       min=1, max=6)
     mix_max_diferenta_mm: float = _p(0.0, "Diferența maximă între diametre [mm] (0 = fără limită)", "Rânduri mixte",
                                      min=0, max=20)
     mix_min_bare_pe_diametru: int = _p(2, "Minim bare din fiecare diametru, pe un rând mixt", "Rânduri mixte",
@@ -144,9 +153,10 @@ class Reguli:
                              "Regulă hard: MRd / MEd ≤ 1.5. Nu se aplică zonelor guvernate de armarea minimă sau de "
                              "regula de 50 % (vezi toleranța constructivă).", min=0, max=5, pas=0.05)
     toleranta_constructiva: float = _p(0.35, "Toleranța constructivă (peste aria minimă)", "Rezistență",
-                                       "O zonă unde nicio armare nu poate respecta raportul maxim (moment mic: decide "
-                                       "armarea minimă sau regula de 50 %) acceptă variantele cu aria cel mult cu atât peste "
-                                       "cea mai mică arie posibilă (0.35 = +35 %).", min=0, max=3, pas=0.05)
+                                       "Armare constructivă: o zonă unde nicio armare nu poate respecta raportul maxim "
+                                       "(moment mic: decide armarea minimă 3Φ14, ρmin sau regula de 50 %) nu mai ține cont "
+                                       "de raport; acceptă variantele cu aria cel mult cu atât peste cea mai mică arie "
+                                       "posibilă (0.35 = +35 %).", min=0, max=3, pas=0.05)
     procent_camp: float = _p(0.5, "As câmp > procent × max(As reazeme)", "Rezistență",
                              "Regulă hard (pasul 7.3): în câmp cel puțin 50 % din armătura maximă de pe reazemele "
                              "deschiderii.", min=0, max=1, pas=0.05)
@@ -169,16 +179,62 @@ class Reguli:
     # --- grinzi continue
     reazem_comun: str = _p("grinda", "Armare comună pe reazemele interioare", "Grinzi continue",
                            "„grinda”: după bifa din tabul grinzii; „da” / „nu”: impus.", variante=["grinda", "da", "nu"])
-    permite_redistribuire: bool = _p(False, "Se permite redistribuirea pe reazemele interioare", "Grinzi continue",
-                                     "Un reazem interior poate avea MRd / MEd ≥ pragul de mai jos dacă suma MRd / suma MEd pe "
-                                     "toate reazemele interioare ≥ 1 și există un alt reazem cu surplus. Niciodată în câmp. "
-                                     "Atenție: verificarea pe deschidere va arăta MRd < MEd la acel reazem.")
+    reazem_separat_la_latimi_diferite: bool = _p(True, "Reazem separat unde lățimea se schimbă", "Grinzi continue",
+                                                 "Unde două deschideri vecine au lățimi diferite, armătura de pe reazem "
+                                                 "nu se continuă: fiecare parte primește armarea ei (nu se mai "
+                                                 "uniformizează pe reazem). La înălțimi diferite armătura de sus se "
+                                                 "continuă (contează secțiunea mai slabă), iar cea de jos e oricum "
+                                                 "separată pe deschideri.")
+    toleranta_latime: float = _p(1.0, "Toleranța la compararea lățimilor [mm]", "Grinzi continue", min=0, max=100)
+    permite_redistribuire: bool = _p(False, "Se permite redistribuirea momentelor negative între reazeme",
+                                     "Grinzi continue",
+                                     "Un reazem poate rămâne cu MRd / MEd ≥ pragul de mai jos (ex. 0.9) dacă deficitul lui "
+                                     "(MEd − MRd) e preluat de alte reazeme ale aceleiași grinzi care au surplus (MRd − MEd): "
+                                     "suma surplusurilor ≥ suma deficitelor. Doar momente negative (reazeme), niciodată "
+                                     "în câmp. Verificarea pe deschidere arată deficitul ca avertizare „acoperit prin "
+                                     "redistribuire”.")
+    redistribuire_reazeme: str = _p("toate", "Reazemele care pot ceda moment", "Grinzi continue",
+                                    "„toate”: orice reazem (inclusiv de capăt) poate rămâne sub 1; „interioare”: doar "
+                                    "reazemele interioare. Surplusul îl pot prelua toate reazemele grinzii.",
+                                    variante=["toate", "interioare"])
     raport_minim_redistribuire: float = _p(0.9, "MRd / MEd minim cu redistribuire", "Grinzi continue", min=0.5, max=1,
                                            pas=0.01)
     max_familii: int = _p(0, "Număr maxim de familii de armare (0 = oricâte)", "Grinzi continue",
                           "Familie = o configurație de armare (ex. 3Φ20 + 2Φ16) folosită în una sau mai multe zone.",
                           min=0, max=50)
     familii_separate_pe_tip: bool = _p(True, "Familiile se numără separat pentru câmp și reazeme", "Grinzi continue")
+
+    # --- etrieri
+    propune_etrieri: bool = _p(True, "Propune și etrierii", "Etrieri",
+                               "După armarea longitudinală: diametrul, pasul și ramurile, pe fiecare deschidere. MRd mai "
+                               "mare înseamnă forță tăietoare de calcul mai mare, deci armarea longitudinală cu raport "
+                               "mic ajută etrierii. Dacă soluția recomandată nu are etrieri posibili, se alege prima "
+                               "alternativă care are.")
+    etrieri_diametre: list = _p([8.0, 10.0, 12.0], "Diametrele etrierilor [mm]", "Etrieri",
+                                "Implicit fără Φ14: mai bine mai multe ramuri de Φ12.", tip="lista_numere")
+    etrieri_ramuri: list = _p([2, 3, 4], "Numărul de ramuri admis", "Etrieri", tip="lista_numere")
+    etrieri_ordine: str = _p("ramuri", "Ordinea încercărilor", "Etrieri",
+                             "„ramuri”: întâi 2 ramuri cu Φ8, Φ10, Φ12, apoi 3 ramuri etc. (mai multe ramuri abia când "
+                             "Φ12 nu ajunge); „diametru”: întâi Φ8 cu 2, 3, 4 ramuri, apoi Φ10 …",
+                             variante=["ramuri", "diametru"])
+    etrieri_pas_treapta: float = _p(25.0, "Pasul se rotunjește în jos la [mm]", "Etrieri", min=5, max=100)
+    etrieri_pas_minim_preferat: float = _p(100.0, "Pasul minim preferat [mm]", "Etrieri",
+                                           "Sub el se coboară doar dacă nicio pereche ramuri / Φ nu ajunge altfel.",
+                                           min=40, max=300)
+    etrieri_pas_minim: float = _p(75.0, "Pasul minim absolut [mm]", "Etrieri", min=40, max=300)
+    etrieri_pas_max_DCH: float = _p(150.0, "Pas maxim în zona critică, DCH [mm]", "Etrieri",
+                                    "s ≤ min(h/4, această valoare, k·Φl,min). Valorile implicite (DCH: 150 mm, 7Φl; "
+                                    "DCM: 200 mm, 8Φl) sunt de verificat cu P100-1, §5.3.4.1.2.", min=50, max=400)
+    etrieri_k_dbL_DCH: float = _p(7.0, "k pentru k·Φl,min, DCH", "Etrieri", min=1, max=30)
+    etrieri_pas_max_DCM: float = _p(200.0, "Pas maxim în zona critică, DCM [mm]", "Etrieri", min=50, max=400)
+    etrieri_k_dbL_DCM: float = _p(8.0, "k pentru k·Φl,min, DCM", "Etrieri", min=1, max=30)
+    etrieri_pas_max_DCL: float = _p(300.0, "Pas maxim, DCL [mm]", "Etrieri", "s ≤ min(0.75·d, această valoare).",
+                                    min=50, max=600)
+    etrieri_raport_dbL: float = _p(0.25, "Φ etrier ≥ raport × Φl,max", "Etrieri", min=0, max=1, pas=0.05)
+    etrieri_ramuri_max_bare: bool = _p(True, "Ramuri ≤ barele din rândul 1", "Etrieri",
+                                       "Fiecare ramură prinde o bară longitudinală (sus și jos).")
+    etrieri_uniformi: bool = _p(False, "Aceiași etrieri pe toată grinda", "Etrieri",
+                                "Perechea cea mai „grea” și pasul cel mai mic, pe toate deschiderile.")
 
     # --- căutare
     variante_per_zona: int = _p(15, "Variante păstrate pe zonă", "Căutare",
@@ -188,10 +244,11 @@ class Reguli:
                              "Câte soluții parțiale se păstrează la fiecare pas. Mai mare = mai exact, mai lent. La o grindă "
                              "simplă valoarea implicită face căutarea exhaustivă.", min=10, max=20000)
     alternative: int = _p(5, "Alternative afișate", "Căutare", min=0, max=50)
-    oprire_la_primul_profil: bool = _p(True, "Oprire la primul profil cu soluții", "Căutare",
-                                       "Ca în documente: dacă un profil dă soluții, profilele următoare nu se mai "
-                                       "încearcă. Debifat: se compară soluțiile tuturor profilelor (la egalitate câștigă "
-                                       "profilul mai strict).")
+    oprire_la_primul_profil: bool = _p(False, "Oprire la primul profil cu soluții", "Căutare",
+                                       "Debifat (implicit): se compară soluțiile tuturor profilelor obișnuite (la egalitate "
+                                       "câștigă profilul mai strict), ca 3Φ22 să poată bate 5Φ18. Bifat: ca în documente, "
+                                       "primul profil care dă soluții oprește căutarea. Profilele de rezervă se încearcă "
+                                       "oricum doar dacă cele obișnuite nu dau nimic.")
     familii_pool: bool = _p(True, "Variantele unei zone se completează cu configurațiile zonelor de același tip",
                             "Căutare", "Ajută la refolosirea acelorași familii de armare pe grinzile continue.")
 

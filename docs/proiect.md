@@ -16,6 +16,8 @@ Proiect
 ├─ perete_max                   limita peretelui traversat [m]
 ├─ reguli                       reguli de lanț pe etichete, ex. [["B28", "B48"]]
 ├─ note
+├─ reguli_armare                regulile motorului de propunere (gol = implicite), vezi motor_armare.md
+├─ antet                        datele lucrării pentru raport: lucrare, beneficiar, proiectant, cartușul …
 └─ grinzi[]  GrindaProiect
    ├─ id, titlu ("B28 + B48"), etaj, sursa ("etabs" | "manual")
    ├─ lant_id (numele unice ETABS), membri (etichetele, inclusiv barele ignorate)

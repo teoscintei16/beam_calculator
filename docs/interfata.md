@@ -70,6 +70,9 @@ Un lanț ales manual care nu formează o grindă continuă (unghi prea mare, per
 **forțat**: grupurile se pun cap la cap, iar motivul apare cu culoarea de atenționare (vezi
 [grinzi_continue.md](grinzi_continue.md)).
 
+*Setări → Date pentru raport…*: lucrarea, beneficiarul, proiectantul, faza, persoanele din cartuș (șef proiect,
+proiectat, verificat) și data. Se salvează în proiect; bifa „Folosește și ca implicite” le pune la proiectele noi.
+
 Aceleași operații, fără interfață: [cli.md](cli.md) (`propune`, `raport`, `reguli`).
 
 ## Scurtături
