@@ -171,3 +171,70 @@ def test_propune_arata_etrierii(proiect, capsys):
     g = Proiect.incarca(proiect).grinzi[0]
     assert [x.intrari["etrieri"][0] for x in g.deschideri] == [
         [e["diametru"], e["pas"], e["ramuri"]] for e in d["solutie"]["etrieri"]]
+
+
+def _stiva_salvata(tmp_path, f_tinta=1.04):
+    from beam_calculator import redistribuire_verticala as rv
+    from tests.test_redistribuire_plan import _stiva
+    from tests.test_redistribuire_verticala import _grinda
+    cap = rv.capacitate_maxima(_grinda("E3", 100.0))[0]
+    pr = _stiva(min(cap["jos"], cap["dr"]), f_tinta)
+    p = tmp_path / "stiva.grinzi"
+    pr.salveaza(p)
+    return p
+
+
+def test_armeaza_schita_si_etaj(tmp_path, capsys):
+    p = _stiva_salvata(tmp_path, 1.09)
+    cod, d = rulez(capsys, "armeaza", p, "--etaj", "E3", "--jurnal")
+    assert {g["etaj"] for g in d["grinzi"]} == {"E3"}
+    b1 = next(g for g in d["grinzi"] if g["titlu"] == "B1")
+    assert b1["stare"] == "redistribuiri" and b1["ok"] and b1["folosite"]
+    assert cod == (0 if all(g["ok"] for g in d["grinzi"]) else 2)
+    cod, d = rulez(capsys, "calcul", p, "--etaj", "E3")
+    assert {g["etaj"] for g in d["grinzi"]} == {"E3"}
+    cod, d = rulez(capsys, "manual", "arata", p, "B1@E3")
+    assert cod == 0 and d["seism"]
+    cod, d = rulez(capsys, "schita", p, "B1@E3", "-o", tmp_path / "schite", "--vederi", "auto", "deschideri")
+    assert cod == 0
+    nume = {f.split("\\")[-1].split("/")[-1] for f in d["fisiere"]}
+    assert any(n.endswith("_B1.png") for n in nume) and any(n.endswith("_B1_D1.png") for n in nume)
+    assert any("_verticala" in n or "_plan" in n for n in nume)
+    assert all((tmp_path / "schite" / "E3" / n).stat().st_size > 1000 for n in nume)
+    assert rulez(capsys, "calcul", p, "--etaj", "E99")[0] == 1
+
+
+def test_manual_reazem_si_delta(proiect, capsys):
+    from beam_calculator import redistribuire as red
+    from beam_calculator import redistribuire_camp as rc
+    cod, d = rulez(capsys, "manual", "reazem", proiect, "G1", "D1:st", "D2:dr")
+    assert cod == 0 and d["cedeaza"] == "D1:st" and d["preia"] == "D2:dr"
+    g = Proiect.incarca(proiect).grinzi[0]
+    assert red.manuale(g) == [((0, "st"), (1, "dr"))]
+    assert rulez(capsys, "manual", "reazem", proiect, "G1", "D1:dr", "D2:st")[0] == 1  # reazemul comun: automat
+    cod, d = rulez(capsys, "manual", "arata", proiect, "G1")
+    assert d["reazem_reazem"][0]["preia"] == "D2:dr"
+    assert rulez(capsys, "manual", "reazem", proiect, "G1", "D1:st", "--sterge")[0] == 0
+    assert not red.manuale(Proiect.incarca(proiect).grinzi[0])
+    cod, d = rulez(capsys, "manual", "delta", proiect, "G1", "D1:dr", "5")
+    assert cod == 0 and d["deschideri"] == [1, 2]
+    g = Proiect.incarca(proiect).grinzi[0]
+    assert rc.factori(g.deschideri[0].intrari)[1] == pytest.approx(0.05)
+    assert rulez(capsys, "manual", "delta", proiect, "G1", "D1:dr", "50")[0] == 1  # peste limită
+    assert rulez(capsys, "manual", "delta", proiect, "G1", "D1:x", "5")[0] == 1
+
+
+def test_manual_transfer(tmp_path, capsys):
+    from beam_calculator import redistribuire_verticala as rv
+    p = _stiva_salvata(tmp_path)
+    cod, d = rulez(capsys, "manual", "transfer", p, "B1@E3", "D1:dr")
+    assert cod == 0 and any("B1@E4" in c for c in d["candidati"])
+    cod, d = rulez(capsys, "manual", "transfer", p, "B1@E3", "D1:dr", "--spre", "B1@E4", "D1:dr", "--reducere", "0.02")
+    assert d["factor"] == pytest.approx(0.98)
+    pr = Proiect.incarca(p)
+    g = next(x for x in pr.grinzi if x.titlu == "B1" and x.etaj == "E3")
+    assert rv.factor(g.deschideri[0].intrari, "J") == pytest.approx(0.98)
+    assert rulez(capsys, "manual", "transfer", p, "B1@E3", "D1:dr", "--spre", "B2@E9", "D1:dr")[0] == 1
+    assert rulez(capsys, "manual", "transfer", p, "B1@E3", "--anuleaza")[0] == 0
+    g = next(x for x in Proiect.incarca(p).grinzi if x.titlu == "B1" and x.etaj == "E3")
+    assert rv.factor(g.deschideri[0].intrari, "J") == pytest.approx(1.0)

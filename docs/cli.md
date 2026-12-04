@@ -47,9 +47,18 @@ Cheile pentru `grinda seteaza`:
 ## Calcul, propunere, raport
 
 ```
-python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--salveaza]
+python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--etaj E3 E11] [--salveaza]
 python -m beam_calculator propune P.grinzi G1 [--reguli r.json] [--alternative] [--aplica [K]] [-o alt.grinzi]
-python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
+python -m beam_calculator armeaza P.grinzi [G1 …] [--etaj E3 E11] [--de-la-zero] [--fara camp plan verticala]
+                                  [--fara-redistribuiri] [--jurnal] [--progres] [-o alt.grinzi]
+python -m beam_calculator raport  P.grinzi [G1 …] [--etaj E3] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
+python -m beam_calculator schita  P.grinzi [G1 …] [--etaj E3 E11] -o schite [--format png|svg|pdf]
+                                  [--vederi auto grinda verticala plan deschideri] [--tema deschisa|inchisa]
+python -m beam_calculator manual arata    P.grinzi B77@E5
+python -m beam_calculator manual reazem   P.grinzi B77@E5 D1:st D2:dr | D1:st --sterge
+python -m beam_calculator manual delta    P.grinzi B77@E5 D1:dr 8          (0 = elimină)
+python -m beam_calculator manual transfer P.grinzi B77@E5 D1:st [--spre B77@E6 D1:st …] [--reducere 0.03]
+                                          [--lista] | --anuleaza
 python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--limita 0.2] [--permite] [--aplica | --anuleaza]
                                    [--fara-cascada] [--cascada-max 8] [--schita elevatie.svg]
 python -m beam_calculator diagrama P.grinzi B37@E3 -o schite/B37
@@ -57,6 +66,23 @@ python -m beam_calculator plan     P.grinzi B37@E3 [--limita 0.05] [--permite] [
 python -m beam_calculator rezolva  P.grinzi B37@E3 [--fara camp plan verticala] [-o alt.grinzi]
 ```
 
+- `armeaza` – ca butonul **Propune și calculează tot**: propunerea pe grinzile alese (implicit toate; `--etaj`
+  filtrează), calculul proiectului, apoi – pe cele insuficiente – redistribuirile automate în ordine (`rezolva`; doar
+  dacă ajung), calculul final al tuturor grinzilor; salvează. Întâi toate propunerile, apoi redistribuirile: donorii
+  au deja armarea propusă. `--de-la-zero` șterge întâi redistribuirile grinzilor alese (δ, săgețile reazem → reazem,
+  transferurile din seism în care sunt implicate). Cod 0 = toate verificate, 2 = au rămas grinzi cu probleme.
+- `schita` – schița armării exact ca în tabul „Schiță interactivă”: armătura, M_Rd / M_Ed, etrierii, redistribuirea
+  pe reazemul comun, δ reazem → câmp, „seism × k”, săgețile reazem → reazem cu ΔM; cu `--vederi auto` (implicit), și
+  vederile „Pe verticală” / „În plan” cu transferurile din seism, unde grinda le are; `deschideri` – câte o schiță
+  pe deschidere. Un subdirector pe etaj, fișierele `<nr>_<titlu>[_verticala|_plan|_D<n>].png`.
+- `manual` – redistribuirile alese, ca săgețile trase în „Schiță interactivă” (salvează și recalculează):
+  - `reazem` – reazemul care cedează își trece deficitul la alt reazem al grinzii (prag MRd/MEd ≥ 0.9, surplusul
+    celui care preia; fețele aceluiași reazem interior sunt automate); `--sterge`;
+  - `delta` – δ reazem → câmp pe un reazem (fracțiune sau procente, în limita din reguli);
+  - `transfer` – momentul din seism al unui reazem trece la reazemele grinzilor aliniate pe verticală sau paralele
+    în plan (`--spre GRINDA REAZEM`, repetabil; `--reducere`, implicit cât e nevoie); fără `--spre`, candidații;
+    `--anuleaza` șterge transferurile alese ale grinzii;
+  - `arata` – toate redistribuirile grinzii.
 - `plan` – redistribuirea în plan (grinzile paralele de pe etaj, docs/motor_armare.md); ca `vertical`.
 - `rezolva` – toate redistribuirile, în ordine (reazem → câmp, în plan, pe verticală), combinate; salvează doar dacă
   se găsește o armare (cod 0), altfel nu modifică proiectul (cod 2) și arată jurnalul.

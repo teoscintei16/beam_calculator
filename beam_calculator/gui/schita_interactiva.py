@@ -753,9 +753,272 @@ class EditorDelta(_EditorLive):
         else:
             k = rv.factor(d.intrari, SENS[self.cheie])
             if abs(k - 1) > 1e-6:
-                txt += "<br>" + self.panou._text_factor(d.intrari, SENS[self.cheie]).replace("\n", "<br>")
+                txt += "<br>" + text_factor(d.intrari, SENS[self.cheie]).replace("\n", "<br>")
         self.info.setText(txt)
 
+
+# ---------------------------------------------------------------- desenul (fără widget: tab, export, CLI)
+
+def text_factor(intrari: dict, sens: str) -> str:
+    L = [f"Factorul momentelor din seism, sensul {sens}: {rv.factor(intrari, sens):.3f}"]
+    for r in rv.inregistrari(intrari):
+        if r.get("sens") == sens:
+            origine = "manual" if str(r.get("grup", "")).startswith(rm.PREFIX) else rv.tip(r)
+            L.append(f"  {origine}: {float(r.get('dk', 0)):+.3f} ({r.get('rol', '')}, ținta {r.get('grinda', '')} "
+                     f"/ {r.get('tinta', '')})")
+    return "\n".join(L)
+
+
+class DesenSchita:
+    """Schița interactivă ca scenă: schița armării plus redistribuirile (δ reazem → câmp, „seism × k”, săgețile
+    reazem → reazem cu ΔM, transferurile pe verticală / în plan). `mod`: „grinda”, „verticala”, „plan”;
+    `indici`: o singură deschidere ([j]) sau toată grinda (None); `transferuri`: rezultatul `redistribuire.aplica`."""
+
+    def __init__(self, g, pr=None, reguli=None, transferuri=None, indici: list[int] | None = None,
+                 titlu_deschidere=None):
+        from ..propunere import Reguli
+        self.g, self.pr = g, pr
+        if reguli is None:
+            try:
+                reguli = Reguli.din_dict(pr.reguli_armare) if pr is not None and pr.reguli_armare else Reguli()
+            except (ValueError, TypeError, KeyError):
+                reguli = Reguli()
+        self.reguli = reguli
+        self.transferuri = list(transferuri or [])
+        self.indici = indici
+        self.titlu_deschidere = titlu_deschidere or (
+            lambda d: f"Deschiderea {d.index} · {d.eticheta}" + (f" · {g.etaj}" if g.etaj else ""))
+
+    @property
+    def _o_deschidere(self) -> bool:
+        return self.indici is not None and len(self.indici) == 1
+
+    @property
+    def deschideri(self) -> list[int]:
+        return list(range(len(self.g.deschideri))) if self.indici is None else list(self.indici)
+
+    def scena(self, mod: str = "grinda", c: dict | None = None) -> QGraphicsScene:
+        c = c or tema().c
+        s = QGraphicsScene()
+        s.setBackgroundBrush(QBrush(QColor(c["desen_fundal"])))
+        if mod == "grinda":
+            self._deseneaza_grinda(s, self.g, c)
+        else:
+            self._deseneaza_randuri(s, self.g, c, mod)
+        return s
+
+    def _deseneaza_grinda(self, s: QGraphicsScene, g, c: dict) -> None:
+        if self._o_deschidere:
+            i = self.indici[0]
+            d = g.deschideri[i]
+            deseneaza_deschidere(s, d, g.materiale, c, self.titlu_deschidere(d), d.rezultat, i=i)
+        else:
+            deseneaza_ansamblu(s, g, c, g.titlu + (f" · etaj {g.etaj}" if g.etaj else ""))
+        for it in s.items():
+            it.setData(GRINDA, g.id)
+        index = indexeaza(s.items())
+        if not self._o_deschidere:
+            self._etichete_etrieri(s, g, c, index, self.deschideri)
+            index = indexeaza(s.items())
+        self._suprapuneri(s, g, c, index, self.deschideri)
+        self._sageti_reazeme(s, g, c, index, self.deschideri)
+
+    def _deseneaza_rand(self, x, c: dict, titlu: str, j: int | None) -> QGraphicsScene:
+        """Schița unei grinzi (sau doar a deschiderii j) pentru vederile cu mai multe grinzi."""
+        tmp = QGraphicsScene()
+        if j is None:
+            deseneaza_ansamblu(tmp, x, c, titlu, compact=True)
+        else:
+            sub = copy.copy(x)
+            sub.deschideri = [x.deschideri[j]]
+            deseneaza_ansamblu(tmp, sub, c, titlu, compact=True)
+            for it in tmp.items():
+                m = it.data(MARCAJ)
+                if m:
+                    it.setData(MARCAJ, (m[0], j, m[2]))
+        return tmp
+
+    def _deseneaza_randuri(self, s: QGraphicsScene, g, c: dict, mod: str) -> None:
+        """„Pe verticală”: aceeași grindă (doar deschiderea curentă, în tabul unei deschideri) pe ±etaje; „În plan”:
+        grinda curentă și grinzile paralele de pe etaj."""
+        D = _Desen(s, c)
+        pr = self.pr
+        if pr is None:
+            D.text("Grinda nu face parte dintr-un proiect: nu există alte grinzi.", 0, 0)
+            return
+        reguli = self.reguli
+        j = self.indici[0] if self._o_deschidere else None
+        randuri: list[tuple[str, object, int | None]] = []
+        if mod == "verticala":
+            sv = rv.Setari.din_reguli(reguli)
+            stiva = rv.stiva(pr, g, sv, raza=sv.etaje)
+            titlu = (f"Pe verticală – {g.titlu}" + (f", D{j + 1}" if j is not None else "") +
+                     f", ±{sv.etaje} etaje (aliniată: etichetă și poziție în plan), de sus în jos")
+            for x, dz in stiva:
+                if j is not None and j >= len(x.deschideri):
+                    continue
+                randuri.append((f"{x.etaj} · {x.titlu}" + (f" · D{j + 1}" if j is not None else "")
+                                + ("  (grinda curentă)" if x is g else f"  ({dz:+d} etaje)"), x, j))
+            gol = ("nicio grindă aliniată în proiect pe etajele vecine (creează pachetele de calcul pentru ele din "
+                   "schița etajului)") if len(stiva) <= 1 else ""
+        else:
+            sp = rp.Setari.din_reguli(reguli)
+            paralele = rp.paralele(pr, g, sp)
+            titlu = f"În plan – {g.titlu} și grinzile paralele de pe {g.etaj or 'etaj'}"
+            randuri.append((f"{g.etaj} · {g.titlu}" + (f" · D{j + 1}" if j is not None else "") + "  (grinda curentă)",
+                            g, j))
+            randuri += [(f"{x.etaj} · {x.titlu} · în plan" + ("  (orientată invers)" if semn < 0 else ""), x, None)
+                        for x, semn in paralele]
+            gol = "nicio grindă paralelă în proiect pe etaj" if not paralele else ""
+        t = D.text(titlu, 0.0, 0.0, "cota", TEXT_MIC * 2.0, "stanga", True)
+        y = t.sceneBoundingRect().bottom() + 500
+        if gol:
+            t = D.text(gol, 0.0, y, "atentie", TEXT_MIC * 1.4, "stanga")
+            y = t.sceneBoundingRect().bottom() + 500
+        desenate = []
+        for eticheta, x, jx in randuri:
+            tmp = self._deseneaza_rand(x, c, eticheta, jx)
+            r = tmp.itemsBoundingRect()
+            dy = y - r.top()
+            dx = -r.left()
+            for it in tmp.items():
+                if it.parentItem() is None:
+                    tmp.removeItem(it)
+                    it.moveBy(dx, dy)
+                    it.setData(GRINDA, x.id)
+                    s.addItem(it)
+            if x is g:
+                fill = QColor(c["accent"])
+                fill.setAlpha(18)
+                fundal = s.addRect(r.translated(dx, dy).marginsAdded(QMarginsF(250, 200, 250, 200)),
+                                   QPen(Qt.PenStyle.NoPen), QBrush(fill))
+                fundal.setZValue(-5)
+            desenate.append((x, jx))
+            y += r.height() + 500
+        index = indexeaza(s.items())
+        for x, jx in desenate:
+            ind = range(len(x.deschideri)) if jx is None else [jx]
+            self._etichete_etrieri(s, x, c, index, ind)
+        index = indexeaza(s.items())
+        for x, jx in desenate:
+            ind = range(len(x.deschideri)) if jx is None else [jx]
+            self._suprapuneri(s, x, c, index, ind)
+        self._sageti_transfer(s, [x for x, _ in desenate], c, index, g, {MODURI[mod]})
+
+    def _ancora(self, index: dict, gid, i: int, cheie: str, ordine=("raport", "armare")) -> QRectF | None:
+        """Dreptunghiul etichetei secțiunii: M_Rd / M_Ed, altfel eticheta armăturii (sau în `ordine`)."""
+        for rol in ordine:
+            t = _text(index.get(Tinta(rol, gid, i, cheie), []))
+            if t is not None:
+                return t.sceneBoundingRect()
+        return None
+
+    def _etichete_etrieri(self, s: QGraphicsScene, x, c: dict, index: dict, indici) -> None:
+        """În ansamblu etrierii nu au text: o etichetă sub câmpul fiecărei deschideri (ținta click-ului)."""
+        for i in indici:
+            jos = [t for rol in ("armare", "raport", "inclinate") for t in index.get(Tinta(rol, x.id, i, None if
+                   rol == "inclinate" else "jos"), []) if isinstance(t, QGraphicsSimpleTextItem)]
+            if not jos:
+                continue
+            r = _reuniune(jos)
+            ref = _text(index.get(Tinta("armare", x.id, i, "jos"), [])) or jos[0]
+            D = _Desen(s, c, k=ref.sceneBoundingRect().height() / (TEXT_MIC * 1.33))
+            etr = x.deschideri[i].intrari.get("etrieri") or []
+            h = ref.sceneBoundingRect().height()
+            t = D.text(f"etrieri {text_etrieri(etr) or '—'}", r.center().x(), r.bottom() + h * 0.6, "etrier",
+                       TEXT_MIC * 0.9, "centru")
+            if _acopera(s, t):  # sub câmp e cota deschiderii: lângă ultimul rând al etichetelor de jos
+                ultim = max(jos, key=lambda x: x.sceneBoundingRect().bottom()).sceneBoundingRect()
+                t.setPos(t.pos() + QPointF(ultim.right() + h * 0.6 - t.sceneBoundingRect().left(),
+                                           ultim.center().y() - t.sceneBoundingRect().center().y()))
+            t.setData(MARCAJ, ("etrieri", i, None))
+            t.setData(GRINDA, x.id)
+
+    def _suprapuneri(self, s: QGraphicsScene, x, c: dict, index: dict, indici) -> None:
+        """Săgețile δ reazem → câmp și factorii din seism, peste schița grinzii x."""
+        for i in indici:
+            d = x.deschideri[i]
+            dI, dJ = rc.factori(d.intrari)
+            for cheie, delta in (("st", dI), ("dr", dJ)):
+                # săgeata δ: de la armătura reazemului la armătura de jos (cele mai apropiate de grindă)
+                a = self._ancora(index, x.id, i, cheie, ("armare", "raport"))
+                b = self._ancora(index, x.id, i, "jos", ("armare", "raport"))
+                if delta > rc.TOL and a is not None and b is not None:
+                    p, q, _ = _capete(a, b)
+                    gros = max(a.height() * 0.07, 5.0)
+                    for it in deseneaza_sageata(s, p, q, c, gros, f"δ = {delta:.0%}",
+                                                0.18 if cheie == "st" else -0.18):
+                        it.setData(MARCAJ, ("delta", i, cheie))
+                        it.setData(GRINDA, x.id)
+                k = rv.factor(d.intrari, SENS[cheie])
+                a = self._ancora(index, x.id, i, cheie)
+                if abs(k - 1) > 1e-6 and a is not None:
+                    D = _Desen(s, c, k=a.height() / (TEXT_MIC * 1.33))
+                    t = D.text(f"seism × {k:.3f}", a.center().x(), a.top() - a.height() * 0.75, "redistribuire",
+                               TEXT_MIC * 0.85, "centru", True, z=9)
+                    for _ in range(8):  # urcă până nu mai acoperă alt text (numele deschiderii, ΔM)
+                        if not _acopera(s, t):
+                            break
+                        t.moveBy(0, -t.sceneBoundingRect().height() * 0.8)
+                    t.setData(MARCAJ, ("factor", i, cheie))
+                    t.setData(GRINDA, x.id)
+                    t.setToolTip(text_factor(d.intrari, SENS[cheie]))
+
+    def _transfer_reazem(self, c_: tuple[int, str]) -> red.Transfer | None:
+        return next((t for t in self.transferuri if t.manual and t.cedeaza == c_), None)
+
+    def _sageti_reazeme(self, s: QGraphicsScene, x, c: dict, index: dict, indici) -> None:
+        """Săgețile reazem → reazem alese (aceeași grindă), cu ΔM din ultimul calcul."""
+        for c_, p_ in red.manuale(x):
+            if c_[0] not in indici and p_[0] not in indici:
+                continue
+            a, b = self._ancora(index, x.id, *c_), self._ancora(index, x.id, *p_)
+            if a is None or b is None:
+                continue
+            t = self._transfer_reazem(c_)
+            txt = (f"ΔM = {t.deficit:.1f} kNm" + ("" if t.ok else " ✘") if t is not None else "fără deficit")
+            p, q, acelasi_rand = _capete(a, b)
+            dist = math.hypot(q.x() - p.x(), q.y() - p.y()) or 1.0
+            curb = min(0.25, 5 * a.height() / dist)
+            curb = (-curb if p.x() < q.x() else curb) if acelasi_rand else min(0.15, 4 * a.height() / dist)
+            for it in deseneaza_sageata(s, p, q, c, max(a.height() * 0.06, 4.0), txt, curb,
+                                        "redistribuire" if t is None or t.ok else "eroare"):
+                it.setData(MARCAJ, ("reazem", c_[0], c_[1]))
+                it.setData(GRINDA, x.id)
+
+    def _sageti_transfer(self, s: QGraphicsScene, desenate: list, c: dict, index: dict, g, tipuri: set) -> None:
+        """Transferurile din seism ale grinzii `g` (cedează sau preia) cu grinzile desenate, doar de tipurile date:
+        de la cea care cedează la cele care preiau. Textul pe săgeată doar la cel mult 3 săgeți."""
+        ids = {x.id for x in desenate}
+        locuri: dict[str, dict] = {}
+        for x in desenate:
+            for j, d in enumerate(x.deschideri):
+                for r in rv.inregistrari(d.intrari):
+                    if rv.tip(r) not in tipuri:
+                        continue
+                    gr = locuri.setdefault(r.get("grup", ""), {"cedeaza": {}, "preia": {}})
+                    loc = (x.id, j, r.get("sens", "J"))
+                    rol = "cedeaza" if r.get("rol") == "cedeaza" or float(r.get("dk", 0)) < 0 else "preia"
+                    v = gr[rol].setdefault(loc, {"dk": 0.0, "manual": False})
+                    v["dk"] += float(r.get("dk", 0))
+                    v["manual"] |= str(r.get("grup", "")).startswith(rm.PREFIX)
+        for gr, v in locuri.items():
+            if not any(loc[0] == g.id for rol in ("cedeaza", "preia") for loc in v[rol]):
+                continue
+            cu_text = len(v["preia"]) <= 3
+            for (ga, ja, sa), _ in v["cedeaza"].items():
+                a = self._ancora(index, ga, ja, CHEIE.get(sa, "dr"))
+                for (gb, jb, sb), w in v["preia"].items():
+                    b = self._ancora(index, gb, jb, CHEIE.get(sb, "dr"))
+                    if a is None or b is None or ga not in ids or gb not in ids:
+                        continue
+                    p, q, _ = _capete(a, b)
+                    txt = (("ales " if w["manual"] else "") + f"{w['dk']:+.1%}") if cu_text else ""
+                    dist = math.hypot(q.x() - p.x(), q.y() - p.y()) or 1.0
+                    for it in deseneaza_sageata(s, p, q, c, max(a.height() * 0.05, 4.0), txt,
+                                                min(0.12, 4 * a.height() / dist)):
+                        it.setData(MARCAJ, ("transfer", gr, None))
+                        it.setData(GRINDA, gb)
 
 # ---------------------------------------------------------------- tabul
 
@@ -877,241 +1140,20 @@ class SchitaInteractiva(QWidget):
     def actualizeaza(self) -> None:
         self._invechit = False
         g = self.tab.sincronizeaza()
-        c = tema().c
-        s = QGraphicsScene()
-        s.setBackgroundBrush(QBrush(QColor(c["desen_fundal"])))
-        if self.mod == "grinda":
-            self._deseneaza_grinda(s, g, c)
-        else:
-            self._deseneaza_randuri(s, g, c, self.mod)
+        s = self.desen().scena(self.mod)
         self.vedere.seteaza(s, pastreaza_vederea=self._mod_desenat == self.mod)
         self._mod_desenat = self.mod
         pr = self.proiect()
         self.btn_anuleaza.setEnabled(pr is not None and rm.are_transferuri(pr, g))
 
-    def _deseneaza_grinda(self, s: QGraphicsScene, g, c: dict) -> None:
-        if self._o_deschidere:
-            i = self.indici[0]
-            d = g.deschideri[i]
-            deseneaza_deschidere(s, d, g.materiale, c, self.tab._titlu_deschidere(d), d.rezultat, i=i)
-        else:
-            deseneaza_ansamblu(s, g, c, g.titlu + (f" · etaj {g.etaj}" if g.etaj else ""))
-        for it in s.items():
-            it.setData(GRINDA, g.id)
-        index = indexeaza(s.items())
-        if not self._o_deschidere:
-            self._etichete_etrieri(s, g, c, index, self.deschideri)
-            index = indexeaza(s.items())
-        self._suprapuneri(s, g, c, index, self.deschideri)
-        self._sageti_reazeme(s, g, c, index, self.deschideri)
-
-    def _deseneaza_rand(self, x, c: dict, titlu: str, j: int | None) -> QGraphicsScene:
-        """Schița unei grinzi (sau doar a deschiderii j) pentru vederile cu mai multe grinzi."""
-        tmp = QGraphicsScene()
-        if j is None:
-            deseneaza_ansamblu(tmp, x, c, titlu, compact=True)
-        else:
-            sub = copy.copy(x)
-            sub.deschideri = [x.deschideri[j]]
-            deseneaza_ansamblu(tmp, sub, c, titlu, compact=True)
-            for it in tmp.items():
-                m = it.data(MARCAJ)
-                if m:
-                    it.setData(MARCAJ, (m[0], j, m[2]))
-        return tmp
-
-    def _deseneaza_randuri(self, s: QGraphicsScene, g, c: dict, mod: str) -> None:
-        """„Pe verticală”: aceeași grindă (doar deschiderea curentă, în tabul unei deschideri) pe ±etaje; „În plan”:
-        grinda curentă și grinzile paralele de pe etaj."""
-        D = _Desen(s, c)
-        pr = self.proiect()
-        if pr is None:
-            D.text("Grinda nu face parte dintr-un proiect: nu există alte grinzi.", 0, 0)
-            return
-        reguli = self._reguli()
-        j = self.indici[0] if self._o_deschidere else None
-        randuri: list[tuple[str, object, int | None]] = []
-        if mod == "verticala":
-            sv = rv.Setari.din_reguli(reguli)
-            stiva = rv.stiva(pr, g, sv, raza=sv.etaje)
-            titlu = (f"Pe verticală – {g.titlu}" + (f", D{j + 1}" if j is not None else "") +
-                     f", ±{sv.etaje} etaje (aliniată: etichetă și poziție în plan), de sus în jos")
-            for x, dz in stiva:
-                if j is not None and j >= len(x.deschideri):
-                    continue
-                randuri.append((f"{x.etaj} · {x.titlu}" + (f" · D{j + 1}" if j is not None else "")
-                                + ("  (grinda curentă)" if x is g else f"  ({dz:+d} etaje)"), x, j))
-            gol = ("nicio grindă aliniată în proiect pe etajele vecine (creează pachetele de calcul pentru ele din "
-                   "schița etajului)") if len(stiva) <= 1 else ""
-        else:
-            sp = rp.Setari.din_reguli(reguli)
-            paralele = rp.paralele(pr, g, sp)
-            titlu = f"În plan – {g.titlu} și grinzile paralele de pe {g.etaj or 'etaj'}"
-            randuri.append((f"{g.etaj} · {g.titlu}" + (f" · D{j + 1}" if j is not None else "") + "  (grinda curentă)",
-                            g, j))
-            randuri += [(f"{x.etaj} · {x.titlu} · în plan" + ("  (orientată invers)" if semn < 0 else ""), x, None)
-                        for x, semn in paralele]
-            gol = "nicio grindă paralelă în proiect pe etaj" if not paralele else ""
-        t = D.text(titlu, 0.0, 0.0, "cota", TEXT_MIC * 2.0, "stanga", True)
-        y = t.sceneBoundingRect().bottom() + 500
-        if gol:
-            t = D.text(gol, 0.0, y, "atentie", TEXT_MIC * 1.4, "stanga")
-            y = t.sceneBoundingRect().bottom() + 500
-        desenate = []
-        for eticheta, x, jx in randuri:
-            tmp = self._deseneaza_rand(x, c, eticheta, jx)
-            r = tmp.itemsBoundingRect()
-            dy = y - r.top()
-            dx = -r.left()
-            for it in tmp.items():
-                if it.parentItem() is None:
-                    tmp.removeItem(it)
-                    it.moveBy(dx, dy)
-                    it.setData(GRINDA, x.id)
-                    s.addItem(it)
-            if x is g:
-                fill = QColor(c["accent"])
-                fill.setAlpha(18)
-                fundal = s.addRect(r.translated(dx, dy).marginsAdded(QMarginsF(250, 200, 250, 200)),
-                                   QPen(Qt.PenStyle.NoPen), QBrush(fill))
-                fundal.setZValue(-5)
-            desenate.append((x, jx))
-            y += r.height() + 500
-        index = indexeaza(s.items())
-        for x, jx in desenate:
-            ind = range(len(x.deschideri)) if jx is None else [jx]
-            self._etichete_etrieri(s, x, c, index, ind)
-        index = indexeaza(s.items())
-        for x, jx in desenate:
-            ind = range(len(x.deschideri)) if jx is None else [jx]
-            self._suprapuneri(s, x, c, index, ind)
-        self._sageti_transfer(s, [x for x, _ in desenate], c, index, g, {MODURI[mod]})
-
-    def _ancora(self, index: dict, gid, i: int, cheie: str, ordine=("raport", "armare")) -> QRectF | None:
-        """Dreptunghiul etichetei secțiunii: M_Rd / M_Ed, altfel eticheta armăturii (sau în `ordine`)."""
-        for rol in ordine:
-            t = _text(index.get(Tinta(rol, gid, i, cheie), []))
-            if t is not None:
-                return t.sceneBoundingRect()
-        return None
-
-    def _etichete_etrieri(self, s: QGraphicsScene, x, c: dict, index: dict, indici) -> None:
-        """În ansamblu etrierii nu au text: o etichetă sub câmpul fiecărei deschideri (ținta click-ului)."""
-        for i in indici:
-            jos = [t for rol in ("armare", "raport", "inclinate") for t in index.get(Tinta(rol, x.id, i, None if
-                   rol == "inclinate" else "jos"), []) if isinstance(t, QGraphicsSimpleTextItem)]
-            if not jos:
-                continue
-            r = _reuniune(jos)
-            ref = _text(index.get(Tinta("armare", x.id, i, "jos"), [])) or jos[0]
-            D = _Desen(s, c, k=ref.sceneBoundingRect().height() / (TEXT_MIC * 1.33))
-            etr = x.deschideri[i].intrari.get("etrieri") or []
-            h = ref.sceneBoundingRect().height()
-            t = D.text(f"etrieri {text_etrieri(etr) or '—'}", r.center().x(), r.bottom() + h * 0.6, "etrier",
-                       TEXT_MIC * 0.9, "centru")
-            if _acopera(s, t):  # sub câmp e cota deschiderii: lângă ultimul rând al etichetelor de jos
-                ultim = max(jos, key=lambda x: x.sceneBoundingRect().bottom()).sceneBoundingRect()
-                t.setPos(t.pos() + QPointF(ultim.right() + h * 0.6 - t.sceneBoundingRect().left(),
-                                           ultim.center().y() - t.sceneBoundingRect().center().y()))
-            t.setData(MARCAJ, ("etrieri", i, None))
-            t.setData(GRINDA, x.id)
-
-    def _suprapuneri(self, s: QGraphicsScene, x, c: dict, index: dict, indici) -> None:
-        """Săgețile δ reazem → câmp și factorii din seism, peste schița grinzii x."""
-        for i in indici:
-            d = x.deschideri[i]
-            dI, dJ = rc.factori(d.intrari)
-            for cheie, delta in (("st", dI), ("dr", dJ)):
-                # săgeata δ: de la armătura reazemului la armătura de jos (cele mai apropiate de grindă)
-                a = self._ancora(index, x.id, i, cheie, ("armare", "raport"))
-                b = self._ancora(index, x.id, i, "jos", ("armare", "raport"))
-                if delta > rc.TOL and a is not None and b is not None:
-                    p, q, _ = _capete(a, b)
-                    gros = max(a.height() * 0.07, 5.0)
-                    for it in deseneaza_sageata(s, p, q, c, gros, f"δ = {delta:.0%}",
-                                                0.18 if cheie == "st" else -0.18):
-                        it.setData(MARCAJ, ("delta", i, cheie))
-                        it.setData(GRINDA, x.id)
-                k = rv.factor(d.intrari, SENS[cheie])
-                a = self._ancora(index, x.id, i, cheie)
-                if abs(k - 1) > 1e-6 and a is not None:
-                    D = _Desen(s, c, k=a.height() / (TEXT_MIC * 1.33))
-                    t = D.text(f"seism × {k:.3f}", a.center().x(), a.top() - a.height() * 0.75, "redistribuire",
-                               TEXT_MIC * 0.85, "centru", True, z=9)
-                    for _ in range(8):  # urcă până nu mai acoperă alt text (numele deschiderii, ΔM)
-                        if not _acopera(s, t):
-                            break
-                        t.moveBy(0, -t.sceneBoundingRect().height() * 0.8)
-                    t.setData(MARCAJ, ("factor", i, cheie))
-                    t.setData(GRINDA, x.id)
-                    t.setToolTip(self._text_factor(d.intrari, SENS[cheie]))
+    def desen(self) -> DesenSchita:
+        return DesenSchita(self.tab.g, self.proiect(), self._reguli(), getattr(self.tab, "transferuri", []),
+                           self.indici, self.tab._titlu_deschidere)
 
     def _transfer_reazem(self, c_: tuple[int, str]) -> red.Transfer | None:
         return next((t for t in getattr(self.tab, "transferuri", []) if t.manual and t.cedeaza == c_), None)
 
-    def _sageti_reazeme(self, s: QGraphicsScene, x, c: dict, index: dict, indici) -> None:
-        """Săgețile reazem → reazem alese (aceeași grindă), cu ΔM din ultimul calcul."""
-        for c_, p_ in red.manuale(x):
-            if c_[0] not in indici and p_[0] not in indici:
-                continue
-            a, b = self._ancora(index, x.id, *c_), self._ancora(index, x.id, *p_)
-            if a is None or b is None:
-                continue
-            t = self._transfer_reazem(c_)
-            txt = (f"ΔM = {t.deficit:.1f} kNm" + ("" if t.ok else " ✘") if t is not None else "fără deficit")
-            p, q, acelasi_rand = _capete(a, b)
-            dist = math.hypot(q.x() - p.x(), q.y() - p.y()) or 1.0
-            curb = min(0.25, 5 * a.height() / dist)
-            curb = (-curb if p.x() < q.x() else curb) if acelasi_rand else min(0.15, 4 * a.height() / dist)
-            for it in deseneaza_sageata(s, p, q, c, max(a.height() * 0.06, 4.0), txt, curb,
-                                        "redistribuire" if t is None or t.ok else "eroare"):
-                it.setData(MARCAJ, ("reazem", c_[0], c_[1]))
-                it.setData(GRINDA, x.id)
-
-    def _sageti_transfer(self, s: QGraphicsScene, desenate: list, c: dict, index: dict, g, tipuri: set) -> None:
-        """Transferurile din seism ale grinzii `g` (cedează sau preia) cu grinzile desenate, doar de tipurile date:
-        de la cea care cedează la cele care preiau. Textul pe săgeată doar la cel mult 3 săgeți."""
-        ids = {x.id for x in desenate}
-        locuri: dict[str, dict] = {}
-        for x in desenate:
-            for j, d in enumerate(x.deschideri):
-                for r in rv.inregistrari(d.intrari):
-                    if rv.tip(r) not in tipuri:
-                        continue
-                    gr = locuri.setdefault(r.get("grup", ""), {"cedeaza": {}, "preia": {}})
-                    loc = (x.id, j, r.get("sens", "J"))
-                    rol = "cedeaza" if r.get("rol") == "cedeaza" or float(r.get("dk", 0)) < 0 else "preia"
-                    v = gr[rol].setdefault(loc, {"dk": 0.0, "manual": False})
-                    v["dk"] += float(r.get("dk", 0))
-                    v["manual"] |= str(r.get("grup", "")).startswith(rm.PREFIX)
-        for gr, v in locuri.items():
-            if not any(loc[0] == g.id for rol in ("cedeaza", "preia") for loc in v[rol]):
-                continue
-            cu_text = len(v["preia"]) <= 3
-            for (ga, ja, sa), _ in v["cedeaza"].items():
-                a = self._ancora(index, ga, ja, CHEIE.get(sa, "dr"))
-                for (gb, jb, sb), w in v["preia"].items():
-                    b = self._ancora(index, gb, jb, CHEIE.get(sb, "dr"))
-                    if a is None or b is None or ga not in ids or gb not in ids:
-                        continue
-                    p, q, _ = _capete(a, b)
-                    txt = (("ales " if w["manual"] else "") + f"{w['dk']:+.1%}") if cu_text else ""
-                    dist = math.hypot(q.x() - p.x(), q.y() - p.y()) or 1.0
-                    for it in deseneaza_sageata(s, p, q, c, max(a.height() * 0.05, 4.0), txt,
-                                                min(0.12, 4 * a.height() / dist)):
-                        it.setData(MARCAJ, ("transfer", gr, None))
-                        it.setData(GRINDA, gb)
-
     # ------------------------------------------------------------ texte
-
-    def _text_factor(self, intrari: dict, sens: str) -> str:
-        L = [f"Factorul momentelor din seism, sensul {sens}: {rv.factor(intrari, sens):.3f}"]
-        for r in rv.inregistrari(intrari):
-            if r.get("sens") == sens:
-                origine = "manual" if str(r.get("grup", "")).startswith(rm.PREFIX) else rv.tip(r)
-                L.append(f"  {origine}: {float(r.get('dk', 0)):+.3f} ({r.get('rol', '')}, ținta {r.get('grinda', '')} "
-                         f"/ {r.get('tinta', '')})")
-        return "\n".join(L)
 
     def _text_sectiune(self, d, cheie: str) -> str:
         s = ((d.rezultat or {}).get("sectiuni") or {}).get(cheie)
@@ -1259,32 +1301,11 @@ class SchitaInteractiva(QWidget):
     # ------------------------------------------------------------ δ reazem → câmp
 
     def limita_delta(self, i: int, cheie: str) -> float:
-        reguli = self._reguli()
-        s = rc.Setari.din_reguli(reguli)
-        red_max = float(getattr(reguli, "redistribuire_reducere_maxima", rv.REDUCERE_MAXIMA))
-        return rc._limita_fata(self.tab.g.deschideri[i].intrari, SENS[cheie], s, red_max)
+        return rc.limita_fata(self.tab.g, i, cheie, self._reguli())
 
     def seteaza_delta(self, i: int, cheie: str, valoare: float) -> None:
         g = self.tab.sincronizeaza()
-        s = rc.Setari.din_reguli(self._reguli())
-
-        def scrie(j: int, cap: str) -> None:
-            x = g.deschideri[j].intrari
-            w = dict(rc.citeste(x) or {"I": 0.0, "J": 0.0, "suprarezistenta": s.suprarezistenta})
-            w[cap] = round(max(valoare, 0.0), 4)
-            w["sursa"] = "manual"
-            x["redistribuire_camp"] = w if (w["I"] > rc.TOL or w["J"] > rc.TOL) else None
-
-        scrie(i, SENS[cheie])
-        atinse = [i]
-        if g.armare_continua:
-            if cheie == "dr" and i + 1 < len(g.deschideri):
-                scrie(i + 1, "I")
-                atinse.append(i + 1)
-            elif cheie == "st" and i > 0:
-                scrie(i - 1, "J")
-                atinse.append(i - 1)
-        self.tab.recalculeaza(atinse)
+        self.tab.recalculeaza(rc.seteaza_fata(g, i, cheie, valoare, rc.Setari.din_reguli(self._reguli())))
 
     # ------------------------------------------------------------ reazem → reazem (aceeași grindă)
 

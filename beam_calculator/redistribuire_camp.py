@@ -122,6 +122,35 @@ def seteaza(g, delte: list[tuple[float, float]], s: Setari, sursa: str) -> None:
                                             "sursa": sursa} if dI > TOL or dJ > TOL else None)
 
 
+def seteaza_fata(g, i: int, cheie: str, valoare: float, s: Setari) -> list[int]:
+    """δ ales manual pe fața `cheie` („st” / „dr”) a deschiderii i (0 = elimină); cu armătura continuă, și pe fața
+    vecină a reazemului comun. Întoarce deschiderile atinse."""
+    def scrie(j: int, cap_: str) -> None:
+        x = g.deschideri[j].intrari
+        w = dict(citeste(x) or {"I": 0.0, "J": 0.0, "suprarezistenta": s.suprarezistenta})
+        w[cap_] = round(max(valoare, 0.0), 4)
+        w["sursa"] = "manual"
+        x["redistribuire_camp"] = w if (w["I"] > TOL or w["J"] > TOL) else None
+
+    scrie(i, "I" if cheie == "st" else "J")
+    atinse = [i]
+    if g.armare_continua:
+        if cheie == "dr" and i + 1 < len(g.deschideri):
+            scrie(i + 1, "I")
+            atinse.append(i + 1)
+        elif cheie == "st" and i > 0:
+            scrie(i - 1, "J")
+            atinse.append(i - 1)
+    return atinse
+
+
+def limita_fata(g, i: int, cheie: str, reguli) -> float:
+    """δ maxim pe fața `cheie` a deschiderii i, din reguli (limita și reducerea combinată)."""
+    from .redistribuire_verticala import REDUCERE_MAXIMA
+    return _limita_fata(g.deschideri[i].intrari, "I" if cheie == "st" else "J", Setari.din_reguli(reguli),
+                        float(getattr(reguli, "redistribuire_reducere_maxima", REDUCERE_MAXIMA)))
+
+
 def start(g, s: Setari) -> None:
     """Modul „din start”: δ = procentul de start pe toate reazemele cu moment negativ."""
     delte = []

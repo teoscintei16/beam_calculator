@@ -126,3 +126,74 @@ def _final(pr: Proiect, rez: Rezolvare, atinse: dict, ok: bool, inst: dict) -> R
     rez.atinse = list(atinse.values())
     _recalculeaza(rez.atinse, pr)
     return rez
+
+
+# ---------------------------------------------------------------- toate grinzile („Propune și calculează tot”)
+
+
+@dataclass
+class StareGrinda:
+    grinda: GrindaProiect
+    stare: str  # "propunere" | "redistribuiri" | "insuficienta" | "date" | "eroare" | "oprit"
+    mesaj: str = ""
+    rezolvare: Rezolvare | None = None
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.grinda.deschideri) and all((d.rezultat or {}).get("ok") for d in self.grinda.deschideri)
+
+    def text(self) -> str:
+        if self.stare == "redistribuiri" and self.rezolvare is not None:
+            return "armată cu redistribuiri (" + ", ".join(NUME[p] for p in self.rezolvare.folosite) + ")"
+        return {"propunere": "armată din propunere", "insuficienta": "insuficientă, nici cu redistribuirile",
+                "date": "date incomplete", "eroare": "eroare", "oprit": "neprelucrată (oprit)"}[self.stare] + (
+            f": {self.mesaj}" if self.mesaj else "")
+
+
+def armeaza_tot(pr: Proiect, grinzi: list[GrindaProiect] | None = None, reguli=None, pasi=PASI,
+                progres=None) -> list[StareGrinda]:
+    """Propunerea de armare pentru grinzile date (implicit toate), apoi calculul proiectului, apoi – pentru cele
+    insuficiente – redistribuirile în ordine (`rezolva`, cu pașii `pasi`; fără pași = doar propunerea), apoi calculul
+    final al tuturor grinzilor. Ordinea (întâi toate propunerile) face ca donorii redistribuirilor să aibă deja armarea
+    propusă. `progres(k, n, text) -> bool`: False oprește (grinzile rămase se marchează „oprit”)."""
+    from .propunere import Reguli, aplica, propune
+    reguli = reguli or (Reguli.din_dict(pr.reguli_armare) if pr.reguli_armare else Reguli())
+    grinzi = list(pr.grinzi if grinzi is None else grinzi)
+    stari: dict[str, StareGrinda] = {}
+    n = len(grinzi)
+    oprit = False
+    for k, g in enumerate(grinzi):
+        if oprit or (progres is not None and progres(k, 2 * n, f"propunere: {g.titlu} · {g.etaj}") is False):
+            oprit = True
+            stari[g.id] = StareGrinda(g, "oprit")
+            continue
+        try:
+            p = propune(g, reguli)
+        except Exception as e:  # noqa: BLE001 – o grindă cu date greșite nu oprește restul
+            stari[g.id] = StareGrinda(g, "eroare", str(e))
+            continue
+        if p.ok:
+            aplica(g, p.solutie)
+            stari[g.id] = StareGrinda(g, "propunere")
+        else:
+            stari[g.id] = StareGrinda(g, "date" if p.status == "date" else "insuficienta", "; ".join(p.mesaje[:1]))
+    _recalculeaza(pr.grinzi, pr)
+    for k, g in enumerate(grinzi):
+        st = stari[g.id]
+        if st.stare != "insuficienta" or not pasi:
+            continue
+        if oprit or (progres is not None and progres(n + k, 2 * n, f"redistribuiri: {g.titlu} · {g.etaj}") is False):
+            oprit = True
+            continue
+        try:
+            rez = rezolva(pr, g, reguli, pasi)
+        except Exception as e:  # noqa: BLE001
+            st.stare, st.mesaj = "eroare", str(e)
+            continue
+        st.rezolvare = rez
+        if rez.ok:
+            st.stare, st.mesaj = "redistribuiri", ""
+    _recalculeaza(pr.grinzi, pr)
+    if progres is not None:
+        progres(2 * n, 2 * n, "gata")
+    return [stari[g.id] for g in grinzi]

@@ -681,12 +681,11 @@ class FereastraPrincipala(QMainWindow):
             self._seteaza_modificat()
         self.aplica_propunerea(tab, dlg.solutie())
 
-    def propune_si_calculeaza_tot(self, confirma: bool = True) -> list[tuple[GrindaProiect, str]] | None:
-        """Propunerea de armare pentru toate grinzile (regulile proiectului); unde nu ajunge, redistribuirile automate
-        (reazem → câmp, în plan, pe verticală – se aplică doar dacă ajung); apoi calculul tuturor grinzilor.
-        Întoarce [(grinda, starea)], starea fiind „propunere”, „redistribuiri” sau motivul eșecului."""
+    def propune_si_calculeaza_tot(self, confirma: bool = True) -> list | None:
+        """Propunerea de armare pentru toate grinzile (regulile proiectului), calculul, apoi – unde nu ajunge –
+        redistribuirile automate (reazem → câmp, în plan, pe verticală; se aplică doar dacă ajung) și calculul final
+        (`redistribuire_automata.armeaza_tot`). Întoarce stările pe grinzi."""
         from .. import redistribuire_automata as ra
-        from ..propunere import propune
         from .dialog_text import DialogText
         grinzi = list(self.proiect.grinzi)
         if not grinzi:
@@ -699,46 +698,34 @@ class FereastraPrincipala(QMainWindow):
         ) != QMessageBox.StandardButton.Yes:
             return None
         self._sincronizeaza()
-        reguli = self.reguli_armare()
-        prog = QProgressDialog("Se propune armarea…", "Oprește", 0, len(grinzi), self)
+        prog = QProgressDialog("Se propune armarea…", "Oprește", 0, 2 * len(grinzi), self)
         prog.setWindowTitle("Propune și calculează tot")
         prog.setMinimumDuration(300)
-        stari: list[tuple[GrindaProiect, str]] = []
-        oprit = False
-        for k, g in enumerate(grinzi):
+
+        def progres(k, n, text):
+            prog.setMaximum(n)
             prog.setValue(k)
-            prog.setLabelText(f"{g.titlu} · {g.etaj} ({k + 1} / {len(grinzi)})")
+            prog.setLabelText(text)
             QApplication.processEvents()
-            if prog.wasCanceled():
-                oprit = True
-                break
-            try:
-                p = propune(g, reguli)
-                if p.ok:
-                    aplica(g, p.solutie)
-                    stari.append((g, "propunere"))
-                    continue
-                if p.status == "date":
-                    stari.append((g, "date incomplete: " + "; ".join(p.mesaje[:1])))
-                    continue
-                rez = ra.rezolva(self.proiect, g, reguli)
-                stari.append((g, "redistribuiri (" + ", ".join(ra.NUME[x] for x in rez.folosite) + ")" if rez.ok
-                              else "insuficientă, nici cu redistribuirile"))
-            except Exception as e:  # noqa: BLE001 – o grindă cu date greșite nu oprește restul
-                stari.append((g, f"eroare: {e}"))
-        prog.setLabelText("Se calculează grinzile…")
-        QApplication.processEvents()
-        self._recalculeaza(self.proiect.grinzi)
-        prog.close()
+            return not prog.wasCanceled()
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            stari = ra.armeaza_tot(self.proiect, grinzi, self.reguli_armare(), progres=progres)
+        finally:
+            QApplication.restoreOverrideCursor()
+            prog.close()
+        for t in self.taburi_grinzi.values():  # tabelele deschise: formularele din proiect, rezultatele noi
+            curent = t.taburi.currentIndex()
+            t.reincarca()
+            t.calculeaza_toate()
+            t.taburi.setCurrentIndex(curent)
         self._seteaza_modificat()
         self._actualizeaza_arbore()
-        ok = [x for x in self.proiect.grinzi if x.deschideri and all((d.rezultat or {}).get("ok") for d in x.deschideri)]
-        L = [f"Grinzi: {len(grinzi)} · verificate complet: {len(ok)} · cu probleme: {len(grinzi) - len(ok)}"
-             + (f" · oprit după {len(stari)} grinzi" if oprit else ""), ""]
-        for g, s in stari:
-            semn = "✔" if g in ok else "✘"
-            L.append(f"{semn} {g.titlu} · {g.etaj}: {s}")
-        self.statusBar().showMessage(f"Propune și calculează tot: {len(ok)} / {len(grinzi)} grinzi verificate")
+        ok = sum(st.ok for st in stari)
+        L = [f"Grinzi: {len(stari)} · verificate complet: {ok} · cu probleme: {len(stari) - ok}", ""]
+        L += [f"{'✔' if st.ok else '✘'} {st.grinda.titlu} · {st.grinda.etaj}: {st.text()}" for st in stari]
+        self.statusBar().showMessage(f"Propune și calculează tot: {ok} / {len(stari)} grinzi verificate")
         if confirma:
             DialogText("Propune și calculează tot", "\n".join(L), [], self).exec()
         return stari

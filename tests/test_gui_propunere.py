@@ -453,5 +453,5 @@ def test_propune_si_calculeaza_tot(fereastra):
     stari = fereastra.propune_si_calculeaza_tot(confirma=False)
     assert len(stari) == len(fereastra.proiect.grinzi)
     assert all(d.rezultat is not None for g in fereastra.proiect.grinzi for d in g.deschideri)
-    assert any(s == "propunere" for _, s in stari)
+    assert any(st.stare == "propunere" for st in stari)
     assert fereastra.modificat
