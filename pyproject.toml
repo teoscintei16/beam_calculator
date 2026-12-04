@@ -5,15 +5,17 @@ description = "Calculul grinzilor simple din beton armat în gruparea seismică"
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "numpy"]
 etabs = ["comtypes", "pandas", "numpy"]  # pandas/numpy: citirea geometriei pentru grinzi continue
 gui = ["PySide6"]
+chestionar = ["PySide6", "numpy", "matplotlib"]
 
 [project.scripts]
 grinzi-cli = "beam_calculator.cli:main"
 
 [project.gui-scripts]
 grinzi = "beam_calculator.gui.__main__:main"
+grinzi-chestionar = "beam_calculator.chestionar.__main__:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
