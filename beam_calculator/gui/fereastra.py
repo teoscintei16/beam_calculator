@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..etabs import lanturi
+from ..etabs.citire import lista_combinatii as citire_lista
 from ..etabs.furnizor import SetariEtabs, citeste_model
 from ..proiect import (
     EXTENSIE,
@@ -144,7 +145,10 @@ class FereastraPrincipala(QMainWindow):
             cb.setMinimumContentsLength(18)
             cb.setEnabled(False)
             cb.currentTextChanged.connect(self._combinatii_schimbate)
-        self.cb_seism.setToolTip("Combinația din care se iau M max / M min (de regulă înfășurătoarea seismică)")
+        self.cb_seism.setEditable(True)  # se poate scrie și o listă „A; B; …” (înfășurătoarea se face în program)
+        self.cb_seism.setToolTip("Combinația din care se iau M max / M min (de regulă înfășurătoarea seismică), sau o "
+                                 "listă de combinații separate prin „;” – înfășurătoarea se face în program. Ultima "
+                                 "opțiune din listă = toate combinațiile seismice ale modelului.")
         self.cb_grav.setToolTip("Combinația din care se ia V_G (gravitațională din gruparea seismică)")
         b.addWidget(self.btn_conectare)
         b.addWidget(_spatiere(6))
@@ -202,6 +206,7 @@ class FereastraPrincipala(QMainWindow):
         g.addAction("Calculează toate grinzile", QKeySequence("Shift+F5"), self.calculeaza_tot)
         g.addSeparator()
         g.addAction("Propune armarea…", QKeySequence("Ctrl+R"), lambda: self.propune_armarea())
+        g.addAction("Redistribuire pe verticală…", lambda: self.redistribuie_vertical())
         g.addSeparator()
         g.addAction("Închide tabul", QKeySequence("Ctrl+W"), lambda: self._inchide_tab(self.taburi.currentIndex()))
         g.addAction("Șterge grinda din proiect…", self.sterge_grinda_curenta)
@@ -278,6 +283,8 @@ class FereastraPrincipala(QMainWindow):
             self.lbl_model.setToolTip(model.fisier)
             simple = [c for c in model.combinatii if c not in model.infasuratori]
             implicit_m = _primul(model.infasuratori or model.combinatii, "SEISM")
+            if model.seismice and not any("SEISM" in c.upper() for c in model.infasuratori):
+                implicit_m = model.lista_seismica  # fără înfășurătoare seismică: cea din program
             implicit_v = _primul(simple or model.combinatii, "GS")
             for cb, ales, implicit in (
                 (self.cb_seism, self.proiect.combinatie_seismica or str(self.setari.value("etabs/seism", "")), implicit_m),
@@ -287,7 +294,12 @@ class FereastraPrincipala(QMainWindow):
                 cb.blockSignals(True)
                 cb.clear()
                 cb.addItems(model.combinatii)  # toate combinațiile modelului
-                cb.setCurrentText(ales if ales in model.combinatii else implicit)
+                if cb is self.cb_seism and model.seismice:
+                    cb.addItem(model.lista_seismica)
+                    cb.setItemData(cb.count() - 1, "Toate combinațiile seismice; înfășurătoarea se face în program",
+                                   Qt.ItemDataRole.ToolTipRole)
+                valabil = bool(citire_lista(ales)) and all(c in model.combinatii for c in citire_lista(ales))
+                cb.setCurrentText(ales if valabil else implicit)
                 cb.setEnabled(True)
                 cb.blockSignals(False)
             self.proiect.combinatie_seismica = self.cb_seism.currentText()
@@ -439,6 +451,7 @@ class FereastraPrincipala(QMainWindow):
             tab.stare_schimbata.connect(self._actualizeaza_arbore)
             tab.cere_recitire.connect(self.reciteste_grinda)
             tab.cere_propunere.connect(self.propune_armarea)
+            tab.cere_verticala.connect(self.redistribuie_vertical)
             self.taburi_grinzi[id_] = tab
             self.taburi.addTab(tab, self._titlu_tab(g))
             self.taburi.setTabToolTip(self.taburi.indexOf(tab), f"{len(g.deschideri)} deschideri")
@@ -587,8 +600,71 @@ class FereastraPrincipala(QMainWindow):
 
         dlg.cere_reguli.connect(reguli)
         if dlg.exec() != DialogPropunere.DialogCode.Accepted or dlg.solutie() is None:
+            if dlg.vrea_verticala:
+                self.redistribuie_vertical(tab)
             return
         self.aplica_propunerea(tab, dlg.solutie())
+
+    def redistribuie_vertical(self, tab: TabGrinda | None = None) -> None:
+        """Redistribuirea pe verticală pentru grinda tabului: analiza (dialog), apoi aplicarea sau anularea
+        transferurilor, re-armarea (din reguli) și recalculul grinzilor atinse, deschise sau nu."""
+        from .. import redistribuire_verticala as rv
+        from .dialog_vertical import DialogVertical
+        tab = tab or self.taburi.currentWidget()
+        if not isinstance(tab, TabGrinda):
+            QMessageBox.information(self, "Redistribuire pe verticală", "Deschide întâi o grindă.")
+            return
+        self._sincronizeaza()
+        reguli = self.reguli_armare()
+        if not reguli.redistribuire_verticala and not rv.are_transferuri(self.proiect, tab.g):
+            r = QMessageBox.question(
+                self, "Redistribuire pe verticală",
+                "Redistribuirea pe verticală este dezactivată în regulile de armare ale proiectului.\n\n"
+                f"O activez? (limita implicită {reguli.redistribuire_verticala_limita:.0%}; restul parametrilor în "
+                "Setări → Reguli de armare → Redistribuire verticală)")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+            reguli.redistribuire_verticala = True
+            self.proiect.reguli_armare = reguli.ca_dict()
+            self._seteaza_modificat()
+        dlg = DialogVertical(self.proiect, tab.g, reguli, self)
+
+        def editeaza():
+            r_ = self.editeaza_reguli(dlg)
+            if r_ is not None:
+                dlg.ruleaza(r_)
+
+        dlg.cere_reguli.connect(editeaza)
+        if dlg.exec() != DialogVertical.DialogCode.Accepted or dlg.actiune is None:
+            return
+        if dlg.actiune == "aplica" and dlg.analiza is not None:
+            rezultat = rv.aplica_si_rearmeaza(self.proiect, dlg.analiza, dlg.reguli)
+        else:
+            rezultat = [(x, "—") for x in rv.anuleaza(self.proiect, tab.g)]
+        self._recalculeaza([x for x, _ in rezultat])
+        self._seteaza_modificat()
+        self._actualizeaza_arbore()
+        nok = [f"{x.titlu} / {x.etaj}: {st}" for x, st in rezultat if st not in ("ok", "—")]
+        nok += [f"{x.titlu} / {x.etaj}: verificarea nu trece" for x, _ in rezultat
+                if any(d.rezultat is not None and not d.rezultat.get("ok") for d in x.deschideri)]
+        actiune = "aplicată" if dlg.actiune == "aplica" else "anulată"
+        self.statusBar().showMessage(f"Redistribuirea pe verticală a fost {actiune}: {len(rezultat)} grinzi "
+                                     "recalculate")
+        if nok:
+            QMessageBox.warning(self, "Redistribuire pe verticală",
+                                f"Redistribuirea a fost {actiune}, dar:\n\n" + "\n".join(dict.fromkeys(nok)))
+
+    def _recalculeaza(self, grinzi) -> None:
+        """Recalculează grinzile (tabul lor, dacă e deschis; altfel direct în proiect)."""
+        from ..cli import calculeaza_grinda
+        prag, activ = self._reguli_redistribuire()
+        for x in grinzi:
+            t = self.taburi_grinzi.get(x.id)
+            if t is not None:
+                t.reincarca()
+                t.calculeaza_toate()
+            else:
+                calculeaza_grinda(x, prag, activ)
 
     def aplica_propunerea(self, tab: TabGrinda, solutie) -> None:
         aplica(tab.g, solutie)
@@ -727,7 +803,7 @@ class FereastraPrincipala(QMainWindow):
         self.lant.sb_perete.setValue(p.perete_max)
         self.lant.sb_perete.blockSignals(False)
         for cb, valoare in ((self.cb_seism, p.combinatie_seismica), (self.cb_grav, p.combinatie_gravitationala)):
-            if valoare and cb.findText(valoare) >= 0:
+            if valoare and (cb.findText(valoare) >= 0 or (cb is self.cb_seism and cb.isEnabled())):
                 cb.setCurrentText(valoare)
         if self.model_lanturi is not None:
             self.model_lanturi.ignorate = list(p.ignorate)

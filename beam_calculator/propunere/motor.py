@@ -465,10 +465,9 @@ def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
 
     if not gasite:
         return Propunere("insuficient", model, reguli, diagnostic=diagnostic,
-                         mesaje=["Nicio soluție în profilele definite: schimbă secțiunea, betonul, oțelul sau regulile.",
-                                 "Dacă grinda există și pe etajele vecine (aliniată pe verticală), se poate încerca "
-                                 "redistribuirea pe verticală a momentelor din seism (NP 007/2025, 4.1.6): comanda "
-                                 "„vertical”."],
+                         mesaje=["Nicio soluție în profilele definite: schimbă secțiunea, betonul, oțelul sau regulile."]
+                         + (["Se poate încerca redistribuirea pe verticală (grinda aliniată de pe etajele vecine): "
+                             "butonul „Redistribuire verticală…”."] if reguli.redistribuire_verticala else []),
                          timp=time.perf_counter() - t0)
 
     crit = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua

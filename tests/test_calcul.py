@@ -207,3 +207,15 @@ def test_barele_inclinate_puse_se_verifica():
     r2 = calculeaza(replace(date, inclinate=(6, 25)))
     assert r2.forte_taietoare.Asi_eff == pytest.approx(6 * 3.14159265 * 25 ** 2 / 4)
     assert r2.forte_taietoare.ok_inclinate
+
+
+def test_zeta_dupa_P100_2013():
+    """ζ = V_Ed,min / V_Ed,max, cu V_Ed,max = forța mai mare în valoare absolută (rel. 5.17): −1 ≤ ζ ≤ 1."""
+    from beam_calculator.calcul import zeta
+    assert zeta(194.3, -282.3) == pytest.approx(-194.3 / 282.3)
+    assert zeta(-282.3, 194.3) == pytest.approx(-194.3 / 282.3)  # ordinea sensurilor nu contează
+    assert zeta(-300.0, 256.4) == pytest.approx(-0.8547, abs=1e-4)  # vechea formulă dădea −1.17
+    assert zeta(100.0, 50.0) == pytest.approx(0.5) and zeta(0.0, 0.0) == 0.0
+    f = calculeaza(grinda_E8()).forte_taietoare
+    assert -1 <= f.zeta_A <= 1 and -1 <= f.zeta_B <= 1
+    assert f.zeta_B == pytest.approx(f.V_B1 / f.V_B2)  # E8: |V_B2| > |V_B1|

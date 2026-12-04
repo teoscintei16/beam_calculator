@@ -18,7 +18,7 @@
 
 ## Fluxul
 
-1. **Conectează la ETABS** – combinațiile se completează (implicit înfășurătoarea care conține „SEISM” și combinația simplă care conține „GS”), geometria se citește (~1.5 s) și se pregătesc schițele tuturor etajelor.
+1. **Conectează la ETABS** – combinațiile se completează (implicit înfășurătoarea care conține „SEISM” și combinația simplă care conține „GS”; dacă nu există o înfășurătoare seismică, lista tuturor combinațiilor seismice „A; B; …”, cu înfășurătoarea făcută în program – câmpul seismic se poate și edita), geometria se citește (~1.5 s) și se pregătesc schițele tuturor etajelor.
 2. În **Schița etajului** alegi grinda: clic pe grinzile care o formează (manual) sau pe un lanț detectat (automat); **Caută eticheta** + Enter o găsește pe etajul curent.
 3. **Deschide grinda →** – se citesc din ETABS toate deschiderile de calcul ale lanțului (geometrie, DC, eforturi) și se deschide tabul grinzii. Dacă grinda e deja în proiect, se trece la tabul ei.
 4. În tabul grinzii:
@@ -89,6 +89,14 @@ propusă, As, MRd, MRd/MEd, armarea actuală), alternativele, profilele încerca
 motorului (diametre, rânduri, rânduri mixte, geometrie, rezistență, simetrie, grinzi continue, căutare, profile,
 ordinea criteriilor); regulile se salvează în proiect, opțional ca implicite, sau în JSON. Vezi
 [motor_armare.md](motor_armare.md).
+
+**Redistribuire verticală…** (tabul grinzii; meniul Grindă; în dialogul propunerii, când secțiunea e
+insuficientă): caută aceeași grindă pe etajele vecine din proiect și arată, pe fiecare deschidere și sens seismic,
+cine cedează și cine preia moment (S, MRd/MEd cu armarea pusă și maxim, factorul înainte / propus), motivul când nu se
+poate și avertizările (DC, infrastructură, grinzi pe pereți). **Aplică redistribuirea** scrie transferurile,
+re-armează și recalculează toate grinzile atinse (și cele fără tab deschis); **Anulează transferurile** le șterge.
+Opțiunea e implicit oprită: la primul clic programul întreabă dacă o activează; parametrii sunt în *Setări → Reguli
+de armare → Redistribuire verticală* (vezi [motor_armare.md](motor_armare.md)).
 
 **Fișier → Raport de calcul** (Ctrl+P grinda curentă, Ctrl+Shift+P tot proiectul): pașii 1–14 cu formule formatate
 matematic, valorile înlocuite, verificările și schița armării; export PDF sau HTML.

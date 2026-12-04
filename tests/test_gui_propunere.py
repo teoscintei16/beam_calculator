@@ -185,3 +185,65 @@ def test_antetul_din_fereastra_se_pastreaza_ca_implicit(fereastra):
     assert fereastra.antet_implicit() == {"proiectant": "Firma"}
     fereastra.proiect_nou()
     assert fereastra.proiect.antet == {"proiectant": "Firma"}
+
+
+# ---------------------------------------------------------------- redistribuirea pe verticală
+
+
+def _proiect_vertical():
+    from tests.test_redistribuire_verticala import _grinda
+    from beam_calculator import redistribuire_verticala as rv
+    cap = rv.capacitate_maxima(_grinda("E3", 100.0))[0]
+    M = min(cap["jos"], cap["dr"])
+    pr = Proiect(etaje=["E4", "E3", "E2"])
+    pr.grinzi = [_grinda(e, f * M) for e, f in (("E4", 0.8), ("E3", 1.08), ("E2", 0.8))]
+    return pr
+
+
+def test_dialogul_redistribuirii_verticale(app):
+    from beam_calculator.gui.dialog_vertical import DialogVertical
+    pr = _proiect_vertical()
+    dlg = DialogVertical(pr, pr.grinzi[1], Reguli.din_dict({"redistribuire_verticala": True}))
+    assert dlg.btn_aplica.isEnabled() and not dlg.btn_anuleaza.isEnabled()
+    assert dlg.tabel.rowCount() == 3  # ținta + 2 donatori, sensul „J”
+    assert {dlg.tabel.item(i, 3).text() for i in range(3)} == {"cedează", "preia"}
+    dlg.ruleaza(Reguli.din_dict({"redistribuire_verticala": True, "redistribuire_verticala_limita": 0.05}))
+    assert not dlg.btn_aplica.isEnabled() and "nu acoperă" in dlg.lbl_stare.text()
+
+
+def test_butonul_redistribuirii_verticale_activeaza_aplica_si_anuleaza(fereastra, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from beam_calculator import redistribuire_verticala as rv
+    from beam_calculator.gui.dialog_vertical import DialogVertical
+    fereastra.proiect = _proiect_vertical()
+    tinta = fereastra.proiect.grinzi[1]
+    tab = fereastra.arata_grinda(tinta.id)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    actiune = {"v": "aplica"}
+
+    def exec_(dlg):
+        dlg.actiune = actiune["v"]
+        return DialogVertical.DialogCode.Accepted
+
+    monkeypatch.setattr(DialogVertical, "exec", exec_)
+    tab.btn_verticala.click()
+    assert fereastra.reguli_armare().redistribuire_verticala  # opțiunea s-a activat la cerere
+    assert rv.are_transferuri(fereastra.proiect, tinta)
+    assert all(d.rezultat and d.rezultat["ok"] for x in fereastra.proiect.grinzi for d in x.deschideri)
+    assert rv.factor(tinta.deschideri[0].intrari, "J") < 1
+    actiune["v"] = "anuleaza"
+    tab.btn_verticala.click()
+    assert not rv.are_transferuri(fereastra.proiect, tinta)
+    assert rv.factor(tinta.deschideri[0].intrari, "J") == 1
+
+
+def test_propunerea_insuficienta_ofera_redistribuirea_verticala(app):
+    pr = _proiect_vertical()
+    dlg = DialogPropunere(pr.grinzi[1], Reguli())
+    assert dlg.p.status == "insuficient" and dlg.btn_verticala.isHidden()
+    dlg.ruleaza(Reguli.din_dict({"redistribuire_verticala": True}))
+    assert not dlg.btn_verticala.isHidden()
+    assert any("Redistribuire verticală" in m for m in dlg.p.mesaje)
+    dlg.btn_verticala.click()
+    assert dlg.vrea_verticala

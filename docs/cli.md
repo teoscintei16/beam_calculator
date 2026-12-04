@@ -50,13 +50,17 @@ Cheile pentru `grinda seteaza`:
 python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--salveaza]
 python -m beam_calculator propune P.grinzi G1 [--reguli r.json] [--alternative] [--aplica [K]] [-o alt.grinzi]
 python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
-python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--aplica | --anuleaza]
+python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--limita 0.2] [--permite] [--aplica | --anuleaza]
 ```
 
-- `vertical` – redistribuirea pe verticală a momentelor din seism pentru o grindă care nu se poate arma (NP 007/2025,
-  4.1.6; docs/motor_armare.md): grinzile aliniate de pe ±2 etaje, factorul țintei, donatorii și motivul când nu
-  se poate. Codul de ieșire 2 = nu se poate. `--aplica` scrie transferurile, re-armează grinzile atinse (propunerea),
-  recalculează și salvează; `--anuleaza` șterge transferurile țintei. Grinzile vecine trebuie să fie în proiect
+- `vertical` – redistribuirea pe verticală a momentelor din seism pentru o grindă care nu se poate arma
+  (P 100-1/2013, 5.2.3.3.2; NP 007/2025, 4.1.6; docs/motor_armare.md): grinzile aliniate de pe etajele vecine,
+  factorul țintei, donatorii și motivul când nu se poate. Parametrii vin din regulile proiectului (grupul
+  „Redistribuire verticală”); opțiunea e **implicit dezactivată** – activeaz-o cu
+  `reguli seteaza --proiect P.grinzi redistribuire_verticala=true` sau rulează o dată cu `--permite`. `--etaje` și
+  `--limita` suprascriu regulile doar pentru comandă (limita e plafonată la 0.30). Codul de ieșire 2 = nu se poate.
+  `--aplica` scrie transferurile, re-armează grinzile atinse (dacă regula o cere), recalculează și salvează;
+  `--anuleaza` șterge transferurile țintei. Grinzile vecine trebuie să fie în proiect
   (`etabs importa P.grinzi E2 B37`); importul din ETABS salvează și ordinea etajelor.
 
 - `calcul` verifică toate deschiderile cu armarea din proiect și afișează MEd / MRd / ρ pe secțiuni, etrierii și
@@ -111,7 +115,11 @@ python -m beam_calculator etabs reciteste P.grinzi [G1 …]
   deja în proiect se sar). Grinzile se calculează cu armarea implicită; `--regula` salvează alegerea ca regulă de lanț.
 - `reciteste`: geometria, DC și eforturile din ETABS pentru grinzile din proiect; armarea și etrierii rămân.
 
-Combinațiile: `--seism` / `--grav`, altfel ale proiectului, altfel `ENVE` / `GS`. Barele ignorate: `--ignorate
+Combinațiile: `--seism` / `--grav`, altfel ale proiectului, altfel `ENVE` / `GS`. `--seism` poate fi și o listă de
+combinații simple separate prin „;” (ex. `--seism "1.T1_XPP; 2.T1_XPN; …"`): toate se selectează pentru ieșire și
+înfășurătoarea (max / min pe fiecare stație) se face în program – pentru modelele fără o înfășurătoare doar din
+seism. `etabs model` afișează lista combinațiilor seismice detectate (cu un caz de tip spectru de răspuns sau o
+încărcare de tip Quake), gata de copiat. Barele ignorate: `--ignorate
 "dummy*" …`, altfel ale proiectului, altfel `dummy*`; peretele traversat maxim: `--perete-max`, altfel al proiectului.
 
 ## Exemplu (AI / script)

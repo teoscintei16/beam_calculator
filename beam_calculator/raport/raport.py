@@ -108,6 +108,14 @@ def _date_intrare(r: RezultatGrinda) -> str:
     return "".join(h)
 
 
+def _eq_zeta(cap: str, V1: float, V2: float, z: float) -> str:
+    primul = abs(V1) >= abs(V2)
+    mare, mic = (V1, V2) if primul else (V2, V1)
+    i_mare, i_mic = ("1", "2") if primul else ("2", "1")
+    return eq(rf"\zeta_{cap} = \frac{{V_{{{cap},{i_mic}}}}}{{V_{{{cap},{i_mare}}}}}",
+              rf"\frac{{{num(mic)}}}{{{num(mare)}}}", num(z, 3))
+
+
 def _pas_1(r: RezultatGrinda) -> str:
     ef = r.date.eforturi
     s = r.sectiuni
@@ -266,8 +274,10 @@ def _pas_8_14(r: RezultatGrinda) -> str:
          eq(r"V_{B,2} = -\left(\left|V_G(L)\right| + V_{M,st}\right)", rf"-\left(\left|{num(ef.V_G_L)}\right| + {num(f.V_M_st)}\right)",
             num(f.V_B2), u="kN"),
          "<h3>Pasul 10 – Necesitatea armăturilor înclinate</h3>",
-         eq(r"\zeta_A = \frac{V_{A,2}}{V_{A,1}}", rf"\frac{{{num(f.V_A2)}}}{{{num(f.V_A1)}}}", num(f.zeta_A, 3)),
-         eq(r"\zeta_B = \frac{V_{B,1}}{V_{B,2}}", rf"\frac{{{num(f.V_B1)}}}{{{num(f.V_B2)}}}", num(f.zeta_B, 3))]
+         _eq_zeta("A", f.V_A1, f.V_A2, f.zeta_A), _eq_zeta("B", f.V_B1, f.V_B2, f.zeta_B),
+         '<div class="nota">ζ = V<sub>Ed,min</sub> / V<sub>Ed,max</sub> în secțiunea de capăt, raport algebric; '
+         "V<sub>Ed,max</sub> = forța mai mare în valoare absolută dintre cele două sensuri (P 100-1/2013, "
+         "5.3.4.1.1 (5), rel. 5.17).</div>"]
     for cap, z, v1, v2, vlim, incl in (("A", f.zeta_A, f.V_A1, f.V_A2, f.V_lim_A, f.inclinate_A),
                                        ("B", f.zeta_B, f.V_B1, f.V_B2, f.V_lim_B, f.inclinate_B)):
         h.append(eq(rf"V_{{lim,{cap}}} = (2 + \zeta_{cap})\,b\,d_{{min}}\,f_{{ctd}} \cdot 10^{{-3}}",

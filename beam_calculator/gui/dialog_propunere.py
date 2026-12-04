@@ -36,6 +36,7 @@ class DialogPropunere(QDialog):
         super().__init__(parent)
         self.g, self.reguli = g, reguli
         self.p: Propunere | None = None
+        self.vrea_verticala = False  # utilizatorul a ales redistribuirea pe verticală (secțiune insuficientă)
         self.setWindowTitle(f"Propunere de armare – {g.titlu}" + (f" · {g.etaj}" if g.etaj else ""))
         self.setMinimumSize(980, 620)
 
@@ -63,6 +64,9 @@ class DialogPropunere(QDialog):
         self.btn_aplica = QPushButton("Aplică armarea")
         self.btn_aplica.setProperty("primar", True)
         self.btn_aplica.clicked.connect(self.accept)
+        self.btn_verticala = QPushButton("Redistribuire verticală…")
+        self.btn_verticala.setToolTip("Mută o parte din momentul din seism pe aceeași grindă de pe etajele vecine.")
+        self.btn_verticala.clicked.connect(self._verticala)
         b_inchide = QPushButton("Închide")
         b_inchide.clicked.connect(self.reject)
 
@@ -81,6 +85,7 @@ class DialogPropunere(QDialog):
         jos = QHBoxLayout()
         jos.addWidget(self.btn_reguli)
         jos.addStretch(1)
+        jos.addWidget(self.btn_verticala)
         jos.addWidget(self.btn_aplica)
         jos.addWidget(b_inchide)
         l = QVBoxLayout(self)
@@ -111,6 +116,7 @@ class DialogPropunere(QDialog):
         self.cb_solutie.blockSignals(False)
         self.cb_solutie.setEnabled(p.ok)
         self.btn_aplica.setEnabled(p.ok)
+        self.btn_verticala.setVisible(p.status == "insuficient" and bool(self.reguli.redistribuire_verticala))
 
         if p.status == "date":
             self.lbl_stare.setText("Datele grinzii nu sunt complete")
@@ -133,6 +139,10 @@ class DialogPropunere(QDialog):
                 + (" · simetrie forțată" if self.reguli.simetrie_fortata else "")
                 + (" · redistribuire permisă" if self.reguli.permite_redistribuire else ""))
         self._arata_solutia()
+
+    def _verticala(self) -> None:
+        self.vrea_verticala = True
+        self.reject()
 
     def solutie(self):
         if not (self.p and self.p.ok):

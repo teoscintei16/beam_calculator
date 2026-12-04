@@ -73,6 +73,7 @@ class TabGrinda(QWidget):
     modificat = Signal()
     cere_recitire = Signal(object)  # TabGrinda: recitește eforturile din ETABS
     cere_propunere = Signal(object)  # TabGrinda: propune armarea (motorul de propunere)
+    cere_verticala = Signal(object)  # TabGrinda: redistribuirea pe verticală (grinzile aliniate de pe alte etaje)
     stare_schimbata = Signal()  # un calcul s-a terminat (lista proiectului își actualizează simbolurile)
 
     def __init__(self, g: GrindaProiect, parent=None):
@@ -100,12 +101,16 @@ class TabGrinda(QWidget):
         self.btn_export = QPushButton("Exportă schița…")
         self.btn_propune = QPushButton("Propune armarea…")
         self.btn_propune.setToolTip("Generează armarea longitudinală după regulile de armare (Ctrl+R).")
+        self.btn_verticala = QPushButton("Redistribuire verticală…")
+        self.btn_verticala.setToolTip("Pentru o grindă care nu se poate arma: caută aceeași grindă pe etajele vecine "
+                                      "și mută acolo o parte din momentul din seism (opțiune din regulile de armare, "
+                                      "implicit dezactivată).")
         antet = QHBoxLayout()
         texte = QVBoxLayout()
         texte.addWidget(self.lbl_titlu)
         texte.addWidget(self.lbl_info)
         antet.addLayout(texte, 1)
-        for b in (self.btn_recitire, self.btn_export, self.btn_propune, self.btn_calcul_toate):
+        for b in (self.btn_recitire, self.btn_export, self.btn_propune, self.btn_verticala, self.btn_calcul_toate):
             antet.addWidget(b)
 
         self.materiale = PanouMateriale()
@@ -152,6 +157,7 @@ class TabGrinda(QWidget):
         self.btn_recitire.setVisible(g.sursa == "etabs")
         self.btn_export.clicked.connect(self._exporta)
         self.btn_propune.clicked.connect(lambda: self.cere_propunere.emit(self))
+        self.btn_verticala.clicked.connect(lambda: self.cere_verticala.emit(self))
         tema().schimbata.connect(self.actualizeaza_desene)
         self._actualizeaza_antet()
         self._actualizeaza_taburi()

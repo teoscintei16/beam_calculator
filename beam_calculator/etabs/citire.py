@@ -133,13 +133,65 @@ def combinatii(sap) -> list[str]:
     return list(ok(sap.RespCombo.GetNameList(), "RespCombo.GetNameList")[1])
 
 
+SEPARATOR = ";"  # mai multe combinații: înfășurătoarea se face în program (max / min pe fiecare stație)
+QUAKE = 5  # eLoadPatternType.Quake
+RESPONSE_SPECTRUM = 4  # eLoadCaseType.ResponseSpectrum
+
+
+def lista_combinatii(text: str) -> list[str]:
+    """„A; B; C” → ["A", "B", "C"]; un singur nume → [nume]."""
+    return [c.strip() for c in str(text or "").split(SEPARATOR) if c.strip()]
+
+
+def combinatii_seismice(sap) -> list[str]:
+    """Combinațiile simple (nu înfășurători) care conțin acțiunea seismică: un caz de tip spectru de răspuns sau
+    un caz static cu o încărcare de tip Quake (direct sau printr-o altă combinație)."""
+    tipuri_caz: dict[str, bool] = {}
+
+    def caz_seismic(caz: str) -> bool:
+        if caz not in tipuri_caz:
+            seismic = False
+            try:
+                tip = sap.LoadCases.GetTypeOAPI(caz)
+                if tip[-1] == 0 and int(tip[0]) == RESPONSE_SPECTRUM:
+                    seismic = True
+                else:
+                    r = sap.LoadCases.StaticLinear.GetLoads(caz)
+                    if r[-1] == 0:
+                        seismic = any(int(sap.LoadPatterns.GetLoadType(p)[0]) == QUAKE
+                                      for t, p in zip(r[1], r[2]) if str(t) == "Load")
+            except Exception:  # alt tip de caz (neliniar, modal…): nu e seismic aici
+                seismic = False
+            tipuri_caz[caz] = seismic
+        return tipuri_caz[caz]
+
+    toate = combinatii(sap)
+    cache: dict[str, bool] = {}
+
+    def combo_seismic(nume: str, adancime: int = 0) -> bool:
+        if nume in cache or adancime > 5:
+            return cache.get(nume, False)
+        r = sap.RespCombo.GetCaseList(nume)
+        seismic = False
+        if r[-1] == 0:
+            for tip, c in zip(r[1], r[2]):
+                if (int(tip) == 1 and combo_seismic(str(c), adancime + 1)) or (int(tip) == 0 and caz_seismic(str(c))):
+                    seismic = True
+                    break
+        cache[nume] = seismic
+        return seismic
+
+    return [c for c in toate if tip_combinatie(sap, c) != COMBINATIE_INFASURATOARE and combo_seismic(c)]
+
+
 def tip_combinatie(sap, nume: str) -> int:
     return int(ok(sap.RespCombo.GetTypeCombo(nume), f"GetTypeCombo({nume})")[0])
 
 
 @contextmanager
 def selectie_iesire(sap, combinatie: str):
-    """Selectează doar `combinatie` pentru ieșirea API și restaurează la final selecția anterioară.
+    """Selectează doar `combinatie` (sau lista „A; B; …”) pentru ieșirea API și restaurează la final selecția
+    anterioară.
 
     Opțiunea MultiValuedCombo (înfășurători ca Max/Min) e setată doar dacă versiunea ETABS o
     suportă: ETABS 22 întoarce cod 1 la Get/Set, dar dă oricum rândurile Max/Min."""
@@ -151,7 +203,8 @@ def selectie_iesire(sap, combinatie: str):
     optiune = r[0] if r[-1] == 0 else None
     try:
         ok(setup.DeselectAllCasesAndCombosForOutput(), "DeselectAllCasesAndCombosForOutput")
-        ok(setup.SetComboSelectedForOutput(combinatie, True), f"SetComboSelectedForOutput({combinatie})")
+        for c in lista_combinatii(combinatie):
+            ok(setup.SetComboSelectedForOutput(c, True), f"SetComboSelectedForOutput({c})")
         if optiune is not None:
             setup.SetOptionMultiValuedCombo(ENVELOPES)
         yield

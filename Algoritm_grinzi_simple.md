@@ -83,7 +83,7 @@ unde:
 
 Armarea inferioară se verifică la cel mai mare moment pozitiv de pe grindă: la grinzile guvernate de încărcările gravitaționale acesta este în câmp, la cele guvernate de diagrama seismică poate fi pe reazem. *(Completare 03.12.2026: inițial $M_{Ed,jos}$ lua doar capetele.)*
 
-**Redistribuirea pe verticală** (opțională, NP 007/2025, 4.1.6; modulul `redistribuire_verticala.py`): dacă grinda are transferuri cu grinzile aliniate de pe etajele vecine, momentele de capăt se înmulțesc înainte de pasul 1 cu factorii sensului lor: $M_{max,0}$ și $M_{min,L}$ cu $k_J$ (sensul cu moment negativ la dreapta), $M_{min,0}$ și $M_{max,L}$ cu $k_I$ (sensul cu moment negativ la stânga), $0.7 \le k \le 1.3$. Momentul din câmp rămâne neschimbat. Calculul semnalează factorii într-un mesaj, iar raportul într-o notă la pasul 1.
+**Redistribuirea pe verticală** (opțională, NP 007/2025, 4.1.6; modulul `redistribuire_verticala.py`): dacă grinda are transferuri cu grinzile aliniate de pe etajele vecine, momentele de capăt se înmulțesc înainte de pasul 1 cu factorii sensului lor: $M_{max,0}$ și $M_{min,L}$ cu $k_J$ (sensul cu moment negativ la dreapta), $M_{min,0}$ și $M_{max,L}$ cu $k_I$ (sensul cu moment negativ la stânga), $1 - p \le k \le 1 + p$, cu $p$ limita din reguli (implicit 10 %, cel mult 30 %). Momentul din câmp rămâne neschimbat. Calculul semnalează factorii într-un mesaj, iar raportul într-o notă la pasul 1.
 
 ### Pasul 2 – Înălțimea utilă
 
@@ -247,12 +247,14 @@ Semnele sunt alese astfel încât rapoartele $\zeta$ de la pasul 10 să fie nega
 
 ### Pasul 10 – Necesitatea armăturilor înclinate
 
-$$\zeta_A = \frac{V_{A,2}}{V_{A,1}}, \qquad \zeta_B = \frac{V_{B,1}}{V_{B,2}}$$
+$$\zeta_i = \frac{V_{Ed,min,i}}{V_{Ed,max,i}}, \qquad V_{Ed,max,i} = \text{forța cu valoarea absolută mai mare dintre } V_{i,1},\ V_{i,2}, \qquad V_{Ed,min,i} = \text{cealaltă}$$
 
 unde:
 
-- $\zeta_A$, $\zeta_B$ – raportul dintre forța tăietoare minimă și cea maximă la capătul A / B (măsoară inversarea sensului forței tăietoare);
+- $\zeta_A$, $\zeta_B$ – raportul **algebric** dintre forța tăietoare minimă și cea maximă în secțiunea de capăt A / B, pentru cele două sensuri ale acțiunii seismice (P 100-1/2013, 5.3.4.1.1 (5), rel. 5.17); $-1 \le \zeta \le 1$, negativ când forța tăietoare își schimbă semnul;
 - $V_{A,1}$, $V_{A,2}$, $V_{B,1}$, $V_{B,2}$ – forțele tăietoare la capete (pasul 9), kN.
+
+*(Corectură 04.12.2026: inițial $\zeta_A = V_{A,2}/V_{A,1}$ și $\zeta_B = V_{B,1}/V_{B,2}$ în ordine fixă, ceea ce putea da $\zeta < -1$ – ex. −1.17 în loc de −0.855 –, acoperitor dar diferit de definiție.)*
 
 La capătul $i \in \{A, B\}$ sunt necesare armături înclinate dacă:
 
@@ -399,7 +401,8 @@ VM_dr = gRd*(MRd[dr] + MRd[jos])/L0     # L0 = lumina
 VM_st = gRd*(MRd[st] + MRd[jos])/L0
 VA1 =  |VG0| + VM_dr ;   VB1 = -(|VGL| - VM_dr)
 VA2 =  |VG0| - VM_st ;   VB2 = -(|VGL| + VM_st)
-zA = VA2/VA1 ;  zB = VB1/VB2
+zeta(V1, V2) = mic/mare, cu mare = forța cu |V| mai mare, mic = cealaltă     # P100-1/2013 rel. 5.17
+zA = zeta(VA1, VA2) ;  zB = zeta(VB1, VB2)
 inclA = zA < -0.5 AND max(|VA1|,|VA2|) > (2+zA)*b*d_min*fctd/1e3
 inclB = zB < -0.5 AND max(|VB1|,|VB2|) > (2+zB)*b*d_min*fctd/1e3
 Vmax = max(|VA1|, |VB1|, |VA2|, |VB2|)

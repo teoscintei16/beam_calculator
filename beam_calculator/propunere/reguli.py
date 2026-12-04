@@ -220,20 +220,42 @@ class Reguli:
                           min=0, max=50)
     familii_separate_pe_tip: bool = _p(True, "Familiile se numără separat pentru câmp și reazeme", "Grinzi continue")
 
-    # --- redistribuire pe verticală
+    # --- redistribuire pe verticală (beam_calculator.redistribuire_verticala)
+    redistribuire_verticala: bool = _p(False, "Permite redistribuirea pe verticală", "Redistribuire verticală",
+                                       "Pentru grinzile care nu se pot arma: momentul din seism se mută parțial pe "
+                                       "aceeași grindă de pe etajele vecine (aliniată pe verticală), cu suma "
+                                       "momentelor păstrată. Se folosește la cerere (butonul „Redistribuire "
+                                       "verticală…” al grinzii). P 100-1/2013, 5.2.3.3.2 (6)–(7); NP 007/2025, 4.1.6.")
     redistribuire_verticala_etaje: int = _p(2, "Etaje în jos și în sus", "Redistribuire verticală",
-                                            "Grinzile aliniate pe verticală (același titlu, aceleași deschideri) pe "
-                                            "care se poate muta moment din seism când o grindă nu se poate arma "
-                                            "(NP 007/2025, 4.1.6 (133)). Nu are sens între etaje îndepărtate.",
-                                            min=1, max=5)
-    redistribuire_verticala_limita: float = _p(0.30, "Modificarea maximă a momentului unei grinzi",
+                                            "Câte etaje deasupra și dedesubt pot prelua moment. Nu are sens între etaje "
+                                            "îndepărtate.", min=1, max=5)
+    redistribuire_verticala_limita: float = _p(0.10, "Modificarea maximă a momentului unei grinzi",
                                                "Redistribuire verticală",
-                                               "NP 007/2025, 4.1.6 (134): cel mult 30 % din valoarea din calculul "
-                                               "structural, toate momentele grinzii în aceeași proporție.",
-                                               min=0.0, max=0.30, pas=0.01)
+                                               "Fracțiune din momentul din calcul (0.10 = 10 %), pentru grinda care cedează "
+                                               "și pentru cele care preiau; toate momentele grinzii în aceeași proporție. "
+                                               "Maxim normativ 0.30.", min=0.0, max=0.30, pas=0.01)
+    redistribuire_verticala_limita_cuplare: float = _p(0.20, "Limita la grinzile pe pereți (cuplare)",
+                                                       "Redistribuire verticală",
+                                                       "Grinzile care reazemă pe pereți sunt elemente orizontale ale unei "
+                                                       "structuri cu pereți: P 100-1/2013, 5.2.3.3.2 (6) admite 20 %. Se "
+                                                       "aplică minimul dintre această limită și cea generală.",
+                                                       min=0.0, max=0.30, pas=0.01)
     redistribuire_verticala_excluse: str = _p("S*", "Etajele excluse (infrastructura)", "Redistribuire verticală",
-                                              "Șabloane separate prin virgulă (ex. S*, P): sub secțiunea "
-                                              "convențională de încastrare nu se redistribuie (4.1.6 (131)).")
+                                              "Șabloane separate prin virgulă (ex. S*, P): sub secțiunea convențională de "
+                                              "încastrare nu se redistribuie.")
+    redistribuire_verticala_ordine: str = _p("proporțional", "Cum preiau grinzile vecine", "Redistribuire verticală",
+                                             "„proporțional”: fiecare după rezerva ei; „etajele apropiate întâi”: întâi "
+                                             "etajele ±1, apoi ±2.",
+                                             variante=["proporțional", "etajele apropiate întâi"])
+    redistribuire_verticala_armare_pusa_intai: bool = _p(True, "Întâi rezerva armării deja puse",
+                                                         "Redistribuire verticală",
+                                                         "Grinzile vecine preiau întâi cât le permite armarea pe care o au "
+                                                         "(fără schimbări), abia apoi se re-armează.")
+    redistribuire_verticala_toleranta_L: float = _p(0.05, "Toleranța lungimilor grinzilor aliniate [m]",
+                                                    "Redistribuire verticală", min=0.0, max=0.5, pas=0.01)
+    redistribuire_verticala_rearmare: bool = _p(True, "Re-armează automat grinzile atinse", "Redistribuire verticală",
+                                                "La aplicare, propunerea rulează din nou pe grinda țintă și pe cele care "
+                                                "preiau moment.")
 
     # --- bare înclinate
     inclinate_diametre: list = _p([12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0], "Diametrele barelor înclinate [mm]",

@@ -556,19 +556,29 @@ def html_in_pdf(cale_html: Path, cale_pdf: Path, timp_max: int = 120_000) -> Pat
 
 
 def cmd_vertical(a) -> tuple[dict, str, int]:
+    from dataclasses import replace
+
     from . import redistribuire_verticala as rv
-    from .propunere import aplica, propune
     pr = _incarca(a.fisier)
     g = _grinda(pr, a.grinda)
     reguli, _ = reguli_pentru(a, pr)
     if a.anuleaza:
-        n = rv.anuleaza(pr, g)
-        for x in pr.grinzi:
+        atinse = rv.anuleaza(pr, g)
+        for x in atinse:
             calculeaza_grinda(x, *_prag(pr))
         _salveaza(pr, a.fisier)
-        return {"sterse": n}, f"{n} transferuri șterse (ținta {g.titlu} / {g.etaj}).", 0
-    an = rv.analizeaza(pr, g, reguli, a.etaje)
-    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "etaje": an.etaje, "limita": an.limita,
+        return ({"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
+                f"Transferurile cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi recalculate).", 0)
+    s = rv.Setari.din_reguli(reguli)
+    if not (s.activa or a.permite):
+        raise EroareCli("redistribuirea pe verticală e dezactivată în regulile de armare: activeaz-o cu "
+                        "`reguli seteaza --proiect P.grinzi redistribuire_verticala=true` sau rulează cu --permite")
+    if a.etaje:
+        s = replace(s, etaje=a.etaje)
+    if a.limita is not None:
+        s = replace(s, limita=min(a.limita, rv.LIMITA_MAXIMA))
+    an = rv.analizeaza(pr, g, reguli, s)
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "etaje": s.etaje, "limita": s.limita,
          "fereastra": an.fereastra, "necesar": an.necesar, "ok": an.ok, "avertizari": an.avertizari,
          "sensuri": [{"deschidere": s.deschidere + 1, "sens": s.sens, "necesar": s.necesar, "ok": s.ok,
                       "motiv": s.motiv, "deficit": s.deficit, "rezerva_actuala": s.rezerva_act,
@@ -585,20 +595,15 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
         return d, "\n".join(L + ["Nimic de aplicat."]), 0
     if not an.ok:
         return d, "\n".join(L + ["Nu se aplică: redistribuirea nu acoperă deficitul."]), 2
-    atinse = rv.aplica(pr, an)
     rezultate = []
-    for x in atinse:
-        p = propune(x, reguli)
-        if p.ok:
-            aplica(x, p.solutie)
-        rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": p.status})
-        L.append(f"  re-armare {x.titlu} / {x.etaj}: {p.status}"
-                 + ("" if p.ok else " – " + "; ".join(p.mesaje + p.diagnostic)))
-    for x in pr.grinzi:
+    for x, stare in rv.aplica_si_rearmeaza(pr, an, reguli):
         calculeaza_grinda(x, *_prag(pr))
+        rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": stare,
+                          "ok": all((dd.rezultat or {}).get("ok") for dd in x.deschideri)})
+        L.append(f"  {x.titlu} / {x.etaj}: re-armare {stare}, verificare {'ok' if rezultate[-1]['ok'] else 'NU'}")
     _salveaza(pr, a.fisier)
     d["aplicat"] = rezultate
-    return d, "\n".join(L), 0 if all(r["status"] == "ok" for r in rezultate) else 2
+    return d, "\n".join(L), 0 if all(r["ok"] for r in rezultate) else 2
 
 
 def cmd_raport(a) -> tuple[dict, str]:
@@ -786,8 +791,11 @@ def cmd_etabs_model(a) -> tuple[dict, str]:
     from .etabs.furnizor import citeste_model
     sap = _sap()
     m = citeste_model(sap)
-    d = {"fisier": m.fisier, "etaje": m.etaje, "combinatii": m.combinatii, "infasuratori": m.infasuratori}
+    d = {"fisier": m.fisier, "etaje": m.etaje, "combinatii": m.combinatii, "infasuratori": m.infasuratori,
+         "seismice": m.seismice}
     return d, (f"Model: {m.fisier}\n  etaje: {', '.join(m.etaje)}\n  înfășurători: {', '.join(m.infasuratori) or '—'}"
+               f"\n  combinații seismice (pentru --seism \"A; B; …\", înfășurătoare în program): "
+               f"{m.lista_seismica or '—'}"
                f"\n  combinații: {', '.join(m.combinatii)}")
 
 
@@ -1007,6 +1015,9 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("fisier")
     x.add_argument("grinda", help="grinda țintă (care nu se poate arma), ex. B37@E3")
     x.add_argument("--etaje", type=int, help="câte etaje în jos și în sus (implicit din reguli: 2)")
+    x.add_argument("--limita", type=float, help="modificarea maximă (fracțiune, ex. 0.2; implicit din reguli: 0.10)")
+    x.add_argument("--permite", action="store_true",
+                   help="rulează chiar dacă opțiunea e dezactivată în reguli (doar pentru această comandă)")
     x.add_argument("--aplica", action="store_true",
                    help="scrie transferurile, re-armează grinzile atinse, recalculează și salvează")
     x.add_argument("--anuleaza", action="store_true", help="șterge transferurile grinzii țintă și salvează")

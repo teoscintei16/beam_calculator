@@ -114,6 +114,12 @@ class ModelEtabs:
     etaje: list[str]
     combinatii: list[str]
     infasuratori: list[str]  # combinațiile de tip Envelope
+    seismice: list[str] = field(default_factory=list)  # combinațiile simple cu acțiunea seismică
+
+    @property
+    def lista_seismica(self) -> str:
+        """Combinațiile seismice ca listă „A; B; …” (înfășurătoarea se face în program)."""
+        return f"{citire.SEPARATOR} ".join(self.seismice)
 
 
 def citeste_model(sap) -> ModelEtabs:
@@ -123,7 +129,15 @@ def citeste_model(sap) -> ModelEtabs:
         etaje=citire.etaje(sap),
         combinatii=combinatii,
         infasuratori=[c for c in combinatii if citire.tip_combinatie(sap, c) == citire.COMBINATIE_INFASURATOARE],
+        seismice=_seismice(sap),
     )
+
+
+def _seismice(sap) -> list[str]:
+    try:
+        return citire.combinatii_seismice(sap)
+    except Exception:  # versiune / model fără API-ul cazurilor: lista rămâne goală (se alege manual)
+        return []
 
 
 def grinzi_pe_etaj(sap, etaj: str) -> list[str]:
@@ -186,12 +200,13 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
 
 def _verifica_combinatii(sap, setari: SetariEtabs, avertizari: list[str]) -> None:
     existente = citire.combinatii(sap)
-    for nume in (setari.combinatie_seismica, setari.combinatie_gravitationala):
+    seism = citire.lista_combinatii(setari.combinatie_seismica)
+    for nume in seism + [setari.combinatie_gravitationala]:
         if nume not in existente:
             raise EtabsError(
                 f"Combinația „{nume}” nu există în model. Combinații disponibile: {', '.join(existente)}"
             )
-    if citire.tip_combinatie(sap, setari.combinatie_seismica) != citire.COMBINATIE_INFASURATOARE:
+    if len(seism) == 1 and citire.tip_combinatie(sap, seism[0]) != citire.COMBINATIE_INFASURATOARE:
         avertizari.append(
             f"Combinația „{setari.combinatie_seismica}” nu este de tip Envelope în ETABS."
         )

@@ -239,10 +239,11 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     )
 
 
-def _raport(numarator: float, numitor: float) -> float:
-    if numitor == 0:
-        return 0.0 if numarator == 0 else math.copysign(math.inf, numarator)
-    return numarator / numitor
+def zeta(V1: float, V2: float) -> float:
+    """ζ = V_Ed,min / V_Ed,max (P 100-1/2013, 5.3.4.1.1 (5), rel. 5.17): forța mai mică în valoare absolută supra
+    cea mai mare, cu semnul raportului (negativ când forța tăietoare schimbă semnul). 0 dacă ambele sunt nule."""
+    mare, mic = (V1, V2) if abs(V1) >= abs(V2) else (V2, V1)
+    return 0.0 if mare == 0 else mic / mare
 
 
 def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: float) -> RezultatForteTaietoare:
@@ -261,9 +262,10 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
     V_A2 = abs(ef.V_G_0) - V_M_st
     V_B2 = -(abs(ef.V_G_L) + V_M_st)
 
-    # pasul 10
-    zeta_A = _raport(V_A2, V_A1)
-    zeta_B = _raport(V_B1, V_B2)
+    # pasul 10 (P 100-1/2013, 5.3.4.1.1 (5)): ζ = V_Ed,min / V_Ed,max, raport algebric în secțiunea de capăt, cu
+    # V_Ed,max forța mai mare în valoare absolută dintre cele două sensuri (rel. 5.17) ⇒ −1 ≤ ζ ≤ 1
+    zeta_A = zeta(V_A1, V_A2)
+    zeta_B = zeta(V_B1, V_B2)
     baza = b * d_min * fctd * 1e-3
     V_lim_A = (2 + zeta_A) * baza
     V_lim_B = (2 + zeta_B) * baza
