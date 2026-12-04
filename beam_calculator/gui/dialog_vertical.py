@@ -134,7 +134,9 @@ class DialogVertical(QDialog):
         self.lbl_info.setText(
             "Grinzi aliniate: " + (", ".join(f"{e} ({dz:+d})" for e, dz in an.fereastra) or "—")
             + f"  ·  ±{s.etaje} etaje" + (f", cascadă până la ±{rv.raza_maxima(s)}" if s.cascada else "")
-            + f", limită {s.limita:.0%} (pe pereți {min(s.limita, s.limita_cuplare):.0%}), "
+            + f", limită {s.limita:.0%}"
+            + ("" if s.cuplare == rv.CUPLARE[1] else f" (grinzi de cuplare {min(s.limita, s.limita_cuplare):.0%})")
+            + ", "
               f"ordine: {s.ordine}, {'întâi armarea pusă' if s.armare_pusa_intai else 'direct re-armare'}"
             + ("" if s.rearmare else ", fără re-armare automată"))
         self.btn_aplica.setEnabled(an.aplicabil)

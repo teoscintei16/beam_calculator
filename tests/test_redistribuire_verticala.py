@@ -111,13 +111,31 @@ def test_etajele_apropiate_intai(M_max):
     assert all(m.k > 1 for m in a.donatori)  # proporțional: toți
 
 
-def test_grinzile_pe_pereti_au_limita_de_cuplare(M_max):
+def test_grinzile_de_cuplare_au_limita_de_20(M_max):
     pr = _proiect({"E4": 0.8, "E3": 1.3, "E2": 0.8}, M_max)
     for x in pr.grinzi:
         x.deschideri[0].reazem_st["tip"] = "perete"
+    # implicit: un perete la un capăt și L₀/h = 10 → nu e grindă de cuplare, limita generală
     an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.30))
+    assert an.ok and not any("cuplare" in w for w in an.avertizari)
+    an = rv.analizeaza(pr, pr.grinzi[1], setari=rv.Setari(activa=True, limita=0.30, cuplare=rv.CUPLARE[2]))
     assert not an.ok and "20%" in _sens(an).motiv
     assert any("cuplare" in w for w in an.avertizari)
+
+
+def test_criteriul_grinzii_de_cuplare():
+    g = _grinda("E3", 100.0, L=1.4)  # h = 0.5 m: L₀/h = 2.8
+    d = g.deschideri[0]
+    assert not rv.de_cuplare(g)  # fără pereți
+    d.reazem_st["tip"] = "perete"
+    assert not rv.de_cuplare(g)  # perete doar la un capăt
+    d.reazem_dr["tip"] = "perete"
+    assert rv.de_cuplare(g)
+    assert not rv.de_cuplare(g, rv.Setari(cuplare=rv.CUPLARE[1]))  # „niciuna”
+    assert not rv.de_cuplare(g, rv.Setari(cuplare_L0_h=2.5))
+    g = _grinda("E3", 100.0, L=3.05)  # L₀/h = 6.1, între pereți (ca B77): nu e de cuplare
+    g.deschideri[0].reazem_st["tip"] = g.deschideri[0].reazem_dr["tip"] = "perete"
+    assert not rv.de_cuplare(g) and rv.de_cuplare(g, rv.Setari(cuplare=rv.CUPLARE[2]))
 
 
 def test_o_analiza_noua_inlocuieste_transferurile_vechi(M_max):

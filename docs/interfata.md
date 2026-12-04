@@ -93,7 +93,7 @@ ordinea criteriilor); regulile se salvează în proiect, opțional ca implicite,
 **Redistribuire verticală…** (tabul grinzii; meniul Grindă; în dialogul propunerii, când secțiunea e
 insuficientă): caută aceeași grindă pe etajele vecine din proiect și arată, pe fiecare deschidere și sens seismic,
 cine cedează și cine preia moment (S, MRd/MEd cu armarea pusă și maxim, factorul înainte / propus), motivul când nu se
-poate și avertizările (DC, infrastructură, grinzi pe pereți). **Aplică redistribuirea** scrie transferurile,
+poate și avertizările (DC, infrastructură, grinzi de cuplare). **Aplică redistribuirea** scrie transferurile,
 re-armează și recalculează toate grinzile atinse (și cele fără tab deschis); **Anulează transferurile** le șterge.
 Opțiunea e implicit oprită: la primul clic programul întreabă dacă o activează; parametrii sunt în *Setări → Reguli
 de armare → Redistribuire verticală* (vezi [motor_armare.md](motor_armare.md)). Cu **cascada** (implicit), etajele

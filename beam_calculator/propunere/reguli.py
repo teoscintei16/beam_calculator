@@ -238,12 +238,22 @@ class Reguli:
                                                "Fracțiune din momentul din calcul (0.10 = 10 %), pentru grinda care cedează "
                                                "și pentru cele care preiau; toate momentele grinzii în aceeași proporție. "
                                                "Maxim normativ 0.30.", min=0.0, max=0.30, pas=0.01)
-    redistribuire_verticala_limita_cuplare: float = _p(0.20, "Limita la grinzile pe pereți (cuplare)",
+    redistribuire_verticala_limita_cuplare: float = _p(0.20, "Limita la grinzile de cuplare",
                                                        "Redistribuire verticală",
-                                                       "Grinzile care reazemă pe pereți sunt elemente orizontale ale unei "
-                                                       "structuri cu pereți: P 100-1/2013, 5.2.3.3.2 (6) admite 20 %. Se "
-                                                       "aplică minimul dintre această limită și cea generală.",
-                                                       min=0.0, max=0.30, pas=0.01)
+                                                       "Grinzile de cuplare dintre pereți: P 100-1/2013, 5.2.3.3.2 (6) admite "
+                                                       "20 % între elementele orizontale. Se aplică minimul dintre această "
+                                                       "limită și cea generală, doar grinzilor considerate de cuplare "
+                                                       "(criteriul de mai jos).", min=0.0, max=0.30, pas=0.01)
+    redistribuire_verticala_cuplare: str = _p("L₀/h ≤ prag, între doi pereți", "Care grinzi sunt de cuplare",
+                                              "Redistribuire verticală",
+                                              "„L₀/h ≤ prag, între doi pereți”: o deschidere scurtă cu pereți la ambele "
+                                              "capete (riglă de cuplare); „niciuna”: structura nu are grinzi de cuplare; "
+                                              "„orice grindă pe perete”: acoperitor, orice reazem pe perete.",
+                                              variante=["L₀/h ≤ prag, între doi pereți", "niciuna",
+                                                        "orice grindă pe perete"])
+    redistribuire_verticala_cuplare_L0_h: float = _p(3.0, "Pragul L₀/h al grinzilor de cuplare", "Redistribuire verticală",
+                                                     "Lumina / înălțimea; 3 ca la avertizarea de cuplare (pasul 14).",
+                                                     min=1.0, max=8.0, pas=0.5)
     redistribuire_verticala_excluse: str = _p("S*", "Etajele excluse (infrastructura)", "Redistribuire verticală",
                                               "Șabloane separate prin virgulă (ex. S*, P): sub secțiunea convențională de "
                                               "încastrare nu se redistribuie.")

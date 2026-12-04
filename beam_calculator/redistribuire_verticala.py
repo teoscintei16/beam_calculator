@@ -27,8 +27,9 @@ Implementarea:
   armare din profilele propunerii care încape și respectă ρmin), rotunjit în jos la 0.001;
 - donatorii (grinzile cu rezervă) preiau deficitul: întâi cu armarea pusă (fără schimbări, opțional), apoi până la
   MRd,max (se re-armează); proporțional cu rezerva, sau întâi etajele cele mai apropiate;
-- limita fiecărei grinzi: `limita` (implicit 10 %, cel mult 30 %); la grinzile care reazemă pe pereți (grinzi de
-  cuplare) cel mult `limita_cuplare` (P 100-1/2013: 20 %);
+- limita fiecărei grinzi: `limita` (implicit 10 %, cel mult 30 %); la grinzile de cuplare cel mult `limita_cuplare`
+  (P 100-1/2013: 20 %). Grinda de cuplare (`cuplare`): implicit o deschidere cu pereți la ambele capete și
+  L₀/h ≤ `cuplare_L0_h` (3); „niciuna” sau „orice grindă pe perete” din reguli;
 - **cascada** (`cascada`, implicit activă): când grinzile vecine sunt și ele deficitare (aceeași grindă nu se poate
   arma nici la E2, E4, E5), cedează și ele, iar fereastra se lărgește etaj cu etaj (până la `cascada_max`) până
   când rezerva grinzilor cu capacitate acoperă suma deficitelor – ex. E3 și E5 cedează, E6 / E7 preiau. Echilibrul
@@ -54,6 +55,7 @@ FETE_SENS = {"J": (("jos", "I", "M_max"), ("dr", "J", "M_min")),
 LIMITA_MAXIMA = 0.30  # NP 007/2025, 4.1.6 (134); P 100-1/2013, 5.2.3.3.2 (6) pentru elementele verticale
 LIMITA_CUPLARE = 0.20  # P 100-1/2013, 5.2.3.3.2 (6): elementele orizontale ale structurilor cu pereți
 ORDINI = ("proporțional", "etajele apropiate întâi")
+CUPLARE = ("L₀/h ≤ prag, între doi pereți", "niciuna", "orice grindă pe perete")
 TOL = 1e-9
 
 
@@ -65,6 +67,8 @@ class Setari:
     etaje: int = 2
     limita: float = 0.10
     limita_cuplare: float = LIMITA_CUPLARE
+    cuplare: str = CUPLARE[0]  # criteriul grinzilor de cuplare
+    cuplare_L0_h: float = 3.0
     excluse: str = "S*"
     ordine: str = ORDINI[0]
     armare_pusa_intai: bool = True
@@ -82,6 +86,8 @@ class Setari:
             etaje=int(reguli.redistribuire_verticala_etaje),
             limita=min(float(reguli.redistribuire_verticala_limita), LIMITA_MAXIMA),
             limita_cuplare=min(float(reguli.redistribuire_verticala_limita_cuplare), LIMITA_MAXIMA),
+            cuplare=str(getattr(reguli, "redistribuire_verticala_cuplare", CUPLARE[0])),
+            cuplare_L0_h=float(getattr(reguli, "redistribuire_verticala_cuplare_L0_h", 3.0)),
             excluse=str(reguli.redistribuire_verticala_excluse),
             ordine=str(reguli.redistribuire_verticala_ordine),
             armare_pusa_intai=bool(reguli.redistribuire_verticala_armare_pusa_intai),
@@ -214,8 +220,26 @@ def stiva(pr: Proiect, g: GrindaProiect, s: Setari | None = None, raza: int | No
     return sorted(out, key=lambda t: -t[1])
 
 
+def de_cuplare(g: GrindaProiect, s: Setari | None = None) -> bool:
+    """Grindă de cuplare după criteriul din reguli: implicit o deschidere cu pereți la ambele capete și
+    L₀/h ≤ prag (riglă de cuplare); „niciuna”; „orice grindă pe perete”."""
+    s = s or Setari()
+    if s.cuplare == CUPLARE[1]:
+        return False
+    if s.cuplare == CUPLARE[2]:
+        return pe_pereti(g)
+    for d in g.deschideri:
+        try:
+            scurta = d.lumina() * 1000 / float(d.intrari["h"]) <= s.cuplare_L0_h + 1e-9
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+        if scurta and d.reazem_st.get("tip") == "perete" and d.reazem_dr.get("tip") == "perete":
+            return True
+    return False
+
+
 def pe_pereti(g: GrindaProiect) -> bool:
-    """Grinda reazemă pe pereți (grindă de cuplare)."""
+    """Grinda reazemă pe cel puțin un perete."""
     return any(r.get("tip") == "perete" for d in g.deschideri for r in (d.reazem_st, d.reazem_dr))
 
 
@@ -383,9 +407,11 @@ def analizeaza(pr: Proiect, g: GrindaProiect, reguli=None, setari: Setari | None
         if not dc <= {"DCH", "DCM"}:
             avert.append(f"{x.etaj}: clasa de ductilitate {', '.join(sorted(dc)) or '—'} – redistribuirea se "
                          "admite doar la DCH / DCM.")
-    if any(pe_pereti(x) for x, _ in membri):
-        avert.append(f"Grinzi pe pereți (grinzi de cuplare): limita lor este {min(s.limita, s.limita_cuplare):.0%} "
-                     "(P 100-1/2013, 5.2.3.3.2 (6): 20 % între elementele orizontale); vezi și CR 2-1-1.1.")
+    cupl = sorted({x.etaj for x, _ in membri if de_cuplare(x, s)})
+    if cupl:
+        avert.append(f"Grinzi de cuplare ({s.cuplare}) la {', '.join(cupl)}: limita lor este "
+                     f"{min(s.limita, s.limita_cuplare):.0%} (P 100-1/2013, 5.2.3.3.2 (6): 20 % între elementele "
+                     "orizontale); vezi și CR 2-1-1.1.")
     cap_max = {x.id: capacitate_maxima(x, reguli) for x, _ in membri}
     cap_act = {x.id: capacitate_actuala(x) for x, _ in membri}
     sensuri = []
@@ -396,7 +422,7 @@ def analizeaza(pr: Proiect, g: GrindaProiect, reguli=None, setari: Setari | None
             for x, dz in membri:
                 intr = x.deschideri[j].intrari
                 mom = _momente(intr, sens)
-                lim = min(s.limita, s.limita_cuplare) if pe_pereti(x) else s.limita
+                lim = min(s.limita, s.limita_cuplare) if de_cuplare(x, s) else s.limita
                 lim = min(max(lim, 0.0), LIMITA_MAXIMA)
                 act = _cap(mom, cap_act[x.id][j])
                 # armarea pusă (ex. din alt profil sau manuală) poate depăși maximul căutat: rezerva e cea mai mare

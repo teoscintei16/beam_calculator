@@ -155,7 +155,9 @@ Parametrii (Setări → Reguli de armare → **Redistribuire verticală**):
 | `redistribuire_verticala` | nu | activează analiza (butonul întreabă dacă e oprită) |
 | `redistribuire_verticala_etaje` | 2 | câte etaje în jos și în sus (1–5) |
 | `redistribuire_verticala_limita` | 0.10 | modificarea maximă a momentului unei grinzi (cel mult 0.30) |
-| `redistribuire_verticala_limita_cuplare` | 0.20 | limita grinzilor care reazemă pe pereți (P 100-1/2013: 20 %) |
+| `redistribuire_verticala_limita_cuplare` | 0.20 | limita grinzilor de cuplare (P 100-1/2013: 20 %) |
+| `redistribuire_verticala_cuplare` | L₀/h ≤ prag, între doi pereți | care grinzi sunt de cuplare: o deschidere scurtă cu pereți la ambele capete; „niciuna”; „orice grindă pe perete” (acoperitor) |
+| `redistribuire_verticala_cuplare_L0_h` | 3.0 | pragul L₀/h (ca la avertizarea de cuplare, pasul 14) |
 | `redistribuire_verticala_excluse` | „S*” | etajele excluse (șabloane, ex. „S*, P”) |
 | `redistribuire_verticala_ordine` | proporțional | sau „etajele apropiate întâi” |
 | `redistribuire_verticala_armare_pusa_intai` | da | întâi rezerva armării existente, apoi re-armare |
