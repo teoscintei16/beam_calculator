@@ -791,8 +791,10 @@ class FereastraPrincipala(QMainWindow):
         for x in grinzi:
             t = self.taburi_grinzi.get(x.id)
             if t is not None:
+                curent = t.taburi.currentIndex()  # rămâne pe tabul în care lucra utilizatorul
                 t.reincarca()
                 t.calculeaza_toate()
+                t.taburi.setCurrentIndex(curent)
             else:
                 calculeaza_grinda(x, prag, activ)
 

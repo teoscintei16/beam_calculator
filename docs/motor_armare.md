@@ -239,7 +239,7 @@ scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "pla
   (parțial: ținta cedează cât permit limita și rezerva) → pe verticală (cu cascada). După fiecare pas se încearcă
   propunerea; la primul succes armarea se aplică. Dacă nu ajunge, toate modificările se anulează și se raportează
   deficitul – **mărirea secțiunii nu se propune** (decizie respinsă);
-- **manual** (`redistribuire_manuala.py`, tabul „Armare interactivă”): utilizatorul alege ținta, reducerea și
+- **manual** (`redistribuire_manuala.py`, săgețile din tabul „Schiță interactivă”): utilizatorul alege ținta, reducerea și
   grinzile care preiau (verticală și / sau plan); grupul `man-<id>:<j>:<sens>`, tipul fiecărui donator, reducerea
   țintei împărțită pe tipuri.
 

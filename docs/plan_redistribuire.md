@@ -15,7 +15,7 @@ Mărirea secțiunii este **respinsă** ca soluție: programul nu o propune; caut
 Toate punctele de mai jos sunt implementate: alinierea strictă (poziția în plan salvată la import), modulul în plan,
 ordinea automată (`rezolva`, butonul „Alte redistribuiri → Automat”), limita combinată (decizie:
 `redistribuire_reducere_maxima` = 20 %, modificabilă în reguli), δ pe reazemul comun corectat, fără mesaje de mărire
-a secțiunii; în plus redistribuirea aleasă manual în tabul „Armare interactivă”. Detalii: motor_armare.md.
+a secțiunii; în plus redistribuirea aleasă manual în tabul „Schiță interactivă” (săgeți trase pe schiță). Detalii: motor_armare.md.
 
 ## De făcut (planul inițial)
 

@@ -32,7 +32,7 @@ from ..formatare import raport as fmt_raport
 from .panou_deschidere import PanouDeschidere, PanouMateriale
 from .rezultate import PanouRezultate
 from .tema import CULORI, tema
-from .armare_interactiva import PanouInteractiv
+from .schita_interactiva import SchitaInteractiva
 from .vedere_raport import VedereRaport
 
 SIMBOL = {None: "○", True: "✔", False: "✘"}
@@ -67,7 +67,7 @@ class TabDeschidere(QWidget):
         self.dreapta.addTab(self.rezultate, "Rezultate")
         self.interactiv = interactiv
         if interactiv is not None:
-            self.dreapta.addTab(interactiv, "Armare interactivă")
+            self.dreapta.addTab(interactiv, "Schiță interactivă")
         self.raport = raport
         if raport is not None:
             self.dreapta.addTab(raport, "Raport")
@@ -165,8 +165,8 @@ class TabGrinda(QWidget):
         self.raport_grinda = VedereRaport(lambda: self._raport(None), lambda: self._nume_fisier(-1))
         self.sus_ansamblu = QTabWidget()
         self.sus_ansamblu.addTab(self.desen_ansamblu, "Schița armării")
-        self.interactiv_grinda = PanouInteractiv(self)
-        self.sus_ansamblu.addTab(self.interactiv_grinda, "Armare interactivă")
+        self.interactiv_grinda = SchitaInteractiva(self)
+        self.sus_ansamblu.addTab(self.interactiv_grinda, "Schiță interactivă")
         self.sus_ansamblu.addTab(self.raport_grinda, "Raport")
         ansamblu = QSplitter(Qt.Orientation.Vertical)
         ansamblu.addWidget(self.sus_ansamblu)
@@ -180,7 +180,7 @@ class TabGrinda(QWidget):
         self.deschideri: list[TabDeschidere] = []
         for i, d in enumerate(g.deschideri):
             t = TabDeschidere(VedereRaport(lambda i=i: self._raport({i}), lambda i=i: self._nume_fisier(i)),
-                              PanouInteractiv(self, [i]))
+                              SchitaInteractiva(self, [i]))
             t.formular.seteaza(d, self._titlu_deschidere(d))
             t.formular.modificat.connect(lambda i=i: self._modificat_deschidere(i))
             t.formular.armare_schimbata.connect(lambda cheie, i=i: self._sincronizeaza_armare(i, cheie))
@@ -270,12 +270,25 @@ class TabGrinda(QWidget):
         self.deschideri[i].formular.seteaza(d, self._titlu_deschidere(d))
         self._modificat_deschidere(i)
 
+    def recalculeaza(self, indici) -> None:
+        """Deschiderile modificate direct în `intrari` (schița interactivă): formularul se reface din ele, apoi
+        calculul imediat (fără să aștepte calculul automat), o singură reafișare la final."""
+        indici = sorted({i for i in indici if 0 <= i < len(self.deschideri)})
+        for i in indici:
+            d = self.g.deschideri[i]
+            self.deschideri[i].formular.seteaza(d, self._titlu_deschidere(d))
+            self._modificat_deschidere(i)
+        for i in indici:
+            self.calculeaza_deschiderea(i, arata=False, dupa=False)
+        self._dupa_calcul()
+
     def dupa_redistribuire(self, atinse: list) -> None:
         """Un transfer manual a modificat grinzi ale proiectului: fereastra le recalculează (și pe aceasta)."""
         if self.receivers("2redistribuire_aplicata(QVariantList)") > 0:  # legat de fereastră
             self.redistribuire_aplicata.emit(list(atinse))
         else:
             self.calculeaza_toate()
+
     def _programeaza(self, indici) -> None:
         """Calculul automat: deschiderile `indici` se recalculează după o pauză scurtă a editării."""
         if not self.cb_automat.isChecked():

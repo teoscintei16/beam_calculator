@@ -30,6 +30,20 @@ NOTA = ("Lungimile barelor sunt schematice: barele de jos ancorate în reazeme, 
         "în deschidere. Ancorarea, înnădirile și zonele critice nu sunt calculate.")
 
 
+# ---------------------------------------------------------------- marcaje (schița interactivă)
+
+MARCAJ = 0  # QGraphicsItem.data(MARCAJ) = (rol, deschiderea, cheie): „armare” / „etrieri” / „inclinate” / „raport”
+GRINDA = 1  # QGraphicsItem.data(GRINDA) = id-ul grinzii (îl pune schița interactivă)
+
+
+def marcheaza(items, rol: str, i: int, cheie: str | None = None) -> list:
+    """Marchează elementele desenate ale unei secțiuni (nu schimbă desenul)."""
+    items = [t for t in (items if isinstance(items, (list, tuple)) else [items]) if t is not None]
+    for t in items:
+        t.setData(MARCAJ, (rol, i, cheie))
+    return items
+
+
 # ---------------------------------------------------------------- date
 
 
@@ -203,88 +217,101 @@ class _Desen:
 ANCORARE_MAX = 600  # mm, cât se desenează bara dincolo de fața reazemului
 
 
-def _bare_jos(D: _Desen, g: _G, x0: float) -> None:
+def _bare_jos(D: _Desen, g: _G, x0: float) -> list:
     a = g.arm["jos"]
+    out = []
     x1 = x0 + g.st_in - min(g.st_in + g.st_out - 60, ANCORARE_MAX)
     x2 = x0 + g.L - g.dr_in + min(g.dr_in + g.dr_out - 60, ANCORARE_MAX)
     carlig = 150
     for rand, r in enumerate(a, start=1):
         d = arm.diametru_max_rand(r)
         y = g.y_jos(rand, a)
-        D.cale([(x1, y - carlig), (x1, y), (x2, y), (x2, y - carlig)], "armatura", max(d, 14))
+        out.append(D.cale([(x1, y - carlig), (x1, y), (x2, y), (x2, y - carlig)], "armatura", max(d, 14)))
+    return out
 
 
-def _bare_sus(D: _Desen, g: _G, cheie: str, x_fata: float, ancorare: float, spre: int, lungime: float) -> None:
+def _bare_sus(D: _Desen, g: _G, cheie: str, x_fata: float, ancorare: float, spre: int, lungime: float) -> list:
     """Barele de pe reazem: ancorate `ancorare` dincolo de fața reazemului, `lungime` în deschidere
     (spre = +1 pentru reazemul din stânga, −1 pentru cel din dreapta)."""
     a = g.arm[cheie]
     carlig = 150
     xa = x_fata - spre * min(ancorare, ANCORARE_MAX)
     xb = x_fata + spre * lungime
+    out = []
     for rand, r in enumerate(a, start=1):
         d = arm.diametru_max_rand(r)
         y = g.y_sus(rand, a)
-        D.cale([(xa, y + carlig), (xa, y), (xb, y)], "armatura", max(d, 14))
+        out.append(D.cale([(xa, y + carlig), (xa, y), (xb, y)], "armatura", max(d, 14)))
+    return out
 
 
 def text_inclinate(g: _G) -> str:
     return f"înclinate {g.inclinate[0]}Ø{g.inclinate[1]:g} / direcție (±45°)" if g.inclinate else ""
 
 
-def _bare_inclinate(D: _Desen, g: _G, f_st: float, f_dr: float) -> None:
+def _bare_inclinate(D: _Desen, g: _G, f_st: float, f_dr: float) -> list:
     """Barele înclinate: un X la 45° lângă fiecare reazem (pe ambele direcții), între rândurile 1."""
     if not g.inclinate:
-        return
+        return []
     y1, y2 = g.c_sup + g.Ow + 30, g.h - g.c_inf - g.Ow - 30
     dz = y2 - y1
     if dz <= 0 or f_dr - f_st < 2 * dz:
         dz = max((f_dr - f_st) / 2 - 50, 0)
     gros = max(g.inclinate[1], 12)
+    out = []
     for x, s in ((f_st + 50, +1), (f_dr - 50, -1)):
-        D.linie(x, y1, x + s * dz, y1 + dz, "armatura", gros, z=3)
-        D.linie(x, y1 + dz, x + s * dz, y1, "armatura", gros, z=3)
+        out.append(D.linie(x, y1, x + s * dz, y1 + dz, "armatura", gros, z=3))
+        out.append(D.linie(x, y1 + dz, x + s * dz, y1, "armatura", gros, z=3))
+    return out
 
 
-def _etrieri(D: _Desen, g: _G, x1: float, x2: float) -> None:
+def _etrieri(D: _Desen, g: _G, x1: float, x2: float) -> list:
     if not g.etrieri:
-        return
+        return []
     s = max(float(g.etrieri[0][1]), 30.0)
     y1, y2 = g.c_sup, g.h - g.c_inf
     x = x1 + 50
+    out = []
     while x <= x2 - 50 + 1e-6:
-        D.linie(x, y1, x, y2, "etrier", max(g.Ow, 6), z=2)
+        out.append(D.linie(x, y1, x, y2, "etrier", max(g.Ow, 6), z=2))
         x += s
+    return out
 
 
 def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale: dict, c: dict,
-                         titlu: str = "", rezultat: dict | None = None) -> None:
-    """Elevația unei deschideri și cele trei secțiuni transversale."""
+                         titlu: str = "", rezultat: dict | None = None, i: int | None = None) -> None:
+    """Elevația unei deschideri și cele trei secțiuni transversale (`i`: indicele deschiderii în grindă, pentru
+    marcaje; implicit `d.index − 1`)."""
     D = _Desen(scena, c)
     g = _G(d, materiale)
+    i = d.index - 1 if i is None else i
     x0 = 0.0
     f_st, f_dr = x0 + g.st_in, x0 + g.L - g.dr_in
     D.reazem(x0 - g.st_out, f_st, g.h, g.tip_st)
     D.reazem(f_dr, x0 + g.L + g.dr_out, g.h, g.tip_dr)
     D.beton(f_st, f_dr, g.h)
-    _etrieri(D, g, f_st, f_dr)
-    _bare_jos(D, g, x0)
+    marcheaza(_etrieri(D, g, f_st, f_dr), "etrieri", i)
+    marcheaza(_bare_jos(D, g, x0), "armare", i, "jos")
     l_sus = g.L0 / 3
-    _bare_sus(D, g, "st", f_st, g.st_in + g.st_out - 60, +1, l_sus)
-    _bare_sus(D, g, "dr", f_dr, g.dr_in + g.dr_out - 60, -1, l_sus)
-    _bare_inclinate(D, g, f_st, f_dr)
+    marcheaza(_bare_sus(D, g, "st", f_st, g.st_in + g.st_out - 60, +1, l_sus), "armare", i, "st")
+    marcheaza(_bare_sus(D, g, "dr", f_dr, g.dr_in + g.dr_out - 60, -1, l_sus), "armare", i, "dr")
+    marcheaza(_bare_inclinate(D, g, f_st, f_dr), "inclinate", i)
 
     # etichete bare
-    D.text(f"st: {text_armare(g.arm['st'])}", f_st + 60, -170, "armatura", TEXT, "stanga", True)
-    D.text(f"dr: {text_armare(g.arm['dr'])}", f_dr - 60, -170, "armatura", TEXT, "dreapta", True)
-    D.text(f"jos: {text_armare(g.arm['jos'])}", (f_st + f_dr) / 2, g.h + 430, "armatura", TEXT, "centru", True)
-    D.text(f"etrieri: {text_etrieri(g.etrieri)}" + (f"  ·  {text_inclinate(g)}" if g.inclinate else ""),
-           (f_st + f_dr) / 2, g.h + 690, "etrier", TEXT_MIC, "centru")
+    marcheaza(D.text(f"st: {text_armare(g.arm['st'])}", f_st + 60, -170, "armatura", TEXT, "stanga", True),
+              "armare", i, "st")
+    marcheaza(D.text(f"dr: {text_armare(g.arm['dr'])}", f_dr - 60, -170, "armatura", TEXT, "dreapta", True),
+              "armare", i, "dr")
+    marcheaza(D.text(f"jos: {text_armare(g.arm['jos'])}", (f_st + f_dr) / 2, g.h + 430, "armatura", TEXT, "centru",
+                     True), "armare", i, "jos")
+    marcheaza(D.text(f"etrieri: {text_etrieri(g.etrieri)}" + (f"  ·  {text_inclinate(g)}" if g.inclinate else ""),
+                     (f_st + f_dr) / 2, g.h + 690, "etrier", TEXT_MIC, "centru"), "etrieri", i)
     # M_Rd / M_Ed lângă armătură (din ultimul calcul)
     for cheie, x, y, ancora in (("st", f_st + 60, -320, "stanga"), ("dr", f_dr - 60, -320, "dreapta"),
                                 ("jos", (f_st + f_dr) / 2, g.h + 545, "centru")):
         r = raport_sectiune(rezultat, cheie)
         if r:
-            D.text(f"M_Rd / M_Ed = {r[0]}", x, y, r[1], TEXT_MIC, ancora, True)
+            marcheaza(D.text(f"M_Rd / M_Ed = {r[0]}", x, y, r[1], TEXT_MIC, ancora, True), "raport", i, cheie)
             red = _redistribuire(rezultat, cheie)
             if red:
                 ce = (f"cedează ΔM = {red['deficit']:.1f} kNm către {red['cu']}" if red["rol"] == "cedeaza"
@@ -375,10 +402,11 @@ def _sectiune(D: _Desen, g: _G, cx: float, y0: float, S: float, titlu: str, sus,
 # ---------------------------------------------------------------- ansamblu
 
 
-def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: str = "") -> None:
+def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: str = "", compact: bool = False) -> None:
     """Grinda continuă întreagă: reazemele, betonul, barele de jos pe deschideri, barele de pe reazeme
     (continue peste reazemele interioare – și prin pereții traversați – când armătura e aceeași),
-    etrierii și cotele. Deschiderile stau la abscisa lor pe lanț (`s0`), deci pereții dintre ele se văd."""
+    etrierii și cotele. Deschiderile stau la abscisa lor pe lanț (`s0`), deci pereții dintre ele se văd.
+    `compact` (schița interactivă, mai multe grinzi una sub alta): fără legendă, cota totală și nota."""
     if not g.deschideri:
         _Desen(scena, c).text("Grinda nu are deschideri.", 0, 0)
         return
@@ -431,19 +459,20 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
     for i, (x0, x_) in enumerate(zip(xs, geo)):
         f_st, f_dr = x0 + x_.st_in, x0 + x_.L - x_.dr_in
         D.beton(f_st, f_dr, x_.h)
-        _etrieri(D, x_, f_st, f_dr)
-        _bare_jos(D, x_, x0)
-        _bare_inclinate(D, x_, f_st, f_dr)
+        marcheaza(_etrieri(D, x_, f_st, f_dr), "etrieri", i)
+        marcheaza(_bare_jos(D, x_, x0), "armare", i, "jos")
+        marcheaza(_bare_inclinate(D, x_, f_st, f_dr), "inclinate", i)
         d = g.deschideri[i]
         centre.append((f_st + f_dr) / 2)
         if x_.inclinate:
-            D.text(f"{x_.inclinate[0]}Ø{x_.inclinate[1]:g} înclinate / dir.", (f_st + f_dr) / 2, x_.h + 430 * k,
-                   "armatura", TEXT_MIC * 0.9, "centru")
-        D.text(f"jos: {text_armare(x_.arm['jos'])}", (f_st + f_dr) / 2, x_.h + 170 * k, "armatura", TEXT_MIC,
-               "centru")
+            marcheaza(D.text(f"{x_.inclinate[0]}Ø{x_.inclinate[1]:g} înclinate / dir.", (f_st + f_dr) / 2,
+                             x_.h + 430 * k, "armatura", TEXT_MIC * 0.9, "centru"), "inclinate", i)
+        marcheaza(D.text(f"jos: {text_armare(x_.arm['jos'])}", (f_st + f_dr) / 2, x_.h + 170 * k, "armatura",
+                         TEXT_MIC, "centru"), "armare", i, "jos")
         r = raport_sectiune(d.rezultat, "jos")
         if r:
-            D.text(f"M_Rd / M_Ed = {r[0]}", (f_st + f_dr) / 2, x_.h + 300 * k, r[1], TEXT_MIC, "centru", True)
+            marcheaza(D.text(f"M_Rd / M_Ed = {r[0]}", (f_st + f_dr) / 2, x_.h + 300 * k, r[1], TEXT_MIC, "centru",
+                             True), "raport", i, "jos")
         D.cota(x0, x0 + x_.L, y_cota, f"{x_.L / 1000:.3f} m")
     # barele de pe reazeme: capetele lanțului și perechile de deschideri vecine; etichetele de armare acum,
     # rapoartele M_Rd / M_Ed după (întâi pe reazemele comune, de care țin săgețile, apoi la capete)
@@ -459,18 +488,22 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
             a = st.arm["dr"]
             for rand, r in enumerate(a, start=1):
                 y = st.y_sus(rand, a)
-                D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura", max(arm.diametru_max_rand(r), 14))
+                marcheaza(D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura",
+                                 max(arm.diametru_max_rand(r), 14)), "armare", i, "st")
             cx = (f_st + f_dr) / 2
-            liber(D.text(text_armare(a), cx, -170 * k, "armatura", TEXT_MIC, "centru", True))
+            liber(*marcheaza(D.text(text_armare(a), cx, -170 * k, "armatura", TEXT_MIC, "centru", True),
+                             "armare", i, "st"))
             comune.append((i, cx))
             continue
         if st is not None:
-            _bare_sus(D, st, "dr", f_st, st.dr_in + st.dr_out - 60, -1, st.L0 / 3)
-            liber(D.text(text_armare(st.arm["dr"]), f_st - 40, -170 * k, "armatura", TEXT_MIC, "dreapta", True))
+            marcheaza(_bare_sus(D, st, "dr", f_st, st.dr_in + st.dr_out - 60, -1, st.L0 / 3), "armare", i - 1, "dr")
+            liber(*marcheaza(D.text(text_armare(st.arm["dr"]), f_st - 40, -170 * k, "armatura", TEXT_MIC, "dreapta",
+                                    True), "armare", i - 1, "dr"))
             capete.append((i - 1, "dr", f_st - 40, "dreapta"))
         if dr is not None:
-            _bare_sus(D, dr, "st", f_dr, dr.st_in + dr.st_out - 60, +1, dr.L0 / 3)
-            liber(D.text(text_armare(dr.arm["st"]), f_dr + 40, -170 * k, "armatura", TEXT_MIC, "stanga", True))
+            marcheaza(_bare_sus(D, dr, "st", f_dr, dr.st_in + dr.st_out - 60, +1, dr.L0 / 3), "armare", i, "st")
+            liber(*marcheaza(D.text(text_armare(dr.arm["st"]), f_dr + 40, -170 * k, "armatura", TEXT_MIC, "stanga",
+                                    True), "armare", i, "st"))
             capete.append((i, "st", f_dr + 40, "stanga"))
     y = -310 * k
     sageti = []
@@ -485,9 +518,11 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
         if r_st:
             t_st = D.text(f"D{g.deschideri[i - 1].index}: {r_st[0]}", cx - 40 * k, y, r_st[1], TEXT_MIC,
                           "dreapta", True)
+            marcheaza(t_st, "raport", i - 1, "dr")
         if r_dr:
             t_dr = D.text(f"D{g.deschideri[i].index}: {r_dr[0]}", cx + 40 * k, y, r_dr[1], TEXT_MIC,
                           "stanga", True)
+            marcheaza(t_dr, "raport", i, "st")
         liber(bara, t_st, t_dr)
         red = _redistribuire(g.deschideri[i - 1].rezultat, "dr")
         if red and t_st is not None and t_dr is not None:
@@ -495,7 +530,8 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
     for i, cheie, x, ancora in capete:
         r = raport_sectiune(g.deschideri[i].rezultat, cheie)
         if r:
-            liber(D.text(f"D{g.deschideri[i].index}: {r[0]}", x, y, r[1], TEXT_MIC, ancora, True))
+            liber(*marcheaza(D.text(f"D{g.deschideri[i].index}: {r[0]}", x, y, r[1], TEXT_MIC, ancora, True),
+                             "raport", i, cheie))
     for red, t_st, t_dr, cx in sageti:
         # săgeata: de la fața care preia la fața care cedează, cu ΔM deasupra
         a, b = t_st.sceneBoundingRect(), t_dr.sceneBoundingRect()
@@ -510,7 +546,7 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
         liber(D.text(nume, cx, -SUS_REAZEM - 110 * k, "cota", TEXT, "centru", True))
     stanga = xs[0] - geo[0].st_out
     sus = min([o[1] for o in ocupate] + [-SUS_REAZEM - 200 * k])
-    if any(d.rezultat for d in g.deschideri):
+    if any(d.rezultat for d in g.deschideri) and not compact:
         t = D.text("Deasupra reazemelor și sub câmpuri: M_Rd / M_Ed din ultimul calcul, pe deschideri.",
                    stanga, sus - 140 * k, "cota", TEXT_MIC * 0.9)
         if any(_redistribuire(d.rezultat, f) for d in g.deschideri for f in ("st", "dr")):
@@ -519,10 +555,12 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
         sus -= 140 * k
     total = xs[-1] + geo[-1].L - xs[0]
     y_total = y_cota + 310 * k
-    D.cota(xs[0], xs[-1] + geo[-1].L, y_total, f"L total = {total / 1000:.3f} m")
+    if not compact:
+        D.cota(xs[0], xs[-1] + geo[-1].L, y_total, f"L total = {total / 1000:.3f} m")
     if titlu:
         D.text(titlu, stanga, sus - 180 * k, "cota", TEXT * 1.4, "stanga", True)
-    D.text(NOTA, stanga, y_total + 340 * k, "cota", TEXT_MIC * 0.9)
+    if not compact:
+        D.text(NOTA, stanga, y_total + 340 * k, "cota", TEXT_MIC * 0.9)
 
 
 # ---------------------------------------------------------------- vedere și export

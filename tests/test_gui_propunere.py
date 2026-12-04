@@ -300,10 +300,12 @@ def _grinda_v(etaj):
     return _grinda(etaj, 100.0)
 
 
-def test_armarea_interactiva_in_timp_real_delta_si_transfer_manual(fereastra):
+def test_schita_interactiva_editare_delta_si_transfer(fereastra):
+    from PySide6.QtCore import QPoint
     from beam_calculator import redistribuire_camp as rc
     from beam_calculator import redistribuire_manuala as rm
     from beam_calculator import redistribuire_verticala as rv
+    from beam_calculator.gui.schita_interactiva import Tinta
     from tests.test_redistribuire_plan import _stiva
     cap = rv.capacitate_maxima(_grinda_v("E3"))[0]
     M = min(cap["jos"], cap["dr"])
@@ -311,42 +313,80 @@ def test_armarea_interactiva_in_timp_real_delta_si_transfer_manual(fereastra):
     tinta = next(x for x in fereastra.proiect.grinzi if x.titlu == "B1" and x.etaj == "E3")
     tab = fereastra.arata_grinda(tinta.id)
     p = tab.deschideri[0].interactiv
+    assert tab.deschideri[0].dreapta.tabText(2) == "Schiță interactivă"
     p.actualizeaza()
-    texte = [p.tabel.item(r, 1).text() for r in range(p.tabel.rowCount())]
-    assert "M – reazem dreapta (sus)" in texte and "V – etrieri" in texte
-    assert "✘" in p.lbl_stare.text()  # 1.04 × MRd,max: nu încape
-    h0 = tab.deschideri[0].formular.h.value()
-    tab.deschideri[0].formular.h.setValue(h0 + 50)  # schimbare în formular → recalcul instantaneu
-    p.actualizeaza()
-    tab.deschideri[0].formular.h.setValue(h0)
-    # δ reazem → câmp ales direct
-    p.delte[0][1].setValue(5.0)
+    roluri = {(t.rol, t.cheie) for t in p.vedere._index}
+    assert {("armare", "st"), ("armare", "dr"), ("armare", "jos"), ("etrieri", None)} <= roluri
+    assert all(t.gid == tinta.id for t in p.vedere._index)
+    # click pe armătură → editorul; Enter → scrie și recalculează imediat
+    pop = p.editeaza_armare(0, "jos", QPoint(0, 0))
+    from PySide6.QtWidgets import QLineEdit
+    camp = pop.findChild(QLineEdit)
+    camp.setText("4Ø20")
+    camp.returnPressed.emit()
+    assert configuratie(tinta.deschideri[0].intrari, "jos") == arm.parseaza("4Ø20")
+    assert tinta.deschideri[0].rezultat is not None
+    camp.setText("4 bare")  # text greșit: mesaj, nimic scris
+    # δ reazem → câmp (săgeata trasă spre câmp deschide detaliile cu δ precompletat)
+    p._sageata(Tinta("raport", tinta.id, 0, "dr"), Tinta("armare", tinta.id, 0, "jos"))
+    assert p._popup is not None
+    p.seteaza_delta(0, "dr", 0.05)
     assert rc.factori(tinta.deschideri[0].intrari) == (0.0, pytest.approx(0.05))
-    p.delte[0][1].setValue(0.0)
+    p.actualizeaza()
+    assert any(t.rol == "delta" for t in p.vedere._index)
+    p.seteaza_delta(0, "dr", 0.0)
     assert rc.citeste(tinta.deschideri[0].intrari) is None
-    # transfer manual: grinzile aliniate (E4, E2) și paralele (B2, B3) apar; aplicarea scrie înregistrările
-    p.cauta_candidati()
-    tipuri = {c.tip for c in p._candidati}
-    assert tipuri == {"verticala", "plan"} and p.tabel_cand.rowCount() == len(p._candidati)
-    for c in p._candidati:
-        c.ales = c.tip == "verticala"
-    p.sb_reducere.setValue(4.0)
-    assert p._tinta.k == pytest.approx(0.96) and p.btn_aplica.isEnabled()
-    p.aplica_transferul()
+    # între reazemele aceleiași grinzi: doar mesaj
+    p._sageata(Tinta("raport", tinta.id, 0, "dr"), Tinta("raport", tinta.id, 0, "st"))
+    assert "sensuri seismice opuse" in p.lbl.text()
+    # etaje și plan: grinzile aliniate și paralele, săgeata de transfer
+    p.seteaza_mod("etaje")
+    gid = {t.gid for t in p.vedere._index}
+    sus = next(x for x in fereastra.proiect.grinzi if x.titlu == "B1" and x.etaj == "E4")
+    paralela = next(x for x in fereastra.proiect.grinzi if x.titlu == "B2" and x.etaj == "E3")
+    assert {tinta.id, sus.id, paralela.id} <= gid
+    dlg = p.transfer(Tinta("raport", tinta.id, 0, "dr"), Tinta("raport", sus.id, 0, "dr"), executa=False)
+    assert dlg is not None and len(dlg.bife) == 1
+    dlg.sb.setValue(2.0)
+    assert dlg.tinta.k == pytest.approx(0.98) and dlg.btn_ok.isEnabled()
+    p.aplica_transfer(tinta, 0, "J", dlg.tinta, dlg.cand)
     assert rm.are_transferuri(fereastra.proiect, tinta)
-    assert all(x.get("tip") == "verticala" for x in rv.inregistrari(tinta.deschideri[0].intrari))
-    assert rv.factor(tinta.deschideri[0].intrari, "J") == pytest.approx(0.96)
-    p.anuleaza_transferurile()
+    assert rv.factor(tinta.deschideri[0].intrari, "J") == pytest.approx(0.98)
+    assert rv.factor(sus.deschideri[0].intrari, "J") > 1
+    p.actualizeaza()
+    transfer = [t for t in p.vedere._index if t.rol == "transfer"]
+    assert transfer
+    # a doua săgeată a aceleiași ținte: transferul ales rămâne bifat
+    dlg2 = p.transfer(Tinta("raport", tinta.id, 0, "dr"), Tinta("raport", paralela.id, 0, "dr"), executa=False)
+    assert dlg2 is not None and len(dlg2.bife) == 2 and dlg2.sb.value() == pytest.approx(2.0)
+    p.anuleaza_grup(transfer[0].i)
     assert not rm.are_transferuri(fereastra.proiect, tinta)
+    # meniul contextual: acțiunile elementului și exportul
+    m = p.meniu_pentru(Tinta("armare", tinta.id, 0, "dr"), QPoint(0, 0))
+    texte = [a.text() for a in m.actions()]
+    assert "Modifică armătura…" in texte and "Exportă schița grinzii…" in texte
 
 
-def test_propune_etrierii_din_tabul_interactiv(fereastra):
+def test_schita_interactiva_etrieri(fereastra):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLineEdit
+    from beam_calculator.gui.schita_interactiva import parseaza_etrieri, parseaza_inclinate
+    assert parseaza_etrieri("Ø8/150 (2 ram.) + 10/100 x4") == [[8, 150.0, 2], [10, 100.0, 4]]
+    assert parseaza_inclinate("2Ø16") == [2, 16] and parseaza_inclinate("") is None
+    with pytest.raises(ValueError):
+        parseaza_etrieri("Ø7/150")
     tab = fereastra.adauga_grinda_manuala("G", "P", 1, 5.0)
     f = tab.deschideri[0].formular
     f.cb_dc.setCurrentIndex(f.cb_dc.findData("DCH"))
     tab.g.deschideri[0].intrari["eforturi"]["I"]["V_G"] = -80.0
     tab.reincarca_deschiderea(0)
     p = tab.deschideri[0].interactiv
-    p.propune_etrierii()
-    assert "Φ" in p.lbl_etrieri.text()
-    assert tab.g.deschideri[0].intrari["etrieri"]
+    rez = p.propune_etrierii([0])
+    assert rez and tab.g.deschideri[0].intrari["etrieri"]
+    pop = p.editeaza_etrieri(0, QPoint(0, 0))
+    c_etr, c_incl = pop.findChildren(QLineEdit)[:2]
+    c_etr.setText("Ø10/100 (2 ram.)")
+    c_incl.setText("")
+    c_etr.returnPressed.emit()
+    assert tab.g.deschideri[0].intrari["etrieri"] == [[10, 100.0, 2]]
+    assert tab.deschideri[0].formular.scrie_in is not None and tab.g.deschideri[0].rezultat is not None

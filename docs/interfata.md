@@ -95,17 +95,18 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
   (toată grinda); se regenerează după fiecare calcul; „Exportă raportul…” (PDF / HTML), „Deschide în browser”.
 - **Click dreapta** pe un tab de deschidere, pe schiță, pe rândul din tabelul Ansamblu sau pe o grindă / deschidere
   din lista proiectului: exportă schița sau raportul, pentru toată grinda sau doar pentru deschidere.
-- **Armare interactivă** – tab lângă schiță / rezultate / raport, pe o deschidere și pe toată grinda (Ansamblu):
-  - verificările în timp real (MRd / MEd pe reazeme și jos, V_Rd,s / V_etr, barele înclinate, ductilitatea δ), cu
-    bare de utilizare (verde ≤ 100 %, galben ≤ 111 %, roșu), la ~0.15 s după orice modificare din formular;
-  - etrierii: pasul maxim din DC și **Propune etrierii** (motorul de etrieri, cu barele înclinate unde trebuie);
-  - **reazem → câmp**: δ pe fiecare reazem, ales direct (pe un reazem interior comun, ambele fețe);
-  - **redistribuirea din seism aleasă manual**: ținta (deschiderea, sensul) și reducerea; „Găsește grinzile” listează
-    aceeași grindă pe etajele vecine (verticală) și grinzile paralele de pe etaj (în plan), cu rezerva fiecăreia;
-    bifezi de unde se preia, vezi factorii noi, apoi „Aplică transferul” (sau „Anulează transferurile manuale”);
-  - **elevația** grinzii pe etajele vecine, când există grinzi aliniate în proiect.
-
-  Schițele armării rămân cum erau; tabul interactiv conține doar cifre, bare și controale.
+- **Schiță interactivă** – tab lângă schiță / rezultate / raport, pe o deschidere și pe toată grinda (Ansamblu).
+  E aceeași schiță a armării (schița clasică rămâne neschimbată), pe care se lucrează direct:
+  - **click pe o armătură** (eticheta sau barele) → o modifici pe loc („3Ø20 / 2Ø16”, butoane ± bară / ± Ø, Enter);
+    pe un reazem comun se schimbă ambele fețe;
+  - **click pe etrieri / barele înclinate** → „Ø8/150 (2 ram.)”, „2Ø16”, pasul maxim din DC, **Propune** (motorul);
+  - **click pe M_Rd / M_Ed** → valorile secțiunii; pe un reazem și δ reazem → câmp (cu δ necesar și limita);
+  - **trage o săgeată** din M_Rd / M_Ed (sau armătura) unui reazem spre câmpul deschiderii → δ reazem → câmp; în
+    vederea **Etaje și plan** (aceeași grindă pe ±2 etaje și grinzile paralele de pe etaj, una sub alta) spre reazemul
+    altei grinzi → transferul momentului din seism (de unde → unde; cât, în dialog, cu limitele din reguli);
+  - săgețile existente se desenează (δ, transferuri, „seism × k” lângă reazeme); click dreapta pe o săgeată → anulare;
+  - după fiecare modificare deschiderile atinse se recalculează imediat cu calculul clasic și schița se redesenează;
+    verificările complete rămân în „Rezultate” și în raport.
 
 ## Propunerea de armare și raportul
 
@@ -198,7 +199,7 @@ atinge proiectele salvate.
 | `dialog_raport.py` | raportul de calcul (QtWebEngine), exportul PDF / HTML |
 | `tema.py` | temele deschisă / închisă (paletă, foaie de stil, culorile desenelor) |
 | `widgeturi.py` | câmpuri comune, marcajul ETABS, filtrul rotiței (`blocheaza_rotita`) |
-| `armare_interactiva.py` | tabul „Armare interactivă” (verificări în timp real, etrieri, δ, transfer manual, elevație) |
+| `schita_interactiva.py` | tabul „Schiță interactivă” (schița armării editabilă: click, săgeți de redistribuire, etaje și plan) |
 | `vedere_raport.py` | tabul „Raport” (raportul grinzii / deschiderii, export PDF / HTML) |
 | `dialog_text.py` | dialogul cu text și acțiuni (redistribuirea în plan, ordinea automată) |
 

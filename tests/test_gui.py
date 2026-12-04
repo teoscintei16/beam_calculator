@@ -332,5 +332,5 @@ def test_raportul_unei_deschideri_si_meniul_de_export(fereastra, tmp_path):
     tab.exporta_raport(1, str(tmp_path / "D2.html"))
     assert "deschiderea 2" in (tmp_path / "D2.html").read_text(encoding="utf-8")
     assert [tab.deschideri[0].dreapta.tabText(k) for k in range(4)] == ["Schița armării", "Rezultate",
-                                                                         "Armare interactivă", "Raport"]
-    assert tab.sus_ansamblu.tabText(1) == "Armare interactivă" and tab.sus_ansamblu.tabText(2) == "Raport"
+                                                                         "Schiță interactivă", "Raport"]
+    assert tab.sus_ansamblu.tabText(1) == "Schiță interactivă" and tab.sus_ansamblu.tabText(2) == "Raport"

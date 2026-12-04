@@ -1,4 +1,4 @@
-"""Redistribuirea din seism aleasă manual (tabul „Armare interactivă”): utilizatorul alege de unde și unde.
+"""Redistribuirea din seism aleasă manual (săgețile din tabul „Schiță interactivă”): utilizatorul alege de unde și unde.
 
 Ținta (o deschidere și un sens seismic al grinzii) cedează o reducere aleasă; grinzile bifate – aceeași grindă pe
 etajele vecine (aliniată: etichetă și poziție în plan) și / sau grinzile paralele de pe etaj – preiau diferența,
