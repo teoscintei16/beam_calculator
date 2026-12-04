@@ -294,6 +294,7 @@ class FereastraPrincipala(QMainWindow):
             self.proiect.combinatie_gravitationala = self.cb_grav.currentText()
             if not self.proiect.model_etabs:
                 self.proiect.model_etabs = model.fisier
+            self.proiect.etaje = list(model.etaje)  # ordinea etajelor (redistribuirea pe verticală)
             self.btn_conectare.setText("Reconectează")
             self.btn_conectare.setProperty("primar", False)
             self.btn_conectare.style().unpolish(self.btn_conectare)

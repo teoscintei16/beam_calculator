@@ -161,8 +161,16 @@ class PanouDeschidere(QWidget):
         for i, (text, camp) in enumerate((("b", self.b), ("h", self.h), ("L", self.L), ("DC", self.cb_dc))):
             l.addWidget(QLabel(text), 0, 2 * i)
             l.addWidget(camp, 0, 2 * i + 1)
+        self.L0 = w.numar(0, 100, 3, "m", 0)
+        self.L0.setSpecialValueText("auto")
+        self.L0.setToolTip("Lumina (între fețele reazemelor), pentru forța tăietoare din capacitate (P100-1: l_cl) și "
+                           "avertizarea de grindă scurtă. „auto” (0): la grinzile din ETABS L minus zonele rigide ale "
+                           "reazemelor, la cele introduse manual L.")
+        l.addWidget(QLabel("L₀"), 1, 0)
+        l.addWidget(self.L0, 1, 1)
         self.lbl_L = _estompat("")
-        l.addWidget(self.lbl_L, 1, 0, 1, 8)
+        l.addWidget(self.lbl_L, 1, 2, 1, 6)
+        self.L0.valueChanged.connect(self._schimbat)
         self._campuri = {"b": self.b, "h": self.h, "L": self.L, "dc": self.cb_dc}
         return g
 
@@ -272,6 +280,16 @@ class PanouDeschidere(QWidget):
         l = QVBoxLayout(g)
         l.addLayout(self._strat_etrieri)
         l.addLayout(butoane)
+        incl = QHBoxLayout()
+        incl.addWidget(QLabel("Bare înclinate, pe fiecare direcție (±45°):"))
+        self.incl_n = w.intreg(0, 12, 0)
+        self.incl_n.setSpecialValueText("—")
+        self.incl_d = w.diametru(valoare=16)
+        for c in (self.incl_n, self.incl_d):
+            incl.addWidget(c)
+            _semnal(c).connect(self._schimbat)
+        incl.addStretch()
+        l.addLayout(incl)
         self.adauga_etrier(8, 100, 2)
         return g
 
@@ -327,6 +345,10 @@ class PanouDeschidere(QWidget):
                 camp.setValue(float(v))
                 camp.blockSignals(False)
                 w.marcheaza(camp, surse.get(cheie))
+            self.L0.setValue(float(x.get("L0") or 0))
+            incl = x.get("inclinate") or [0, 16]
+            self.incl_n.setValue(int(incl[0]))
+            w.seteaza_combo(self.incl_d, int(incl[1]) if float(incl[1]).is_integer() else float(incl[1]))
             self.cb_dc.blockSignals(True)
             w.seteaza_combo(self.cb_dc, x.get("dc") or "")
             self.cb_dc.blockSignals(False)
@@ -355,15 +377,16 @@ class PanouDeschidere(QWidget):
             parti.append(f"obiect ETABS {escape(str(e.get('nume', '')))} · secțiunea {escape(str(e.get('sectiune', '')))}")
         parti.append(f"reazeme: {escape(d.reazem_st.get('tip', '?'))} → {escape(d.reazem_dr.get('tip', '?'))}")
         self.lbl_info.setText(" · ".join(parti))
+        lumina = f"lumina folosită L₀ = {d.lumina():.3f} m" + (" (impusă)" if d.intrari.get("L0") else "")
         if e:
             zi, zj = e.get("zona_rigida_i", 0) or 0, e.get("zona_rigida_j", 0) or 0
-            lumina = (e.get("L") or 0) - zi - zj
             self.lbl_L.setText(f"L între reazeme (axă la axă); zone rigide ETABS: început {zi:.3f} m, sfârșit {zj:.3f} m"
-                               + (f" → lumina {lumina:.3f} m" if zi or zj else ""))
+                               f"; reazeme {d.reazem_st.get('zona', 0) or 0:.3f} / {d.reazem_dr.get('zona', 0) or 0:.3f} m"
+                               f" → {lumina}")
             self.lbl_camp.setText(_html_detaliu_camp(e))
             self.lbl_avertizari.setText("\n".join(f"⚠ {a}" for a in e.get("avertizari", [])))
         else:
-            self.lbl_L.setText("introducere manuală")
+            self.lbl_L.setText(f"introducere manuală; {lumina}")
             self.lbl_camp.setText("")
             self.lbl_avertizari.setText("")
 
@@ -371,6 +394,8 @@ class PanouDeschidere(QWidget):
         x = d.intrari
         x["b"], x["h"], x["L"] = self.b.value(), self.h.value(), self.L.value()
         x["dc"] = self.cb_dc.currentData() or ""
+        x["L0"] = self.L0.value() or None
+        x["inclinate"] = [self.incl_n.value(), self.incl_d.currentData()] if self.incl_n.value() else None
         for c in CAPETE:
             for e in EFORTURI:
                 x["eforturi"][c][e] = self._campuri[f"{c}.{e}"].value()

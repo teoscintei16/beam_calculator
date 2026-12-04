@@ -397,3 +397,25 @@ def test_etrieri_imposibili_aleg_alta_solutie_sau_semnaleaza():
     r = Reguli()
     r.propune_etrieri = False
     assert propune(g, r).solutie.etrieri == []
+
+
+def test_propunerea_barelor_inclinate():
+    from beam_calculator.propunere.etrieri import propune_inclinate
+    r = Reguli()
+    assert propune_inclinate(200, r) == (2, 12.0)  # 2Φ12 = 226 mm²
+    assert propune_inclinate(700, r) == (2, 22.0)  # 2Φ22 = 760 mm²
+    assert propune_inclinate(1200, r) == (3, 25.0)  # 2Φ25 = 982 < 1200 ≤ 3Φ25 = 1473
+    assert propune_inclinate(3000, r) is None  # 6Φ25 = 2945
+
+
+def test_criteriile_vechi_se_migreaza_la_randul_1():
+    from beam_calculator.propunere.reguli import _CRITERII_CONTINUA_V1, CRITERII_CONTINUA
+    vechi = [{"cheie": k, "activ": a} for k, a in _CRITERII_CONTINUA_V1]
+    r = Reguli.din_dict({"criterii_continua": vechi})
+    assert [c.cheie for c in r.criterii_continua] == [c.cheie for c in CRITERII_CONTINUA]
+    assert r.criterii_continua[0].cheie == "familii_rand1"
+    # o ordine personalizată rămâne; criteriul nou se adaugă la sfârșit
+    pers = [{"cheie": "bare", "activ": True}, {"cheie": "familii", "activ": True}]
+    r = Reguli.din_dict({"criterii_continua": pers})
+    chei = [c.cheie for c in r.criterii_continua]
+    assert chei[:2] == ["bare", "familii"] and "tranzitii_rand1" in chei

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from ..calcul import RezultatGrinda, calculeaza
 from ..date_intrare import DateInvalide
 from .. import redistribuire as red
-from ..proiect import GrindaProiect, abateri_reguli, date_grinda, rezumat
+from ..proiect import GrindaProiect, abateri_reguli, date_deschidere, rezumat
 from .armare_schita import VedereDesen, exporta, scena_ansamblu, scena_deschidere
 from ..formatare import raport as fmt_raport
 from .panou_deschidere import PanouDeschidere, PanouMateriale
@@ -217,7 +217,7 @@ class TabGrinda(QWidget):
         self.sincronizeaza()
         d, t = self.g.deschideri[i], self.deschideri[i]
         try:
-            r = calculeaza(date_grinda(d.intrari, self.g.materiale, f"{d.eticheta} / {self.g.etaj} – D{d.index}"))
+            r = calculeaza(date_deschidere(d, self.g.materiale, f"{d.eticheta} / {self.g.etaj} – D{d.index}"))
         except DateInvalide as e:
             d.rezultat = None
             self.rezultate.pop(i, None)

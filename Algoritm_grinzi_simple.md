@@ -83,6 +83,8 @@ unde:
 
 Armarea inferioară se verifică la cel mai mare moment pozitiv de pe grindă: la grinzile guvernate de încărcările gravitaționale acesta este în câmp, la cele guvernate de diagrama seismică poate fi pe reazem. *(Completare 03.12.2026: inițial $M_{Ed,jos}$ lua doar capetele.)*
 
+**Redistribuirea pe verticală** (opțională, NP 007/2025, 4.1.6; modulul `redistribuire_verticala.py`): dacă grinda are transferuri cu grinzile aliniate de pe etajele vecine, momentele de capăt se înmulțesc înainte de pasul 1 cu factorii sensului lor: $M_{max,0}$ și $M_{min,L}$ cu $k_J$ (sensul cu moment negativ la dreapta), $M_{min,0}$ și $M_{max,L}$ cu $k_I$ (sensul cu moment negativ la stânga), $0.7 \le k \le 1.3$. Momentul din câmp rămâne neschimbat. Calculul semnalează factorii într-un mesaj, iar raportul într-o notă la pasul 1.
+
 ### Pasul 2 – Înălțimea utilă
 
 Acoperirea depinde de fața întinsă:
@@ -199,7 +201,7 @@ unde:
 |---|---|---|
 | 7.1 | $M_{Rd,k} \ge M_{Ed,k}$, pentru fiecare secțiune | OK / NU |
 | 7.2 | $\rho_k = \dfrac{A_{s,k}}{b\,d_k} \ge \rho_{min}$, pentru fiecare secțiune | OK / NU |
-| 7.3 | $A_{s,jos} > 0.5\,\max(A_{s,st},\ A_{s,dr})$ | OK / „completare” |
+| 7.3 | $A_{s,jos} \ge (0.5 - 0.02)\,\max(A_{s,st},\ A_{s,dr})$ | OK / „completare” |
 
 unde:
 
@@ -211,11 +213,12 @@ unde:
 - $d_k$ – înălțimea utilă a secțiunii $k$, mm;
 - $\rho_{min}$ – coeficientul minim de armare (pasul 3);
 - $A_{s,jos}$ – aria armăturii inferioare, mm²;
-- $A_{s,st}$, $A_{s,dr}$ – aria armăturii superioare la capătul stâng / drept, mm².
+- $A_{s,st}$, $A_{s,dr}$ – aria armăturii superioare la capătul stâng / drept, mm²;
+- 0.5 – armătura de jos trebuie să fie cel puțin jumătate din cea mai mare armătură de sus de pe reazeme; 0.02 – toleranța admisă (decizie 04.12.2026: 0.48 e încă acceptat).
 
 ### Pasul 8 – Forțe tăietoare din capacitate
 
-$$V_{M,dr} = \gamma_{Rd}\,\frac{M_{Rd,dr} + M_{Rd,jos}}{L}, \qquad V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L} \quad (\text{kN})$$
+$$V_{M,dr} = \gamma_{Rd}\,\frac{M_{Rd,dr} + M_{Rd,jos}}{L_0}, \qquad V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L_0} \quad (\text{kN})$$
 
 unde:
 
@@ -224,7 +227,7 @@ unde:
 - $\gamma_{Rd}$ – factorul de suprarezistență (introdus de utilizator);
 - $M_{Rd,dr}$, $M_{Rd,st}$ – momentele capabile la capătul drept / stâng (armătura superioară), kNm;
 - $M_{Rd,jos}$ – momentul capabil al armăturii inferioare, kNm;
-- $L$ – lungimea grinzii, m.
+- $L_0$ – lumina grinzii (distanța liberă între fețele reazemelor, P100-1: $l_{cl}$), m. Implicit: la grinzile citite din ETABS $L_0 = L - z_{st} - z_{dr}$ (zonele rigide ale reazemelor: jumătatea stâlpului, porțiunea de perete), altfel $L_0 = L$; se poate impune în formular (decizie 04.12.2026; inițial se folosea $L$ ax la ax).
 
 ### Pasul 9 – Forțe tăietoare la capete, pentru cele două sensuri ale acțiunii seismice
 
@@ -320,7 +323,7 @@ unde:
 
 ### Pasul 14 – Avertizare „posibilă grindă de cuplare”
 
-Este un semnal, nu o verificare care pică. Apare dacă **oricare** dintre condiții e îndeplinită:
+Este un semnal, nu o verificare care pică. **Avertizarea apare doar din condiția 1 (geometrică – grinzi scurte)**; condiția 2 se calculează și se afișează informativ (decizie 04.12.2026: forțele mari se rezolvă cu armăturile înclinate / în X, pașii 10 și 13).
 
 **Condiția 1 – dimensiuni** (definiția grinzii de cuplare, CR 2-1-1.1/2022, 1.3):
 
@@ -328,7 +331,7 @@ $$\frac{L}{h} \le 3.0$$
 
 unde:
 
-- $L$ – lungimea grinzii, mm (aceeași valoare ca la pasul 8, transformată în mm);
+- $L_0$ – lumina grinzii, mm (aceeași valoare ca la pasul 8, transformată în mm); relația se scrie $L_0 / h \le 3.0$;
 - $h$ – înălțimea secțiunii grinzii, mm.
 
 **Condiția 2 – eforturi** (forța tăietoare depășește capacitatea la compresiune diagonală a unei grinzi de cuplare armate ortogonal, CR 2-1-1.1/2022, rel. (5.15), (5.16)):
@@ -389,11 +392,11 @@ FOR k IN {jos, st, dr}:
     MRd[k]  = As[k]*fyd*(d[k] - lambda*x/2)/1e6
     CHECK MRd[k] >= MEd[k]
     CHECK As[k]/(b*d[k]) >= rho_min
-CHECK As[jos] > 0.5*max(As[st], As[dr])
+CHECK As[jos] >= (0.5 - 0.02)*max(As[st], As[dr])
 d_min = min(d[jos], d[st], d[dr])
 
-VM_dr = gRd*(MRd[dr] + MRd[jos])/L
-VM_st = gRd*(MRd[st] + MRd[jos])/L
+VM_dr = gRd*(MRd[dr] + MRd[jos])/L0     # L0 = lumina
+VM_st = gRd*(MRd[st] + MRd[jos])/L0
 VA1 =  |VG0| + VM_dr ;   VB1 = -(|VGL| - VM_dr)
 VA2 =  |VG0| - VM_st ;   VB2 = -(|VGL| + VM_st)
 zA = VA2/VA1 ;  zB = VB1/VB2
@@ -406,7 +409,8 @@ CHECK VRds >= Vetr
 Asw_s_nec = Vetr*1e5/(0.9*d_min*fyd)    # mm2/100 mm (orientativ)
 IF inclA OR inclB:  Asi_nec = (Vmax/2)*1e3/(2*fyd*sin(45°))
 k_cpl = 1.0 if DC == DCH else 1.5
-IF (L*1000/h <= 3.0) OR (max(VA1,VB1,VA2,VB2) > k_cpl*b*d_min*fctd/1e3):
+INFO max(VA1,VB1,VA2,VB2) > k_cpl*b*d_min*fctd/1e3      # condiția 2, doar informativ
+IF L0*1000/h <= 3.0:
     AVERTIZARE "posibilă grindă de cuplare"
 IF e nu a fost introdus: MESAJ "e = 25 mm (implicit)"
 ```

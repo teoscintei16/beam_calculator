@@ -24,6 +24,9 @@ ETA = 1.0
 SECTIUNI = ("jos", "st", "dr")
 L_PE_H_CUPLARE = 3.0
 ZETA_LIMITA = -0.5
+# 7.3: As,jos ≥ procent·max(As,st, As,dr), cu o toleranță (0.48 trece; decizie 04.12.2026)
+PROCENT_CAMP = 0.5
+TOLERANTA_CAMP = 0.02
 
 
 @dataclass(frozen=True)
@@ -74,10 +77,18 @@ class RezultatForteTaietoare:
     V_Rd_s: float  # kN
     Asw_s_nec: float  # mm²/100 mm, orientativ
     Asi_nec: float | None  # mm² pe fiecare direcție; None dacă nu sunt necesare
+    L: float = 0.0  # m, lumina folosită la pasul 8
+    Asi_eff: float = 0.0  # mm² pe fiecare direcție, din barele înclinate puse
+    inclinate: tuple[int, float] | None = None  # (n pe direcție, Ø)
 
     @property
     def inclinate_necesare(self) -> bool:
         return self.inclinate_A or self.inclinate_B
+
+    @property
+    def ok_inclinate(self) -> bool:
+        """Barele înclinate puse acoperă A_si,nec (etrierii s-au verificat doar pentru V_max / 2)."""
+        return self.Asi_nec is None or self.Asi_eff >= self.Asi_nec - 1e-6
 
     @property
     def raport_V(self) -> float:
@@ -100,7 +111,9 @@ class AvertizareCuplare:
 
     @property
     def activa(self) -> bool:
-        return self.conditie_dimensiuni or self.conditie_eforturi
+        """Doar condiția geometrică (lumina / h ≤ 3, grinzi scurte). Condiția de eforturi rămâne informativă:
+        la grinzile mai lungi, forța tăietoare mare o preiau barele înclinate (pasul 13)."""
+        return self.conditie_dimensiuni
 
 
 @dataclass(frozen=True)
@@ -122,6 +135,7 @@ class RezultatGrinda:
             all(s.ok_moment and s.ok_rho_min for s in self.sectiuni.values())
             and self.ok_completare
             and self.forte_taietoare.ok_etrieri
+            and self.forte_taietoare.ok_inclinate
         )
 
 
@@ -182,6 +196,11 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     else:
         e = date.e
 
+    if date.factori_verticala:
+        kJ, kI = date.factori_verticala
+        mesaje.append(f"momentele de capăt sunt redistribuite pe verticală (NP 007, 4.1.6): ×{kJ:.3f} pe sensul cu "
+                      f"M− la dreapta, ×{kI:.3f} pe sensul cu M− la stânga")
+
     # acoperiri: implicit și minim 20 mm
     c_jos = max(date.c_inf, C_MIN)
     c_sus = max(date.c_sup, C_MIN)
@@ -207,7 +226,8 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
         )
 
     # 7.3
-    ok_completare = sectiuni["jos"].As > 0.5 * max(sectiuni["st"].As, sectiuni["dr"].As)
+    ok_completare = sectiuni["jos"].As >= (PROCENT_CAMP - TOLERANTA_CAMP) * max(sectiuni["st"].As,
+                                                                             sectiuni["dr"].As) - 1e-6
 
     d_min = min(s.d for s in sectiuni.values())
     forte = _forte_taietoare(date, sectiuni, d_min)
@@ -227,7 +247,7 @@ def _raport(numarator: float, numitor: float) -> float:
 
 def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: float) -> RezultatForteTaietoare:
     """Pașii 8–13."""
-    b, L = date.b, date.L
+    b, L = date.b, date.L_lumina  # lumina (P100-1: l_cl), nu L ax la ax
     fctd, fyd = date.beton.fctd, date.otel.fyd
     ef = date.eforturi
 
@@ -263,6 +283,8 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
 
     # pasul 13
     Asi_nec = (V_max / 2) * 1e3 / (2 * fyd * math.sin(math.radians(45))) if (incl_A or incl_B) else None
+    incl = date.inclinate if date.inclinate and int(date.inclinate[0]) > 0 and float(date.inclinate[1]) > 0 else None
+    Asi_eff = arie_bare(int(incl[0]), float(incl[1])) if incl else 0.0
 
     return RezultatForteTaietoare(
         d_min=d_min, V_M_dr=V_M_dr, V_M_st=V_M_st,
@@ -270,12 +292,13 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
         zeta_A=zeta_A, zeta_B=zeta_B, V_lim_A=V_lim_A, V_lim_B=V_lim_B,
         inclinate_A=incl_A, inclinate_B=incl_B,
         V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec,
+        L=L, Asi_eff=Asi_eff, inclinate=(int(incl[0]), float(incl[1])) if incl else None,
     )
 
 
 def _avertizare_cuplare(date: DateGrinda, f: RezultatForteTaietoare, d_min: float) -> AvertizareCuplare:
     """Pasul 14. Forța tăietoare se compară în valoare absolută."""
-    L_pe_h = date.L * 1000 / date.h
+    L_pe_h = date.L_lumina * 1000 / date.h
     k = 1.0 if date.clasa_ductilitate is ClasaDuctilitate.DCH else 1.5
     V_lim = k * date.b * d_min * date.beton.fctd * 1e-3
     return AvertizareCuplare(

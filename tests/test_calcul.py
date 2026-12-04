@@ -171,3 +171,39 @@ def test_M_Ed_jos_guvernat_de_camp():
 def test_M_Ed_jos_guvernat_de_reazem_la_grinzi_seismice():
     ef = replace(grinda_E8().eforturi, M_max_camp=101.38)
     assert calculeaza(grinda_E8(eforturi=ef)).sectiuni["jos"].M_Ed == pytest.approx(462.50)
+
+
+# ---------------------------------------------------------------- decizii 04.12.2026
+
+
+def test_lumina_in_forta_taietoare_din_capacitate():
+    r, r0 = calculeaza(grinda_E8()), calculeaza(grinda_E8(L0=4.35))
+    f, f0 = r.forte_taietoare, r0.forte_taietoare
+    assert f0.L == pytest.approx(4.35) and f.L == pytest.approx(4.95)
+    assert f0.V_M_dr == pytest.approx(f.V_M_dr * 4.95 / 4.35)
+    assert r0.cuplare.L_pe_h == pytest.approx(4350 / 650)
+
+
+def test_completarea_admite_toleranta_048():
+    from beam_calculator.calcul import PROCENT_CAMP, TOLERANTA_CAMP
+    assert PROCENT_CAMP - TOLERANTA_CAMP == pytest.approx(0.48)
+    # sus 4Ø25 = 1963 mm²; jos 0.49 · 1963 = 962 mm² (3Ø20 = 942.5 → 0.48; 2Ø20 + 1Ø16 = 829 → 0.42)
+    assert calculeaza(grinda_E8(armare_st=ArmareSectiune(4, 25), armare_jos=ArmareSectiune(3, 20))).ok_completare
+    assert not calculeaza(grinda_E8(armare_st=ArmareSectiune(4, 25),
+                                    armare_jos=ArmareSectiune(2, 20, 1, 16))).ok_completare
+
+
+def test_cuplarea_doar_geometrica():
+    # forță tăietoare mare la o grindă lungă: condiția de eforturi e informativă, fără avertizare
+    r = calculeaza(grinda_E8(eforturi=Eforturi(300, 300, -300, -300, V_G_0=900, V_G_L=900, M_max_camp=0)))
+    assert r.cuplare.conditie_eforturi and not r.cuplare.conditie_dimensiuni and not r.cuplare.activa
+
+
+def test_barele_inclinate_puse_se_verifica():
+    date = grinda_E8(eforturi=Eforturi(300, 300, -300, -300, V_G_0=5, V_G_L=5, M_max_camp=0), L=2.5)
+    r = calculeaza(date)
+    f = r.forte_taietoare
+    assert f.inclinate_necesare and not f.ok_inclinate and not r.ok
+    r2 = calculeaza(replace(date, inclinate=(6, 25)))
+    assert r2.forte_taietoare.Asi_eff == pytest.approx(6 * 3.14159265 * 25 ** 2 / 4)
+    assert r2.forte_taietoare.ok_inclinate

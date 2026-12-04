@@ -63,6 +63,10 @@ def intrari_implicite() -> dict:
         # armarea completă pe rânduri, când nu se poate scrie ca n1Ø1 + n2Ø2 (vezi beam_calculator.armare)
         "armare_detaliu": {"jos": None, "st": None, "dr": None},
         "etrieri": [[8, 100, 2]],
+        "inclinate": None,  # barele înclinate: [n pe direcție, Ø] sau None
+        "L0": None,  # lumina impusă [m]; None = automat (L − zonele rigide ale reazemelor la ETABS, altfel L)
+        # transferurile redistribuirii pe verticală (vezi beam_calculator.redistribuire_verticala); None = fără
+        "redistribuire_verticala": None,
         "surse": {},  # câmpurile citite din ETABS: cheie → sursa (ex. "b", "L", "I.M_max", "dc")
     }
 
@@ -81,6 +85,22 @@ class DeschidereProiect:
     s0: float | None = None  # m, abscisa începutului deschiderii pe lanț (pentru ansamblu); None = la rând
     etabs: dict | None = None  # DateEtabs ca dicționar (surse, stații, rânduri, avertizări)
     rezultat: dict | None = None  # rezumatul ultimului calcul
+
+    def lumina(self) -> float:
+        """Lumina [m] pentru forța tăietoare din capacitate (P100-1: l_cl) și pentru avertizarea de cuplare:
+        cea impusă (`intrari["L0"]`), altfel, la deschiderile din ETABS, L minus zonele rigide ale reazemelor
+        (jumătate din stâlp, porțiunea de perete), altfel L."""
+        L = float(self.intrari["L"])
+        impusa = _lumina_intrari(self.intrari)
+        if impusa:
+            return min(impusa, L)
+        if not self.etabs:
+            return L
+        try:
+            z = float(self.reazem_st.get("zona") or 0) + float(self.reazem_dr.get("zona") or 0)
+        except (TypeError, ValueError):
+            return L
+        return L - z if 0 <= z < L else L
 
 
 @dataclass
@@ -112,6 +132,7 @@ class Proiect:
     grinzi: list[GrindaProiect] = field(default_factory=list)
     note: str = ""
     reguli_armare: dict = field(default_factory=dict)  # regulile motorului de propunere; gol = implicite
+    etaje: list[str] = field(default_factory=list)  # etajele modelului ETABS, de sus în jos (redistribuirea verticală)
     antet: dict = field(default_factory=dict)  # datele lucrării pentru raport (CAMPURI_ANTET)
 
     def grinda(self, id_: str) -> GrindaProiect | None:
@@ -264,12 +285,13 @@ def _json_sigur(x):
 # ---------------------------------------------------------------- legătura cu calculul
 
 
-def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
-    """Intrarea nucleului de calcul din datele unei deschideri și materialele grinzii.
-    Validarea completă o face `calculeaza`."""
+def date_grinda(intrari: dict, materiale: dict, nume: str = "", L0: float | None = None) -> DateGrinda:
+    """Intrarea nucleului de calcul din datele unei deschideri și materialele grinzii. `L0` – lumina (vezi
+    `DeschidereProiect.lumina`); implicit cea impusă în `intrari`, altfel L. Validarea completă o face `calculeaza`."""
     if not intrari.get("dc"):
         raise DateInvalide(["alege clasa de ductilitate (DC)"])
     ef = intrari["eforturi"]
+    kJ, kI = _factori_verticala(intrari)  # sensul „J”: M+ la I, M− la J; sensul „I”: M− la I, M+ la J
     try:
         beton = Beton.din_clasa(materiale["beton"])
     except ValueError as e:
@@ -278,8 +300,8 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
     return DateGrinda(
         nume=nume,
         eforturi=Eforturi(
-            M_max_0=ef["I"]["M_max"], M_max_L=ef["J"]["M_max"],
-            M_min_0=ef["I"]["M_min"], M_min_L=ef["J"]["M_min"],
+            M_max_0=ef["I"]["M_max"] * kJ, M_max_L=ef["J"]["M_max"] * kI,
+            M_min_0=ef["I"]["M_min"] * kI, M_min_L=ef["J"]["M_min"] * kJ,
             V_G_0=ef["I"]["V_G"], V_G_L=ef["J"]["V_G"],
             M_max_camp=ef["camp"]["M_max"],
         ),
@@ -292,7 +314,39 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
         etrieri=tuple(SetEtrieri(float(d), float(s), int(n)) for d, s, n in intrari["etrieri"]),
         c_inf=float(materiale["c_inf"]), c_sup=float(materiale["c_sup"]),
         e=None if materiale.get("e") is None else float(materiale["e"]),
+        L0=_lumina_intrari(intrari) if L0 is None else float(L0),
+        inclinate=_inclinate(intrari),
+        factori_verticala=None if abs(kJ - 1) < 1e-9 and abs(kI - 1) < 1e-9 else (kJ, kI),
     )
+
+
+def _factori_verticala(intrari: dict) -> tuple[float, float]:
+    """(k_J, k_I): factorii momentelor de capăt din redistribuirea pe verticală (1, 1 = fără)."""
+    if not intrari.get("redistribuire_verticala"):
+        return 1.0, 1.0
+    from .redistribuire_verticala import factor
+    return factor(intrari, "J"), factor(intrari, "I")
+
+
+def _lumina_intrari(intrari: dict) -> float | None:
+    try:
+        v = intrari.get("L0")
+        return float(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _inclinate(intrari: dict) -> tuple[int, float] | None:
+    v = intrari.get("inclinate")
+    try:
+        return (int(v[0]), float(v[1])) if v and int(v[0]) > 0 and float(v[1]) > 0 else None
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def date_deschidere(d: "DeschidereProiect", materiale: dict, nume: str = "") -> DateGrinda:
+    """`date_grinda` cu lumina deschiderii (zonele rigide ale reazemelor)."""
+    return date_grinda(d.intrari, materiale, nume, d.lumina())
 
 
 def configuratie(intrari: dict, cheie: str) -> _arm.Configuratie:
@@ -365,7 +419,8 @@ def rezumat(r: RezultatGrinda) -> dict:
                      for k, s in r.sectiuni.items()},
         "ok_completare": r.ok_completare,
         "V_etr": f.V_etr, "V_Rd_s": f.V_Rd_s, "ok_etrieri": f.ok_etrieri,
-        "Asw_s_nec": f.Asw_s_nec, "inclinate": f.inclinate_necesare,
+        "Asw_s_nec": f.Asw_s_nec, "inclinate": f.inclinate_necesare, "Asi_nec": f.Asi_nec, "Asi_eff": f.Asi_eff,
+        "ok_inclinate": f.ok_inclinate, "L0": f.L,
         "cuplare": r.cuplare.activa,
         "e": r.e,
         "mesaje": list(r.mesaje),

@@ -48,6 +48,11 @@ class _G:
         self.dr_in, self.dr_out = _reazem_mm(d.reazem_dr)
         self.tip_st, self.tip_dr = d.reazem_st.get("tip", "stâlp"), d.reazem_dr.get("tip", "stâlp")
         self.L0 = max(self.L - self.st_in - self.dr_in, 0.0)
+        incl = x.get("inclinate")
+        try:
+            self.inclinate = (int(incl[0]), float(incl[1])) if incl and int(incl[0]) > 0 else None
+        except (TypeError, ValueError, IndexError):
+            self.inclinate = None
 
     def y_jos(self, rand: int, a) -> float:
         """Ordonata (de la fața de sus) a rândului `rand` (1, 2, …) al armăturii de jos `a`."""
@@ -222,6 +227,24 @@ def _bare_sus(D: _Desen, g: _G, cheie: str, x_fata: float, ancorare: float, spre
         D.cale([(xa, y + carlig), (xa, y), (xb, y)], "armatura", max(d, 14))
 
 
+def text_inclinate(g: _G) -> str:
+    return f"înclinate {g.inclinate[0]}Ø{g.inclinate[1]:g} / direcție (±45°)" if g.inclinate else ""
+
+
+def _bare_inclinate(D: _Desen, g: _G, f_st: float, f_dr: float) -> None:
+    """Barele înclinate: un X la 45° lângă fiecare reazem (pe ambele direcții), între rândurile 1."""
+    if not g.inclinate:
+        return
+    y1, y2 = g.c_sup + g.Ow + 30, g.h - g.c_inf - g.Ow - 30
+    dz = y2 - y1
+    if dz <= 0 or f_dr - f_st < 2 * dz:
+        dz = max((f_dr - f_st) / 2 - 50, 0)
+    gros = max(g.inclinate[1], 12)
+    for x, s in ((f_st + 50, +1), (f_dr - 50, -1)):
+        D.linie(x, y1, x + s * dz, y1 + dz, "armatura", gros, z=3)
+        D.linie(x, y1 + dz, x + s * dz, y1, "armatura", gros, z=3)
+
+
 def _etrieri(D: _Desen, g: _G, x1: float, x2: float) -> None:
     if not g.etrieri:
         return
@@ -248,12 +271,14 @@ def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale:
     l_sus = g.L0 / 3
     _bare_sus(D, g, "st", f_st, g.st_in + g.st_out - 60, +1, l_sus)
     _bare_sus(D, g, "dr", f_dr, g.dr_in + g.dr_out - 60, -1, l_sus)
+    _bare_inclinate(D, g, f_st, f_dr)
 
     # etichete bare
     D.text(f"st: {text_armare(g.arm['st'])}", f_st + 60, -170, "armatura", TEXT, "stanga", True)
     D.text(f"dr: {text_armare(g.arm['dr'])}", f_dr - 60, -170, "armatura", TEXT, "dreapta", True)
     D.text(f"jos: {text_armare(g.arm['jos'])}", (f_st + f_dr) / 2, g.h + 430, "armatura", TEXT, "centru", True)
-    D.text(f"etrieri: {text_etrieri(g.etrieri)}", (f_st + f_dr) / 2, g.h + 690, "etrier", TEXT_MIC, "centru")
+    D.text(f"etrieri: {text_etrieri(g.etrieri)}" + (f"  ·  {text_inclinate(g)}" if g.inclinate else ""),
+           (f_st + f_dr) / 2, g.h + 690, "etrier", TEXT_MIC, "centru")
     # M_Rd / M_Ed lângă armătură (din ultimul calcul)
     for cheie, x, y, ancora in (("st", f_st + 60, -320, "stanga"), ("dr", f_dr - 60, -320, "dreapta"),
                                 ("jos", (f_st + f_dr) / 2, g.h + 545, "centru")):
@@ -375,7 +400,7 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
                 desenate.add(cheie)
                 D.reazem(a, b, h_max, tip)
     # cotele: sub reazeme, dar și sub textele câmpurilor (care cresc cu scara k)
-    y_cota = max(h_max + JOS_REAZEM + 250, h_max + 600 * k)
+    y_cota = max(h_max + JOS_REAZEM + 250, h_max + (730 if any(x_.inclinate for x_ in geo) else 600) * k)
     ocupate: list[tuple[float, float, float, float]] = []
 
     def liber(*items) -> None:
@@ -408,8 +433,12 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
         D.beton(f_st, f_dr, x_.h)
         _etrieri(D, x_, f_st, f_dr)
         _bare_jos(D, x_, x0)
+        _bare_inclinate(D, x_, f_st, f_dr)
         d = g.deschideri[i]
         centre.append((f_st + f_dr) / 2)
+        if x_.inclinate:
+            D.text(f"{x_.inclinate[0]}Ø{x_.inclinate[1]:g} înclinate / dir.", (f_st + f_dr) / 2, x_.h + 430 * k,
+                   "armatura", TEXT_MIC * 0.9, "centru")
         D.text(f"jos: {text_armare(x_.arm['jos'])}", (f_st + f_dr) / 2, x_.h + 170 * k, "armatura", TEXT_MIC,
                "centru")
         r = raport_sectiune(d.rezultat, "jos")

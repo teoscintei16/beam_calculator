@@ -22,6 +22,9 @@ CRITERII: dict[str, tuple[str, str]] = {
                   "De câte ori se schimbă armarea între zone vecine de același fel (reazem → reazem, câmp → câmp)."),
     "familii_rand1": ("Familii distincte pe rândul 1",
                       "Preferă aceeași armare de bază (rândul 1) pe toată grinda, cu suplimentări locale."),
+    "tranzitii_rand1": ("Schimbări consecutive pe rândul 1",
+                        "Ca „schimbări consecutive”, dar compară doar rândul 1: o bară suplimentară (rândul 2) doar pe "
+                        "reazemul care o cere nu contează ca schimbare."),
     "randuri": ("Rânduri (total)", "Suma numărului de rânduri din toate zonele."),
     "diametru_max": ("Diametrul maxim",
                      "Câștigă diametrul maxim mai mic doar dacă diferența de bare totale e cel mult „prag” și "
@@ -107,15 +110,17 @@ def metrici(alocare: list[tuple], perechi: list[tuple[int, int]] = (), separat_p
         if a is not None and b is not None and a[1].cfg != b[1].cfg:
             m["simetrie"] += 1
     for sec in secvente:
-        prev = None
+        prev = prev1 = None
         for i in sec:
             x = alocare[i]
             if x is None:
-                prev = None
+                prev = prev1 = None
                 continue
             if prev is not None and prev != x[1].cfg:
                 m["tranzitii"] += 1
-            prev = x[1].cfg
+            if prev1 is not None and prev1 != x[2].rand1:
+                m["tranzitii_rand1"] += 1
+            prev, prev1 = x[1].cfg, x[2].rand1
     return m
 
 

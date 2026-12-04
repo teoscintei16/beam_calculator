@@ -98,6 +98,16 @@ class DateGrinda:
     c_sup: float = C_MIN  # mm
     e: float | None = None  # mm; None → E_IMPLICIT, semnalat
     nume: str = ""
+    L0: float | None = None  # m, lumina (între fețele reazemelor); None → L
+    inclinate: tuple[int, float] | None = None  # barele înclinate puse: (n pe direcție, Ø mm)
+    # redistribuirea pe verticală, deja aplicată în `eforturi`: (k_J, k_I) – sensul „J” = M+ la capătul 0 și M− la
+    # L, sensul „I” = M− la 0 și M+ la L; None = fără (vezi beam_calculator.redistribuire_verticala)
+    factori_verticala: tuple[float, float] | None = None
+
+    @property
+    def L_lumina(self) -> float:
+        """Lumina folosită la forța tăietoare din capacitate și la avertizarea de cuplare (m)."""
+        return self.L0 if self.L0 is not None else self.L
 
     def armare(self, sectiune: str) -> ArmareSectiune:
         return {"jos": self.armare_jos, "st": self.armare_st, "dr": self.armare_dr}[sectiune]
@@ -114,6 +124,10 @@ def valideaza(date: DateGrinda) -> None:
     pozitiv(date.b, "b")
     pozitiv(date.h, "h")
     pozitiv(date.L, "L")
+    if date.L0 is not None and not 0 < date.L0 <= date.L + 1e-9:
+        erori.append(f"lumina L0 trebuie să fie în (0, L] (are {date.L0}, L = {date.L})")
+    if date.inclinate is not None and (int(date.inclinate[0]) < 0 or float(date.inclinate[1]) < 0):
+        erori.append(f"barele înclinate trebuie să aibă n ≥ 0 și Ø ≥ 0 (are {date.inclinate})")
     pozitiv(date.gamma_Rd, "γRd")
     pozitiv(date.otel.fyk, "fyk")
     pozitiv(date.otel.fyd, "fyd")

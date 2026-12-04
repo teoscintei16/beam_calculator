@@ -16,7 +16,8 @@ import html
 import math
 
 from .. import armare as arm
-from ..calcul import ETA, LAMBDA, L_PE_H_CUPLARE, ZETA_LIMITA, RezultatGrinda, calculeaza
+from ..calcul import (ETA, LAMBDA, L_PE_H_CUPLARE, PROCENT_CAMP, TOLERANTA_CAMP, ZETA_LIMITA, RezultatGrinda,
+                      calculeaza)
 from ..date_intrare import C_MIN, ClasaDuctilitate, DateInvalide
 from ..formatare import raport as fmt_raport
 from ..proiect import GrindaProiect, Proiect, date_grinda
@@ -87,8 +88,10 @@ def _date_intrare(r: RezultatGrinda) -> str:
     d = r.date
     ef = d.eforturi
     h = ["<h3>Date de intrare</h3>",
-         "<table><tr><th class='t'>Geometrie</th><th>b</th><th>h</th><th>L</th><th>DC</th><th>γ<sub>Rd</sub></th></tr>",
+         "<table><tr><th class='t'>Geometrie</th><th>b</th><th>h</th><th>L</th><th>L<sub>0</sub></th><th>DC</th>"
+         "<th>γ<sub>Rd</sub></th></tr>",
          f"<tr><td class='t'></td><td>{d.b:.0f} mm</td><td>{d.h:.0f} mm</td><td>{d.L:.3f} m</td>"
+         f"<td>{d.L_lumina:.3f} m</td>"
          f"<td>{d.clasa_ductilitate.value}</td><td>{d.gamma_Rd:g}</td></tr></table>",
          "<table><tr><th class='t'>Eforturi</th><th>capăt stâng (0)</th><th>câmp</th><th>capăt drept (L)</th></tr>",
          f"<tr><td class='t'>M<sub>max</sub> [kNm]</td><td>{ef.M_max_0:.2f}</td><td>{ef.M_max_camp:.2f}</td>"
@@ -115,7 +118,18 @@ def _pas_1(r: RezultatGrinda) -> str:
            num(s["jos"].M_Ed), u="kNm"),
         eq(r"M_{Ed,st} = \left|M_{min,0}\right|", rf"\left|{num(ef.M_min_0)}\right|", num(s["st"].M_Ed), u="kNm"),
         eq(r"M_{Ed,dr} = \left|M_{min,L}\right|", rf"\left|{num(ef.M_min_L)}\right|", num(s["dr"].M_Ed), u="kNm"),
+        _nota_verticala(r),
     ])
+
+
+def _nota_verticala(r: RezultatGrinda) -> str:
+    if not r.date.factori_verticala:
+        return ""
+    kJ, kI = r.date.factori_verticala
+    return ('<div class="nota">Momentele de capăt includ redistribuirea pe verticală între grinzile aliniate de pe '
+            f"etajele vecine (NP 007/2025, 4.1.6): M<sub>max,0</sub> și M<sub>min,L</sub> × {kJ:.3f}, "
+            f"M<sub>min,0</sub> și M<sub>max,L</sub> × {kI:.3f} (limita ±30 %; suma momentelor pe ansamblul "
+            "grinzilor implicate se păstrează).</div>")
 
 
 def _pas_2(r: RezultatGrinda) -> str:
@@ -221,10 +235,12 @@ def _pas_7(r: RezultatGrinda) -> str:
         h.append(rel(rf"\rho_{{{k}}} = \frac{{A_{{s,{k}}}}}{{b\,d_{{{k}}}}} = \frac{{{num(s.As, 1)}}}{{{d.b:g} \cdot {num(s.d, 1)}}} = {num(s.rho, 5)}",
                      r"\geq" if s.ok_rho_min else "<", rf"\rho_{{min}} = {num(s.rho_min, 5)}", s.ok_rho_min))
     s = r.sectiuni
-    prag = 0.5 * max(s["st"].As, s["dr"].As)
-    h.append(rel(rf"A_{{s,jos}} = {num(s['jos'].As, 1)}", ">" if r.ok_completare else r"\leq",
-                 rf"0.5\,\max(A_{{s,st}},\ A_{{s,dr}}) = 0.5 \cdot \max({num(s['st'].As, 1)},\ {num(s['dr'].As, 1)}) = "
-                 rf"{num(prag, 1)}\ \mathrm{{mm^2}}", r.ok_completare, nota="7.3 – altfel „completare”"))
+    p = PROCENT_CAMP - TOLERANTA_CAMP
+    prag = p * max(s["st"].As, s["dr"].As)
+    h.append(rel(rf"A_{{s,jos}} = {num(s['jos'].As, 1)}", r"\geq" if r.ok_completare else "<",
+                 rf"{p:g}\,\max(A_{{s,st}},\ A_{{s,dr}}) = {p:g} \cdot \max({num(s['st'].As, 1)},\ {num(s['dr'].As, 1)}) = "
+                 rf"{num(prag, 1)}\ \mathrm{{mm^2}}", r.ok_completare,
+                 nota=f"7.3 – 50 % cu toleranța {TOLERANTA_CAMP:g}; altfel „completare”"))
     return "".join(h)
 
 
@@ -234,11 +250,14 @@ def _pas_8_14(r: RezultatGrinda) -> str:
     s = r.sectiuni
     ef = d.eforturi
     fctd, fyd = d.beton.fctd, d.otel.fyd
+    L0 = d.L_lumina
     h = ["<h3>Pasul 8 – Forțe tăietoare din capacitate</h3>",
-         eq(r"V_{M,dr} = \gamma_{Rd}\,\frac{M_{Rd,dr} + M_{Rd,jos}}{L}",
-            rf"{d.gamma_Rd:g} \cdot \frac{{{num(s['dr'].M_Rd)} + {num(s['jos'].M_Rd)}}}{{{d.L:g}}}", num(f.V_M_dr), u="kN"),
-         eq(r"V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L}",
-            rf"{d.gamma_Rd:g} \cdot \frac{{{num(s['st'].M_Rd)} + {num(s['jos'].M_Rd)}}}{{{d.L:g}}}", num(f.V_M_st), u="kN"),
+         f'<div class="nota">L<sub>0</sub> = {L0:.3f} m – lumina (între fețele reazemelor; P100-1: l<sub>cl</sub>)'
+         + ("" if abs(L0 - d.L) < 1e-9 else f", L = {d.L:.3f} m ax la ax") + "</div>",
+         eq(r"V_{M,dr} = \gamma_{Rd}\,\frac{M_{Rd,dr} + M_{Rd,jos}}{L_0}",
+            rf"{d.gamma_Rd:g} \cdot \frac{{{num(s['dr'].M_Rd)} + {num(s['jos'].M_Rd)}}}{{{L0:g}}}", num(f.V_M_dr), u="kN"),
+         eq(r"V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L_0}",
+            rf"{d.gamma_Rd:g} \cdot \frac{{{num(s['st'].M_Rd)} + {num(s['jos'].M_Rd)}}}{{{L0:g}}}", num(f.V_M_st), u="kN"),
          "<h3>Pasul 9 – Forțe tăietoare la capete</h3>",
          eq(r"V_{A,1} = \left|V_G(0)\right| + V_{M,dr}", rf"\left|{num(ef.V_G_0)}\right| + {num(f.V_M_dr)}", num(f.V_A1), u="kN"),
          eq(r"V_{B,1} = -\left(\left|V_G(L)\right| - V_{M,dr}\right)", rf"-\left(\left|{num(ef.V_G_L)}\right| - {num(f.V_M_dr)}\right)",
@@ -282,19 +301,28 @@ def _pas_8_14(r: RezultatGrinda) -> str:
         h.append(eq(r"A_{si,nec} = \frac{V_{max}/2 \cdot 10^3}{2\,f_{yd}\,\sin 45^\circ}",
                     rf"\frac{{{num(f.V_max)}/2 \cdot 10^3}}{{2 \cdot {fyd:g} \cdot {num(math.sin(math.radians(45)), 4)}}}",
                     num(f.Asi_nec, 1), u="mm^2", nota="pe fiecare direcție"))
+        if f.inclinate:
+            h.append(rel(rf"A_{{si}} = {f.inclinate[0]} \cdot \pi \cdot {f.inclinate[1]:g}^2/4 = {num(f.Asi_eff, 1)}",
+                         r"\geq" if f.ok_inclinate else "<", rf"A_{{si,nec}} = {num(f.Asi_nec, 1)}\ \mathrm{{mm^2}}",
+                         f.ok_inclinate, nota=f"{f.inclinate[0]}Ø{f.inclinate[1]:g} pe fiecare direcție (±45°)"))
+        else:
+            h.append('<div class="nota"><span class="nu">✘ Barele înclinate lipsesc</span> – etrierii sunt verificați '
+                     'doar pentru V<sub>max</sub>/2.</div>')
     else:
         h.append('<div class="nota">Nu sunt necesare (pasul 10).</div>')
     c = r.cuplare
     h.append("<h3>Pasul 14 – Avertizare „posibilă grindă de cuplare”</h3>")
-    h.append(rel(rf"\frac{{L}}{{h}} = \frac{{{d.L:g} \cdot 1000}}{{{d.h:g}}} = {num(c.L_pe_h)}",
+    h.append(rel(rf"\frac{{L_0}}{{h}} = \frac{{{d.L_lumina:g} \cdot 1000}}{{{d.h:g}}} = {num(c.L_pe_h)}",
                  r"\leq" if c.conditie_dimensiuni else ">", f"{L_PE_H_CUPLARE:g}", not c.conditie_dimensiuni,
                  nota="condiția 1 – dimensiuni (CR 2-1-1.1/2022, 1.3); ✔ = condiția nu e îndeplinită"))
     h.append(eq(r"V_{lim} = k\,b\,d_{min}\,f_{ctd} \cdot 10^{-3}",
                 rf"{c.k:g} \cdot {d.b:g} \cdot {num(f.d_min, 1)} \cdot {num(fctd, 3)} \cdot 10^{{-3}}", num(c.V_lim), u="kN",
                 nota=f"k = {c.k:g} ({'DCH' if c.k == 1.0 else 'DCL / DCM'})"))
     h.append(rel(rf"V_{{max}} = {num(c.V_max)}", ">" if c.conditie_eforturi else r"\leq", rf"V_{{lim}} = {num(c.V_lim)}",
-                 not c.conditie_eforturi, nota="condiția 2 – eforturi (CR 2-1-1.1/2022, rel. (5.15), (5.16))"))
-    avert = '<span class="atentie">⚠ Avertizare activă: posibilă grindă de cuplare</span>' if c.activa else "Fără avertizare."
+                 not c.conditie_eforturi, nota="informativ – eforturi (CR 2-1-1.1/2022, rel. (5.15), (5.16)); "
+                 "nu declanșează avertizarea: forța tăietoare mare o preiau barele înclinate"))
+    avert = ('<span class="atentie">⚠ Avertizare activă: grindă scurtă, posibilă grindă de cuplare – armare '
+             'diagonală (X)</span>' if c.activa else "Fără avertizare.")
     h.append(f"<p>{avert}</p>")
     return "".join(h)
 
@@ -368,7 +396,7 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
     rezultate: list[tuple[int, RezultatGrinda | None, list[str]]] = []
     for i, d in enumerate(g.deschideri):
         try:
-            rezultate.append((i, calculeaza(date_grinda(d.intrari, m, d.eticheta)), []))
+            rezultate.append((i, calculeaza(date_grinda(d.intrari, m, d.eticheta, d.lumina())), []))
         except DateInvalide as e:
             rezultate.append((i, None, list(e.erori)))
     transferuri = (red.analizeaza(g, [red.momente_calcul(r) for _, r, _ in rezultate], prag_redistribuire)
@@ -378,7 +406,7 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
 
     def ok_final(i: int, r: RezultatGrinda) -> bool:
         return (all((s.ok_moment or (i, k) in acoperit) and s.ok_rho_min for k, s in r.sectiuni.items())
-                and r.ok_completare and r.forte_taietoare.ok_etrieri)
+                and r.ok_completare and r.forte_taietoare.ok_etrieri and r.forte_taietoare.ok_inclinate)
 
     def celula(i: int, k: str, r: RezultatGrinda) -> str:
         v = fmt_raport(r.sectiuni[k].raport_M)

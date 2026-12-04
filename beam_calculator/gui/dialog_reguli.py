@@ -71,6 +71,8 @@ class _Editor:
             self.w = QComboBox()
             self.w.addItems(m["variante"])
             self.w.setCurrentText(str(valoare))
+        elif isinstance(valoare, str):
+            self.w = QLineEdit(valoare)
         elif isinstance(valoare, bool):
             self.w = QCheckBox()
             self.w.setChecked(valoare)
@@ -98,6 +100,8 @@ class _Editor:
             self.w.setCurrentText(str(v))
         elif isinstance(self.w, QCheckBox):
             self.w.setChecked(bool(v))
+        elif isinstance(self.w, QLineEdit):
+            self.w.setText(str(v))
         else:
             self.w.setValue(int(v) if isinstance(self.w, QSpinBox) else float(v))
 
@@ -118,6 +122,8 @@ class _Editor:
             return self.w.currentText()
         if isinstance(self.w, QCheckBox):
             return self.w.isChecked()
+        if isinstance(self.w, QLineEdit):
+            return self.w.text().strip()
         return self.w.value()
 
 

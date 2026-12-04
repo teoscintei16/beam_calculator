@@ -126,7 +126,7 @@ def _ok_sectiune(s: dict) -> bool:
 
 def _ok_deschidere(rez: dict) -> bool:
     return (all(s.get("ok") for s in rez["sectiuni"].values()) and bool(rez.get("ok_completare", True))
-            and bool(rez.get("ok_etrieri", True)))
+            and bool(rez.get("ok_etrieri", True)) and bool(rez.get("ok_inclinate", True)))
 
 
 def eticheta(g: GrindaProiect, i: int) -> str:

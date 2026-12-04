@@ -112,7 +112,7 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
     for i, d in enumerate(grinda.deschideri):
         x = d.intrari
         try:
-            dg = date_grinda(x, grinda.materiale, et[i])
+            dg = date_grinda(x, grinda.materiale, et[i], d.lumina())
         except DateInvalide as ex:
             erori += [f"{et[i]}: {m}" for m in ex.erori]
             continue
@@ -465,7 +465,10 @@ def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
 
     if not gasite:
         return Propunere("insuficient", model, reguli, diagnostic=diagnostic,
-                         mesaje=["Nicio soluție în profilele definite: schimbă secțiunea, betonul, oțelul sau regulile."],
+                         mesaje=["Nicio soluție în profilele definite: schimbă secțiunea, betonul, oțelul sau regulile.",
+                                 "Dacă grinda există și pe etajele vecine (aliniată pe verticală), se poate încerca "
+                                 "redistribuirea pe verticală a momentelor din seism (NP 007/2025, 4.1.6): comanda "
+                                 "„vertical”."],
                          timp=time.perf_counter() - t0)
 
     crit = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua
@@ -531,7 +534,7 @@ def verifica(grinda: GrindaProiect, solutie: Solutie, reguli: Reguli | None = No
     calcule = []
     for i, d in enumerate(g.deschideri):
         try:
-            calcule.append(calculeaza(date_grinda(d.intrari, g.materiale, d.eticheta or f"D{i + 1}")))
+            calcule.append(calculeaza(date_grinda(d.intrari, g.materiale, d.eticheta or f"D{i + 1}", d.lumina())))
         except DateInvalide as ex:
             calcule.append(ex)
     comun = {}
@@ -559,13 +562,18 @@ def verifica(grinda: GrindaProiect, solutie: Solutie, reguli: Reguli | None = No
             if not s.ok_rho_min:
                 prob.append(f"{nume[k]}: ρ = {s.rho:.4f} < ρmin = {s.rho_min:.4f}")
         if not r.ok_completare:
-            prob.append("câmp: As ≤ 50 % din armătura reazemelor (7.3)")
+            prob.append("câmp: As sub 50 % din armătura reazemelor (7.3)")
         if not r.forte_taietoare.ok_etrieri:
             prob.append(f"etrierii nu mai sunt suficienți: VRd,s = {r.forte_taietoare.V_Rd_s:.1f} < "
                         f"Vetr = {r.forte_taietoare.V_etr:.1f} kN (forța tăietoare crește cu MRd)")
-        if r.forte_taietoare.inclinate_necesare:
-            av.append("sunt necesare bare înclinate")
+        f = r.forte_taietoare
+        if f.inclinate_necesare and not f.ok_inclinate:
+            prob.append(f"bare înclinate necesare: A_si,nec = {f.Asi_nec:.0f} mm²/direcție"
+                        + (f" > {f.inclinate[0]}Ø{f.inclinate[1]:g} = {f.Asi_eff:.0f} mm²" if f.inclinate else
+                           " (nepropuse)"))
+        elif f.inclinate_necesare:
+            av.append(f"bare înclinate {f.inclinate[0]}Ø{f.inclinate[1]:g} / direcție (A_si,nec = {f.Asi_nec:.0f} mm²)")
         if r.cuplare.activa:
-            av.append("avertizare: grindă de cuplare")
+            av.append(f"grindă scurtă (L₀/h = {r.cuplare.L_pe_h:.2f} ≤ 3): posibilă grindă de cuplare, armare diagonală")
         out.append({"eticheta": et, "ok": not prob, "probleme": prob, "avertizari": av})
     return out

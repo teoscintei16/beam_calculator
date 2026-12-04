@@ -68,6 +68,14 @@ care dă VRd,s ≥ Vetr (pașii 8–12) și respectă pasul maxim din zona criti
 
 Pasul nu coboară sub 100 mm decât dacă nicio pereche nu ajunge altfel (minim absolut 75 mm). Ramurile ≤ barele din
 rândul 1; Φw ≥ 0.25·Φl,max. Opțional, aceiași etrieri pe toată grinda. Parametrii: grupul „Etrieri” din reguli.
+Forța tăietoare din capacitate folosește lumina $L_0$ a deschiderii (pasul 8).
+
+**Barele înclinate.** Unde pasul 10 le cere (ζ < −0.5 și forța tăietoare mare), etrierii preiau V_max / 2, iar
+barele înclinate (±45°, un X lângă fiecare reazem) restul: A_si,nec pe fiecare direcție (pasul 13). Se propun cele
+mai puține bare pe direcție între `inclinate_min_bare` (2, simetric pe lățime) și `inclinate_max_bare` (6), apoi
+cel mai mic diametru din `inclinate_diametre` (Φ12 … Φ25) cu n·πΦ²/4 ≥ A_si,nec. Dacă nici 6Φ25 nu ajung,
+etrierii deschiderii sunt marcați „nu ajung” (mărește secțiunea). Barele înclinate se scriu în deschidere
+(`intrari["inclinate"]`), apar pe schiță și se verifică în calcul (pasul 13: A_si ≥ A_si,nec).
 
 ### Redistribuirea
 
@@ -86,6 +94,50 @@ cea care preia rămâne cu (MRd,p − ΔM)/MEd,p – suprarezistența finală. E
 sub prag), pe fiecare zonă în parte (cu simetria forțată, reazemele-oglindă nu se adună). Aceeași regulă o aplică
 calculul din tabul grinzii, CLI-ul (`calcul`, `raport`) și raportul; pe schiță și în raport apare cu galben,
 „0.95 → 1.00 ⇄” / „1.35 → 1.30 ⇄”, cu o săgeată de la fața care preia la cea care cedează și ΔM deasupra.
+
+### Criteriile grinzilor continue (ordinea implicită, decizie 04.12.2026)
+
+Întâi **aceeași armare de bază (rândul 1)** pe toată grinda (`familii_rand1`, apoi `tranzitii_rand1` – schimbările
+consecutive doar ale rândului 1), iar bara suplimentară (rândul 2) **doar pe reazemul care o cere**. Urmează
+rândurile, diametrul maxim, numărul de bare, rândurile mixte, diametrele distincte, barele din rândurile 2 / 3,
+abia apoi `familii` și `tranzitii` (configurațiile complete), simetria, raportul și aria. Cu „familii” pe primul
+loc, un reazem puțin solicitat primea armarea completă a vecinului (ex. 5Φ25 / 2Φ25 la MRd/MEd = 1.47), iar
+regula de 50 % urca și câmpul. Familiile comune lasă oricum suprarezistențe (ex. câmpuri cu MRd/MEd ≈ 2): sunt
+acoperitoare și sunt vizibile în tabelul propunerii. O listă de criterii salvată cu ordinea implicită veche se
+înlocuiește automat cu cea nouă; criteriile noi lipsă se adaugă la sfârșit.
+
+### Redistribuirea pe verticală (modulul `redistribuire_verticala.py`)
+
+Pentru cazurile extreme: grinda nu se poate arma (propunerea dă „insuficient”) și nici redistribuirea pe reazeme
+nu ajunge. **Baza normativă** – NP 007/2025, 4.1.6 (și P 100-1/2025, 5.4.1.7): (133) redistribuirea se poate face
+între grinzile din aceeași elevație poziționate aliniat pe verticală; (134) într-o combinație seismică momentul unei
+grinzi se modifică cu cel mult 30 % din valoarea din calcul, toate momentele grinzii în aceeași proporție; (135)
+echilibrul de ansamblu și local se păstrează, momentul de răsturnare rămâne același; (130)–(131) doar cu
+rigiditățile fisurate în model, doar DCH / DCM, doar partea seismică, doar deasupra secțiunii convenționale de
+încastrare. **Fizic**: în mecanismul plastic de grindă (beam-sway) forța laterală capabilă depinde de suma
+momentelor capabile ale grinzilor, nu de repartiția lor pe etaje (teorema cinematică); suma forțelor tăietoare din
+grinzi (deci forța axială din stâlpi / pereți și momentul de răsturnare) se păstrează dacă suma momentelor de capăt
+se păstrează. Stâlpii și pereții de la nodurile modificate se dimensionează oricum cu MRd-urile efective ale
+grinzilor (ierarhizarea capacităților).
+
+Algoritmul, pe fiecare deschidere și sens seismic (sensul „J” = moment negativ la J și pozitiv la I; sensul „I”
+invers):
+
+1. grinzile aliniate = același titlu (aceleași etichete ETABS), aceleași deschideri (număr, lungimi ±5 cm), pe
+   cel mult `redistribuire_verticala_etaje` (2) etaje în jos și în sus; ordinea etajelor e cea din ETABS
+   (`Proiect.etaje`), altfel dedusă din nume (P = 0, E3 = 3, S1 = −1); etajele `redistribuire_verticala_excluse`
+   („S*”) nu participă;
+2. S = |M_I| + |M_J| al sensului (componenta gravitațională se anulează în sumă, deci S măsoară partea din seism);
+3. ținta coboară exact la capacitatea maximă posibilă: k = MRd,max / MEd (cea mai mare armare din profile care
+   încape și respectă ρmin), rotunjit în jos; dacă k < 1 − `redistribuire_verticala_limita` (0.30), nu se poate;
+4. donatorii (grinzile ferestrei cu rezervă) preiau ΔS = (1 − k)·S proporțional cu rezerva: întâi cu armarea pusă
+   (fără schimbări), apoi până la MRd,max (se re-armează), fiecare cu k ≤ 1.3; echilibrul Σ (k − 1)·S = 0;
+5. transferurile se scriu în `intrari["redistribuire_verticala"]` ale tuturor grinzilor implicate; calculul aplică
+   factorii; o analiză nouă a aceleiași ținte înlocuiește transferurile ei vechi.
+
+CLI: `vertical P.grinzi B37@E3 [--aplica | --anuleaza]` (docs/cli.md). Exemplu real (B37, E1–E5, 400 × 650,
+MRd,max = 811 kNm cu 5Φ25 / 3Φ25): toate etajele au MEd = 803 … 948 kNm pe sensul „J”, rezerva totală e 16 kNm
+față de un deficit de 194 kNm la E3 – redistribuirea nu ajunge, grinda trebuie mărită pe toată verticala.
 
 Momentul capabil: implicit metoda **„nucleu”** (cea din verificarea programului: z = d − 0.4x, cu d la centrul de
 greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. Metoda **„simplificat”**

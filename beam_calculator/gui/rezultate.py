@@ -6,7 +6,7 @@ from html import escape
 
 from PySide6.QtWidgets import QTextBrowser
 
-from ..calcul import RezultatGrinda
+from ..calcul import PROCENT_CAMP, TOLERANTA_CAMP, RezultatGrinda
 from ..formatare import raport as fmt_raport
 from .tema import tema
 
@@ -72,7 +72,8 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
     else:
         banner = f"<p style='font-size:13pt; color:{c['eroare']}'><b>✘ Există verificări neîndeplinite</b></p>"
     if cup.activa:
-        banner += f"<p style='color:{c['atentie']}'><b>⚠ Posibilă grindă de cuplare</b> (pasul 14)</p>"
+        banner += (f"<p style='color:{c['atentie']}'><b>⚠ Grindă scurtă, posibilă grindă de cuplare</b> "
+                   f"(L₀/h = {cup.L_pe_h:.2f} ≤ 3, pasul 14)</p>")
 
     titlu = f"<h2 style='margin:0'>{escape(r.date.nume or 'Grindă')}</h2>"
     general = (
@@ -95,7 +96,8 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
         ],
     )
     completare = (
-        f"<p>A_s,jos &gt; 0.5·max(A_s,st, A_s,dr): {_stare(r.ok_completare, text_nu='completare necesară')}</p>"
+        f"<p>A_s,jos ≥ {PROCENT_CAMP - TOLERANTA_CAMP:g}·max(A_s,st, A_s,dr) (50 %, toleranță "
+        f"{TOLERANTA_CAMP:g}): {_stare(r.ok_completare, text_nu='completare necesară')}</p>"
     )
 
     capete = _tabel(
@@ -111,6 +113,8 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
     etrieri = _tabel(
         ["", "valoare"],
         [
+            ["lumina L₀ [m] (pasul 8)", f"{f.L:.3f}" + ("" if abs(f.L - r.date.L) < 1e-9 else
+                                                         f"  (L ax la ax = {r.date.L:.3f})")],
             ["V_M,st / V_M,dr [kN]", f"{f.V_M_st:.1f} / {f.V_M_dr:.1f}"],
             ["d_min [mm]", f"{f.d_min:.1f}"],
             ["V_max [kN]", f"{f.V_max:.1f}"],
@@ -119,12 +123,16 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
             ["V_Rd,s / V_etr", f"{fmt_raport(f.raport_V, 3)}  {_stare(f.ok_etrieri)}"],
             ["(A_sw/s)_nec [mm²/100 mm]", f"{f.Asw_s_nec:.1f}"],
         ]
-        + ([["A_si,nec [mm²/direcție]", f"{f.Asi_nec:.0f}"]] if f.Asi_nec is not None else []),
+        + ([["A_si,nec [mm²/direcție]", f"{f.Asi_nec:.0f}"],
+             ["bare înclinate puse", (f"{f.inclinate[0]}Ø{f.inclinate[1]:g} / direcție = {f.Asi_eff:.0f} mm²"
+                                      if f.inclinate else "—") + "  " + _stare(f.ok_inclinate, text_nu="lipsă / insuficiente")]]
+           if f.Asi_nec is not None else []),
     )
     cuplare = (
-        f"<p>L/h = {cup.L_pe_h:.2f} {'≤' if cup.conditie_dimensiuni else '>'} 3  ·  "
-        f"V_max = {cup.V_max:.1f} kN {'>' if cup.conditie_eforturi else '≤'} V_lim = {cup.V_lim:.1f} kN "
-        f"(k = {cup.k:g})  →  {_stare(not cup.activa, 'fără avertizare', 'avertizare')}</p>"
+        f"<p>L₀/h = {cup.L_pe_h:.2f} {'≤' if cup.conditie_dimensiuni else '>'} 3  →  "
+        f"{_stare(not cup.activa, 'fără avertizare', 'avertizare: grindă scurtă, armare diagonală (X)')}  ·  "
+        f"informativ: V_max = {cup.V_max:.1f} kN {'>' if cup.conditie_eforturi else '≤'} V_lim = {cup.V_lim:.1f} kN "
+        f"(k = {cup.k:g})</p>"
     )
     mesaje = [*avertizari_etabs, *r.mesaje]
     lista = "".join(f"<li>{escape(m)}</li>" for m in mesaje)

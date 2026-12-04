@@ -41,6 +41,8 @@ Cheile pentru `grinda seteaza`:
 | deschidere – eforturi | `I.` / `camp.` / `J.` + `M_max`, `M_min`, `V_G` [kNm, kN] | `I.M_min=-210 camp.M_max=95` |
 | deschidere – armare | `jos`, `st`, `dr`, în textul obișnuit (rânduri cu „/”, grupe mixte cu „+”) | `"st=3Ø20 / 2Ø16"`, `"jos=2Ø22 + 2Ø16"`, `jos=4x20` |
 | deschidere – etrieri | `etrieri` = Ø/pas/ramuri, mai multe seturi cu „;” | `"etrieri=10/100/2; 8/150/2"` |
+| deschidere – bare înclinate | `inclinate` = n/Ø pe direcție (`-` = fără) | `inclinate=2/20` |
+| deschidere – lumina | `L0` [m] pentru pasul 8 (`auto` = L − zonele rigide la ETABS, altfel L) | `L0=4.95`, `L0=auto` |
 
 ## Calcul, propunere, raport
 
@@ -48,7 +50,14 @@ Cheile pentru `grinda seteaza`:
 python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--salveaza]
 python -m beam_calculator propune P.grinzi G1 [--reguli r.json] [--alternative] [--aplica [K]] [-o alt.grinzi]
 python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
+python -m beam_calculator vertical P.grinzi B37@E3 [--etaje 2] [--aplica | --anuleaza]
 ```
+
+- `vertical` – redistribuirea pe verticală a momentelor din seism pentru o grindă care nu se poate arma (NP 007/2025,
+  4.1.6; docs/motor_armare.md): grinzile aliniate de pe ±2 etaje, factorul țintei, donatorii și motivul când nu
+  se poate. Codul de ieșire 2 = nu se poate. `--aplica` scrie transferurile, re-armează grinzile atinse (propunerea),
+  recalculează și salvează; `--anuleaza` șterge transferurile țintei. Grinzile vecine trebuie să fie în proiect
+  (`etabs importa P.grinzi E2 B37`); importul din ETABS salvează și ordinea etajelor.
 
 - `calcul` verifică toate deschiderile cu armarea din proiect și afișează MEd / MRd / ρ pe secțiuni, etrierii și
   mesajele nucleului; `--salveaza` scrie rezumatele în proiect (ca interfața). Redistribuirea pe reazemul comun

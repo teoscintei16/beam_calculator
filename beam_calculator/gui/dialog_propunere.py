@@ -209,7 +209,8 @@ class DialogPropunere(QDialog):
             h.append("<b>Etrieri propuși</b> (se aplică odată cu armarea)<ul>")
             for e in s.etrieri:
                 culoare = c["ok"] if e.ok else c["eroare"]
-                h.append(f"<li><span style='color:{culoare}'>{'✔' if e.ok else '✘'} {e.eticheta}: {e.text}</span>"
+                h.append(f"<li><span style='color:{culoare}'>{'✔' if e.ok else '✘'} {e.eticheta}: {e.text}"
+                         f"{'; ' + e.text_inclinate if e.text_inclinate else ''}</span>"
                          f" – {e.motiv}</li>")
             h.append("</ul>")
         elif s is not None:

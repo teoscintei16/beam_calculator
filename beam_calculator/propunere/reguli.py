@@ -77,11 +77,20 @@ CRITERII_SIMPLA = [
     Criteriu("diametre_distincte"), Criteriu("bare_rand2"), Criteriu("bare_rand3"), Criteriu("bare_secundare"),
     Criteriu("simetrie"), Criteriu("raport"), Criteriu("arie"),
 ]
+# Grinzile continue: întâi aceeași armare de bază (rândul 1) pe reazeme / câmpuri, iar bara suplimentară (rândul 2)
+# doar pe reazemul care o cere (decizie 04.12.2026). Cu „familii” pe primul loc, un reazem puțin solicitat primea
+# armarea completă a vecinului (ex. 5Φ25 / 2Φ25 la MRd/MEd = 1.47), iar regula de 50 % urca și câmpul.
 CRITERII_CONTINUA = [
-    Criteriu("familii"), Criteriu("tranzitii"), Criteriu("familii_rand1", activ=False), Criteriu("randuri"),
-    Criteriu("diametru_max", prag=1, trepte=2), Criteriu("bare"), Criteriu("randuri_mixte"), Criteriu("diametre_distincte"),
-    Criteriu("bare_rand2"), Criteriu("bare_rand3"), Criteriu("bare_secundare"), Criteriu("simetrie"),
-    Criteriu("raport"), Criteriu("arie"),
+    Criteriu("familii_rand1"), Criteriu("randuri"), Criteriu("diametru_max", prag=1, trepte=2), Criteriu("bare"),
+    Criteriu("randuri_mixte"), Criteriu("diametre_distincte"), Criteriu("bare_rand2"), Criteriu("bare_rand3"),
+    Criteriu("bare_secundare"), Criteriu("tranzitii_rand1"), Criteriu("familii"), Criteriu("tranzitii"),
+    Criteriu("simetrie"), Criteriu("raport"), Criteriu("arie"),
+]
+# ordinea implicită dinainte (o listă salvată identică se înlocuiește cu cea nouă)
+_CRITERII_CONTINUA_V1 = [
+    ("familii", True), ("tranzitii", True), ("familii_rand1", False), ("randuri", True), ("diametru_max", True),
+    ("bare", True), ("randuri_mixte", True), ("diametre_distincte", True), ("bare_rand2", True), ("bare_rand3", True),
+    ("bare_secundare", True), ("simetrie", True), ("raport", True), ("arie", True),
 ]
 
 
@@ -211,6 +220,30 @@ class Reguli:
                           min=0, max=50)
     familii_separate_pe_tip: bool = _p(True, "Familiile se numără separat pentru câmp și reazeme", "Grinzi continue")
 
+    # --- redistribuire pe verticală
+    redistribuire_verticala_etaje: int = _p(2, "Etaje în jos și în sus", "Redistribuire verticală",
+                                            "Grinzile aliniate pe verticală (același titlu, aceleași deschideri) pe "
+                                            "care se poate muta moment din seism când o grindă nu se poate arma "
+                                            "(NP 007/2025, 4.1.6 (133)). Nu are sens între etaje îndepărtate.",
+                                            min=1, max=5)
+    redistribuire_verticala_limita: float = _p(0.30, "Modificarea maximă a momentului unei grinzi",
+                                               "Redistribuire verticală",
+                                               "NP 007/2025, 4.1.6 (134): cel mult 30 % din valoarea din calculul "
+                                               "structural, toate momentele grinzii în aceeași proporție.",
+                                               min=0.0, max=0.30, pas=0.01)
+    redistribuire_verticala_excluse: str = _p("S*", "Etajele excluse (infrastructura)", "Redistribuire verticală",
+                                              "Șabloane separate prin virgulă (ex. S*, P): sub secțiunea "
+                                              "convențională de încastrare nu se redistribuie (4.1.6 (131)).")
+
+    # --- bare înclinate
+    inclinate_diametre: list = _p([12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0], "Diametrele barelor înclinate [mm]",
+                                  "Bare înclinate", "Barele înclinate (±45°) se propun cu etrierii, unde pasul 10 le cere "
+                                  "(ζ < −0.5 și forța tăietoare mare): aria A_si,nec pe fiecare direcție.",
+                                  tip="lista_numere")
+    inclinate_max_bare: int = _p(6, "Număr maxim de bare înclinate pe direcție", "Bare înclinate", min=1, max=12)
+    inclinate_min_bare: int = _p(2, "Număr minim de bare înclinate pe direcție", "Bare înclinate",
+                                 "2 = simetric pe lățimea grinzii.", min=1, max=12)
+
     # --- etrieri
     propune_etrieri: bool = _p(True, "Propune și etrierii", "Etrieri",
                                "După armarea longitudinală: diametrul, pasul și ramurile, pe fiecare deschidere. MRd mai "
@@ -294,7 +327,7 @@ class Reguli:
         return asdict(self)
 
     @classmethod
-    def din_dict(cls, d: dict | None) -> "Reguli":
+    def din_dict(cls, d: dict | None) -> "Reguli":  # noqa: C901
         """Valorile cunoscute peste cele implicite (un fișier mai vechi poate să nu le aibă pe toate)."""
         r = cls()
         if not d:
@@ -310,6 +343,7 @@ class Reguli:
                 v = [Profil(**{k: w for k, w in p.items() if k in nume}) for p in v]
             elif f.name.startswith("criterii_"):
                 v = [Criteriu(**{k: w for k, w in c.items() if k in ("cheie", "activ", "prag", "trepte")}) for c in v]
+                v = _completeaza_criterii(f.name, v)
             setattr(r, f.name, v)
         return r
 
@@ -356,3 +390,12 @@ def _verifica_tip(f, implicit, v):
 def campuri_editabile() -> list:
     """Câmpurile simple (fără profile / criterii), cu metadatele lor, în ordinea declarării."""
     return [f for f in fields(Reguli) if f.metadata]
+
+
+def _completeaza_criterii(nume: str, lista: list) -> list:
+    """O listă salvată cu ordinea implicită veche devine cea nouă; criteriile noi lipsă se adaugă la sfârșit."""
+    implicita = CRITERII_CONTINUA if nume == "criterii_continua" else CRITERII_SIMPLA
+    if nume == "criterii_continua" and [(c.cheie, bool(c.activ)) for c in lista] == _CRITERII_CONTINUA_V1:
+        return deepcopy(CRITERII_CONTINUA)
+    chei = {c.cheie for c in lista}
+    return lista + [deepcopy(c) for c in implicita if c.cheie not in chei]

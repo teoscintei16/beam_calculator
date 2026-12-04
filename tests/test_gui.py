@@ -69,6 +69,7 @@ def completeaza_E8(tab, i: int = 0) -> None:
     for k, v in ARMARE_E8.items():
         f.seteaza_armare(k, v)
     f.adauga_etrier(8, 150, 2)  # E8: Ø8/100 + Ø8/150, câte 2 ramuri
+    f.L0.setValue(4.95)  # exemplul E8 (din Excel) folosește L ax la ax și la forța tăietoare
     _, d, s, n = f.etrieri[0]
     w.seteaza_combo(d, 8)
     s.setValue(100)
@@ -144,8 +145,12 @@ def test_flux_complet_E8(fereastra):
     assert d.cb_dc.currentData() == "DCH"
     assert w.din_etabs(d.b) and w.din_etabs(d.camp("I.M_min"))
 
+    g0 = tab.g.deschideri[0]
+    z = g0.reazem_st["zona"] + g0.reazem_dr["zona"]
+    assert z > 0 and g0.lumina() == pytest.approx(4.95 - z)  # automat: L minus zonele rigide
     completeaza_E8(tab)
     assert tab.calculeaza_deschiderea(0) is not None
+    assert g0.lumina() == pytest.approx(4.95) and g0.intrari["L0"] == pytest.approx(4.95)
     verifica_E8(tab.rezultate[0])
     assert tab.g.deschideri[0].rezultat["sectiuni"]["jos"]["M_Rd"] == pytest.approx(461.7, **APROX)
     assert "Încovoiere" in tab.deschideri[0].rezultate.toHtml()

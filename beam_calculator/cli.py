@@ -36,7 +36,7 @@ from .proiect import (
     GrindaProiect,
     Proiect,
     configuratie,
-    date_grinda,
+    date_deschidere,
     deschideri_manuale,
     rezumat,
     seteaza_configuratie,
@@ -146,7 +146,7 @@ def calculeaza_grinda(g: GrindaProiect, prag: float = 0.9, redistribuire: bool =
     for d in g.deschideri:
         x = {"deschidere": d.index, "eticheta": d.eticheta}
         try:
-            r = calculeaza(date_grinda(d.intrari, g.materiale, f"{d.eticheta} / {g.etaj} – D{d.index}"))
+            r = calculeaza(date_deschidere(d, g.materiale, f"{d.eticheta} / {g.etaj} – D{d.index}"))
         except DateInvalide as e:
             d.rezultat = None
             out.append({**x, "ok": None, "erori": list(e.erori)})
@@ -193,8 +193,10 @@ def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
                      f"MRd/MEd {fmt_raport(s['raport'], 2, 5)}  ρ {s['rho']:.4f} (min {s['rho_min']:.4f})  {'ok' if s['ok'] else 'NU'}"
                      + _text_redistribuire(s.get("redistribuire")))
         L.append(f"    etrieri: Vetr {r['V_etr']:.1f} kN, VRd,s {r['V_Rd_s']:.1f} kN  {'ok' if r['ok_etrieri'] else 'NU'}"
-                 + ("; bare înclinate necesare" if r["inclinate"] else "") + ("; cuplare" if r["cuplare"] else "")
-                 + ("" if r["ok_completare"] else "; câmp ≤ 50 % din reazeme (7.3)"))
+                 + (f"; bare înclinate A_si,nec {r['Asi_nec']:.0f} mm², puse {r['Asi_eff']:.0f} mm² "
+                    f"{'ok' if r['ok_inclinate'] else 'NU'}" if r["inclinate"] else "")
+                 + (f"; grindă scurtă (cuplare), L₀ = {r['L0']:g} m" if r["cuplare"] else "")
+                 + ("" if r["ok_completare"] else "; câmp sub 50 % din reazeme (7.3)"))
         for m in r["mesaje"]:
             L.append(f"    · {m}")
         for m in r["avertizari"]:
@@ -302,6 +304,7 @@ def _date_deschidere(g: GrindaProiect, i: int) -> dict:
     d = g.deschideri[i]
     x = d.intrari
     return {"deschidere": d.index, "eticheta": d.eticheta, "nume": d.nume, "b": x["b"], "h": x["h"], "L": x["L"],
+            "L0": round(d.lumina(), 4), "L0_impusa": x.get("L0"), "inclinate": x.get("inclinate"),
             "dc": x["dc"], "eforturi": x["eforturi"],
             "armare": {k: arm.text(configuratie(x, k)) for k in SECTIUNI},
             "etrieri": x["etrieri"], "reazem_st": d.reazem_st, "reazem_dr": d.reazem_dr,
@@ -324,12 +327,13 @@ def cmd_grinda_arata(a) -> tuple[dict, str]:
         L.append(f"  ! {w}")
     for x in ds:
         L.append(f"  D{x['deschidere']} {x['eticheta']}: b × h = {x['b']:g} × {x['h']:g} mm, L = {x['L']:g} m, "
-                 f"DC {x['dc'] or '—'}")
+                 f"L₀ = {x['L0']:g} m{' (impusă)' if x['L0_impusa'] else ''}, DC {x['dc'] or '—'}")
         ef = x["eforturi"]
         for c in CAPETE:
             L.append(f"    {c:5} M_max {ef[c]['M_max']:9.2f}  M_min {ef[c]['M_min']:9.2f}  V_G {ef[c]['V_G']:9.2f}")
         L.append(f"    armare: jos {x['armare']['jos']}, st {x['armare']['st']}, dr {x['armare']['dr']};  etrieri "
-                 + ", ".join(f"Ø{e[0]:g}/{e[1]:g} × {e[2]}" for e in x["etrieri"]))
+                 + ", ".join(f"Ø{e[0]:g}/{e[1]:g} × {e[2]}" for e in x["etrieri"])
+                 + (f";  înclinate {x['inclinate'][0]}Ø{x['inclinate'][1]:g} / direcție" if x["inclinate"] else ""))
     return d, "\n".join(L)
 
 
@@ -362,6 +366,16 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
         x = d.intrari
         if cheie in ("b", "h", "L"):
             x[cheie] = _float(v, cheie)
+        elif cheie == "L0":  # lumina impusă; „auto” / 0 = automată
+            x["L0"] = None if v.strip().lower() in ("", "auto", "0") else _float(v, "L0")
+        elif cheie == "inclinate":  # „2/20” = 2Ø20 pe direcție; „-” = fără
+            if v.strip() in ("", "-", "0"):
+                x["inclinate"] = None
+            else:
+                parti = v.replace("Ø", "/").replace("fi", "/").split("/")
+                if len(parti) != 2:
+                    raise EroareCli(f"inclinate: „{v}” nu e de forma n/Ø (ex. 2/20)")
+                x["inclinate"] = [int(_float(parti[0], "n")), _float(parti[1], "Ø")]
         elif cheie == "dc":
             if v.upper() not in ("DCL", "DCM", "DCH", ""):
                 raise EroareCli("dc: DCL, DCM sau DCH")
@@ -388,7 +402,8 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
             x["eforturi"][c][e] = _float(v, cheie)
         else:
             raise EroareCli(f"cheie necunoscută „{cheie}”. Chei: {', '.join(CHEI_MATERIALE)}, titlu, etaj, "
-                            "armare_continua; pe deschidere: b, h, L, dc, eticheta, jos, st, dr, etrieri, "
+                            "armare_continua; pe deschidere: b, h, L, L0, dc, eticheta, jos, st, dr, etrieri, "
+                            "inclinate, "
                             "I|camp|J.M_max|M_min|V_G")
         d.rezultat = None
 
@@ -453,7 +468,9 @@ def _solutie_dict(prop, s) -> dict:
             "armare": [{k: arm.text(c) for k, c in x.items()} for x in s.armare],
             "etrieri": [{"deschidere": e.deschidere + 1, "eticheta": e.eticheta, "ok": e.ok, "diametru": e.diametru,
                          "pas": e.pas, "ramuri": e.ramuri, "text": e.text, "V_etr": round(e.V_etr, 2),
-                         "V_Rd_s": round(e.V_Rd_s, 2), "s_max": round(e.s_max, 1), "motiv": e.motiv}
+                         "V_Rd_s": round(e.V_Rd_s, 2), "s_max": round(e.s_max, 1), "motiv": e.motiv,
+                         "inclinate": list(e.inclinate) if e.inclinate else None,
+                         "Asi_nec": None if e.Asi_nec is None else round(e.Asi_nec, 1)}
                         for e in s.etrieri],
             "metrici": {k: v for k, v in s.metrici.items() if isinstance(v, (int, float, str))}}
 
@@ -480,7 +497,8 @@ def cmd_propune(a) -> tuple[dict, str, int]:
         L.append(f"  {z['eticheta']:42} {z['armare']:22} As {z['As']:7.0f}  MEd {z['M_Ed']:8.1f}  "
                  f"MRd {z['M_Rd']:8.1f}  {fmt_raport(z['raport'], 2, 5)}")
     for e in d["solutie"]["etrieri"]:
-        L.append(f"  etrieri {e['eticheta']}: {e['text']} {'' if e['ok'] else '– NU AJUNG '}({e['motiv']})")
+        incl = (f", înclinate {e['inclinate'][0]}Ø{e['inclinate'][1]:g} / direcție" if e["inclinate"] else "")
+        L.append(f"  etrieri {e['eticheta']}: {e['text']}{incl} {'' if e['ok'] else '– NU AJUNG '}({e['motiv']})")
     for v in prop.verificare:
         L.append(f"  verificare {v['eticheta']}: {'OK' if v['ok'] else 'NU TRECE'}"
                  + "".join(f"\n    - {p}" for p in v["probleme"]) + "".join(f"\n    · {w}" for w in v["avertizari"]))
@@ -535,6 +553,52 @@ def html_in_pdf(cale_html: Path, cale_pdf: Path, timp_max: int = 120_000) -> Pat
     if not stare.get("pdf"):
         raise EroareCli("PDF-ul nu a putut fi generat.")
     return Path(cale_pdf)
+
+
+def cmd_vertical(a) -> tuple[dict, str, int]:
+    from . import redistribuire_verticala as rv
+    from .propunere import aplica, propune
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    reguli, _ = reguli_pentru(a, pr)
+    if a.anuleaza:
+        n = rv.anuleaza(pr, g)
+        for x in pr.grinzi:
+            calculeaza_grinda(x, *_prag(pr))
+        _salveaza(pr, a.fisier)
+        return {"sterse": n}, f"{n} transferuri șterse (ținta {g.titlu} / {g.etaj}).", 0
+    an = rv.analizeaza(pr, g, reguli, a.etaje)
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "etaje": an.etaje, "limita": an.limita,
+         "fereastra": an.fereastra, "necesar": an.necesar, "ok": an.ok, "avertizari": an.avertizari,
+         "sensuri": [{"deschidere": s.deschidere + 1, "sens": s.sens, "necesar": s.necesar, "ok": s.ok,
+                      "motiv": s.motiv, "deficit": s.deficit, "rezerva_actuala": s.rezerva_act,
+                      "rezerva_maxima": s.rezerva_max,
+                      "membri": [{"etaj": m.etaj, "dz": m.dz, "S": m.S, "k0": m.k0, "k": m.k,
+                                  "cap_actuala": m.cap_act, "cap_maxima": m.cap_max, "rearmare": m.rearmare,
+                                  "rol": "tinta" if m is s.tinta else "donator" if m in s.donatori else "fara_rezerva"}
+                                 for m in ([s.tinta] + s.donatori + s.deficitare) if m is not None]}
+                     for s in an.sensuri]}
+    L = [rv.text(an)]
+    if not a.aplica:
+        return d, "\n".join(L), 0 if an.ok else 2
+    if not an.necesar:
+        return d, "\n".join(L + ["Nimic de aplicat."]), 0
+    if not an.ok:
+        return d, "\n".join(L + ["Nu se aplică: redistribuirea nu acoperă deficitul."]), 2
+    atinse = rv.aplica(pr, an)
+    rezultate = []
+    for x in atinse:
+        p = propune(x, reguli)
+        if p.ok:
+            aplica(x, p.solutie)
+        rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": p.status})
+        L.append(f"  re-armare {x.titlu} / {x.etaj}: {p.status}"
+                 + ("" if p.ok else " – " + "; ".join(p.mesaje + p.diagnostic)))
+    for x in pr.grinzi:
+        calculeaza_grinda(x, *_prag(pr))
+    _salveaza(pr, a.fisier)
+    d["aplicat"] = rezultate
+    return d, "\n".join(L), 0 if all(r["status"] == "ok" for r in rezultate) else 2
 
 
 def cmd_raport(a) -> tuple[dict, str]:
@@ -819,7 +883,9 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
             if reale not in pr.reguli:
                 pr.reguli.append(reale)
     if adaugate:
-        pr.model_etabs = pr.model_etabs or citeste_model(sap).fisier
+        model = citeste_model(sap)
+        pr.model_etabs = pr.model_etabs or model.fisier
+        pr.etaje = list(model.etaje)
         pr.combinatie_seismica, pr.combinatie_gravitationala = setari.combinatie_seismica, setari.combinatie_gravitationala
         _salveaza(pr, a.fisier)
     L = [f"{len(adaugate)} grinzi adăugate în {a.fisier}"]
@@ -934,6 +1000,16 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("--aplica", type=int, nargs="?", const=0, metavar="K",
                    help="aplică soluția (0 = recomandată, k = alternativa k), recalculează și salvează")
     x.add_argument("-o", "--iesire", help="salvează proiectul în alt fișier (cu --aplica)")
+
+    # redistribuire pe verticală
+    x = cmd(sub, "vertical", cmd_vertical, "redistribuirea pe verticală a momentelor din seism (grinzile aliniate "
+                                           "de pe etajele vecine; NP 007/2025, 4.1.6)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda țintă (care nu se poate arma), ex. B37@E3")
+    x.add_argument("--etaje", type=int, help="câte etaje în jos și în sus (implicit din reguli: 2)")
+    x.add_argument("--aplica", action="store_true",
+                   help="scrie transferurile, re-armează grinzile atinse, recalculează și salvează")
+    x.add_argument("--anuleaza", action="store_true", help="șterge transferurile grinzii țintă și salvează")
 
     # raport
     x = cmd(sub, "raport", cmd_raport, "raportul de calcul (HTML sau PDF)")
