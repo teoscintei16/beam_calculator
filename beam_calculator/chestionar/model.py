@@ -1,6 +1,6 @@
 """Logit online cu prior L2 și precizie Laplace diagonală acumulată."""
 import numpy as np
-from .trasaturi import NUME, VERSION, REGISTRU, CONTEXT
+from .trasaturi import NUME, VERSION, REGISTRU, CONTEXT, GLOBALE
 
 
 class Model:
@@ -66,6 +66,10 @@ class Model:
                 'prag_acceptabilitate':self.prag, 'pas':self.pas, 'l2':self.l2,
                 'normalizare':{name:scale for name,(_,scale) in REGISTRU.items()},
                 'indicatori_context':CONTEXT,'scara_interactiuni':1/3,
-                'numai_calibrare':['surplus_As','surplus_MRd','masa'],
+                'trasaturi_grinda':GLOBALE,'agregare_grinda':'media trăsăturilor pe zone; trăsăturile globale sunt rapoarte; masa fizică nu este evaluată',
+                'numai_calibrare':['surplus_As','surplus_MRd','masa','surplus_regula_50'],
+                'normalizare_grinda':{'familii_grinda':'familii/(2n+1)','tranzitii_grinda':'tranzitii/(2n-1)',
+                    'familii_rand1_grinda':'familii_rand1/(2n+1)','tranzitii_reazem_camp':'diferente/(2n)',
+                    'continuitate_rand1':'1-schimbari_rand1/(2n-1)','surplus_regula_50':'media(As_camp/(0.5*max_As_reazeme)-1)'},
                 'interval_95':(1.96/np.sqrt(self.precizie)).tolist(),
                 'incertitudine':'Laplace diagonală; ignoră corelațiile, intervale aproximative'}

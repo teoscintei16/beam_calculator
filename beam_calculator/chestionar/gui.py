@@ -8,14 +8,94 @@ from PySide6.QtGui import QPainter, QColor, QPen, QShortcut, QKeySequence, QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,
     QLabel,QPushButton,QCheckBox,QRadioButton,QButtonGroup,QTabWidget,QScrollArea,QListWidget,
     QListWidgetItem,QAbstractItemView,QPlainTextEdit,QMessageBox,QFileDialog,QInputDialog,QSplitter,
-    QTableWidget,QTableWidgetItem,QGroupBox)
+    QTableWidget,QTableWidgetItem,QGroupBox,QDialog,QComboBox)
 from .. import armare as arm
 from .intrebari import Intrebare
 from .sesiune import REGULI_TEXT
 from .sectiune import Parametri
 
 MOTIVE = ['prea multe bare','bare prea groase','rând mixt','rândul 2 inutil','diametre prea multe',
-          'rând 1 prea plin','rând 1 prea gol','prea multă armătură','greu de executat']
+          'rând 1 prea plin','rând 1 prea gol','prea multă armătură','greu de executat',
+          'prea multe familii','prea multe tranziții','primul rând discontinuu']
+
+
+class DesenGrinda(QWidget):
+    """Elevație: lungimi la scară, înălțime schematică; secțiunile sunt în detalii."""
+    def __init__(self,q,s):
+        super().__init__()
+        self.q,self.s=q,s
+        self.setMinimumSize(220,155)
+        self.setMaximumHeight(175)
+
+    def paintEvent(self,event):
+        painter=QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ctx,s=self.q.context,self.s
+        colors=['#187e94','#bd6130','#735da8','#3a8755','#a64670','#6b7292','#827122']
+        families={}
+        for kind,seq in [('R',s.reazeme),('C',s.campuri)]:
+            for v in seq: families.setdefault((kind,v.cfg),len(families))
+        x=[15.]
+        for length in ctx.lungimi: x.append(x[-1]+length/sum(ctx.lungimi)*(self.width()-30))
+        painter.setBrush(QColor('#edf2f6'))
+        painter.setPen(QColor('#718096'))
+        painter.drawRect(QRectF(15,57,self.width()-30,33))
+        for i,v in enumerate(s.reazeme):
+            family=families['R',v.cfg]
+            painter.setPen(QPen(QColor(colors[family%len(colors)]),4))
+            a=max(15,x[i]-(x[i]-x[i-1])*.28) if i else 15
+            b=min(self.width()-15,x[i]+(x[i+1]-x[i])*.28) if i<ctx.n else x[i]
+            painter.drawLine(int(a),63,int(b),63)
+            painter.setPen(QColor('#25374b'))
+            painter.drawText(QRectF(x[i]-24,20,48,30),Qt.AlignmentFlag.AlignCenter,f'R{i}\nF{family+1}')
+            painter.drawLine(int(x[i]),90,int(x[i]-5),100)
+            painter.drawLine(int(x[i]),90,int(x[i]+5),100)
+        for i,v in enumerate(s.campuri):
+            family=families['C',v.cfg]
+            painter.setPen(QPen(QColor(colors[family%len(colors)]),4))
+            painter.drawLine(int(x[i]+5),83,int(x[i+1]-5),83)
+            painter.setPen(QColor('#25374b'))
+            painter.drawText(QRectF(x[i],103,x[i+1]-x[i],40),Qt.AlignmentFlag.AlignCenter,
+                             f'C{i+1} · F{family+1}\n{ctx.lungimi[i]:g} m')
+        painter.drawText(6,153,'Lungimi la scară · înălțime schematică')
+
+
+class DetaliiGrinda(QDialog):
+    def __init__(self,q,s,p,parent=None):
+        super().__init__(parent)
+        from .sectiune import evalueaza
+        self.setWindowTitle('Secțiuni și verificări — fiecare parte a reazemelor comune')
+        self.resize(1060,800)
+        outer=QVBoxLayout(self)
+        outer.addWidget(QLabel('Reazemul comun folosește aceeași configurație pe ambele părți. Secțiunile de mai jos sunt la scară.'))
+        scroll=QScrollArea(); scroll.setWidgetResizable(True); outer.addWidget(scroll)
+        content=QWidget(); grid=QGridLayout(content); scroll.setWidget(content)
+        parts=[]
+        for i,(contexts,value) in enumerate(zip(q.context.reazeme,s.reazeme)):
+            for j,c in enumerate(contexts): parts.append((f'R{i} · partea {j+1}',c,value))
+        for i,(c,value) in enumerate(zip(q.context.campuri,s.campuri)): parts.append((f'C{i+1}',c,value))
+        for index,(name,c,value) in enumerate(parts):
+            actual=evalueaza(c,value.cfg,p)
+            box=QGroupBox(name); layout=QVBoxLayout(box)
+            layout.addWidget(QLabel(f'{c.b:g} × {c.h:g} mm · c={c.c:g} · Øw={c.etrier:g}\n{c.beton} · {c.dc} · MEd={c.med:.2f} kNm'))
+            layout.addWidget(Desen(Intrebare(c,[actual],q.seed),actual,p))
+            info=QLabel(f'{actual.text}\nAs={actual.As:.1f} mm² · MRd={actual.mrd:.2f} kNm\n'
+                        f'MRd/MEd={actual.mrd/c.med:.4f}\nLiber={actual.liber:.1f} mm · ρ={actual.rho:.3%} · x/d={actual.xi:.3f}')
+            info.setWordWrap(True); layout.addWidget(info)
+            grid.addWidget(box,index//3,index%3)
+
+
+def text_grinda(q,s):
+    lines=[]
+    for i,(c,v) in enumerate(zip(q.context.zone,s.zone)):
+        name=f'R{i}' if i<=q.context.n else f'C{i-q.context.n}'
+        amin=min(other.zone[i].As for other in q.solutii)
+        lines += [f'{name}: {v.text}',f'As {v.As:.1f} mm² ({v.As/amin-1:+.1%}) · MRd {v.mrd:.2f} kNm',
+                  f'MEd {c.med:.2f} · raport {v.mrd/c.med:.4f} · liber {v.liber:.1f} mm']
+    for i,field in enumerate(s.campuri):
+        ratio=field.As/max(s.reazeme[i].As,s.reazeme[i+1].As)
+        lines.append(f'C{i+1}: As/max(reazeme) = {ratio:.1%} > 50%')
+    return '\n'.join(lines)
 
 
 class Desen(QWidget):
@@ -142,7 +222,7 @@ class Fereastra(QMainWindow):
         self.comment=QPlainTextEdit()
         self.comment.setPlaceholderText('Comentariu liber…')
         self.comment.setMaximumHeight(60)
-        grid.addWidget(self.comment,3,0,1,3)
+        grid.addWidget(self.comment,(len(MOTIVE)+2)//3,0,1,3)
         bottom.addWidget(reasons,2)
         layout.addLayout(bottom)
         buttons=QHBoxLayout()
@@ -198,6 +278,12 @@ class Fereastra(QMainWindow):
         note.setWordWrap(True)
         cl.addWidget(note)
         self.config_text=QPlainTextEdit(json.dumps(asdict(self.s.p),ensure_ascii=False,indent=2))
+        self.mode=QComboBox()
+        self.mode.addItem('Secțiune de grindă','sectiune')
+        self.mode.addItem('Grindă continuă — familii și tranziții','continua')
+        self.mode.setCurrentIndex(1 if self.s.p.mod=='continua' else 0)
+        self.mode.currentIndexChanged.connect(self.schimba_mod_config)
+        cl.addWidget(self.mode)
         cl.addWidget(self.config_text)
         self.new_session=QPushButton('Creează sesiune nouă cu acești parametri…')
         self.new_session.clicked.connect(self.sesiune_noua)
@@ -244,6 +330,11 @@ class Fereastra(QMainWindow):
         self.titlu.setText(f'<b>Întrebarea {len(self.s.raspunsuri)+1} · {"CALIBRARE — bandă largă" if q.calibrare else "Soluții comparabile"}</b><br>'
                            f'b × h = {c.b:g} × {c.h:g} mm · c = {c.c:g} mm · etrier Ø{c.etrier:g} · {c.beton} · B500C · {c.dc} · {c.zona} · '
                            f'MEd = {c.med:.2f} kNm · zonă critică: {"da" if c.critic else "nu"}')
+        if hasattr(c,'campuri'):
+            geometry='; '.join(f'D{i+1}: L={length:g} m, {part.b:g}×{part.h:g} mm' for i,(length,part) in enumerate(zip(c.lungimi,c.campuri)))
+            self.titlu.setText(f'<b>Întrebarea {len(self.s.raspunsuri)+1} · GRINDĂ CONTINUĂ · '
+                               f'{"CALIBRARE — bandă largă" if q.calibrare else "Comparabilitate pe fiecare zonă"}</b><br>'
+                               f'{geometry}<br>{c.beton} · B500C · {c.dc} · reazeme interioare comune · As câmp > 50% din max(reazeme)')
         self.status.setText('Alege cardul, apoi trimite; tastele 1–5 trimit direct alegerea. Predicția este deja înregistrată.')
         box=QWidget()
         row=QHBoxLayout(box)
@@ -257,19 +348,31 @@ class Fereastra(QMainWindow):
             select=QRadioButton(f'Aleg soluția {i+1}')
             self.group.addButton(select,i)
             col.addWidget(select)
-            notation=QLabel(s.text)
-            notation.setWordWrap(True)
-            col.addWidget(notation)
-            col.addWidget(Desen(q,s,self.s.p),1)
-            label=QLabel(f'As = {s.As:.1f} mm²\nMRd = {s.mrd:.2f} kNm\nMRd/MEd = {s.mrd/c.med:.4f}\n'
-                         f'Surplus As = {s.As/amin-1:+.1%}\nLiber minim = {s.liber:.1f} mm\n'
-                         f'ρ = {s.rho:.3%} · x/d = {s.xi:.3f}')
-            col.addWidget(label)
+            if hasattr(s,'zone'):
+                col.addWidget(DesenGrinda(q,s))
+                col.addWidget(QLabel(f'{s.familii} familii · {s.tranzitii} tranziții\nΣAs zone = {s.As:.0f} mm² ({s.As/amin-1:+.1%})'))
+                values=QPlainTextEdit(text_grinda(q,s)); values.setReadOnly(True); values.setMinimumHeight(160)
+                col.addWidget(values,1)
+                details=QPushButton('Secțiuni la scară / ambele părți…')
+                details.clicked.connect(lambda _=False,s=s:DetaliiGrinda(q,s,self.s.p,self).exec())
+                col.addWidget(details)
+            else:
+                notation=QLabel(s.text)
+                notation.setWordWrap(True)
+                col.addWidget(notation)
+                col.addWidget(Desen(q,s,self.s.p),1)
+                label=QLabel(f'As = {s.As:.1f} mm²\nMRd = {s.mrd:.2f} kNm\nMRd/MEd = {s.mrd/c.med:.4f}\n'
+                             f'Surplus As = {s.As/amin-1:+.1%}\nLiber minim = {s.liber:.1f} mm\n'
+                             f'ρ = {s.rho:.3%} · x/d = {s.xi:.3f}')
+                col.addWidget(label)
             never=QCheckBox('Niciodată așa')
             self.never.append(never)
-            col.addWidget(never)
+            if hasattr(s,'zone'): col.insertWidget(1,never)
+            else: col.addWidget(never)
             row.addWidget(card,1)
-            item=QListWidgetItem(f'{i+1}. {s.text}')
+            ranking_text=f'{s.familii} familii / {s.tranzitii} tranziții' if hasattr(s,'zone') else s.text
+            item=QListWidgetItem(f'{i+1}. {ranking_text}')
+            item.setToolTip(s.text)
             item.setData(Qt.ItemDataRole.UserRole,i)
             self.ranking.addItem(item)
         old=self.card_scroll.takeWidget()
@@ -277,6 +380,8 @@ class Fereastra(QMainWindow):
         self.card_scroll.setWidget(box)
         self.comment.clear()
         for cb in self.motive: cb.setChecked(False)
+        for cb in self.motive:
+            cb.setVisible(self.s.p.mod=='continua' or cb.text() not in ('prea multe familii','prea multe tranziții','primul rând discontinuu'))
         self.activeaza(True)
         self.retrain.setEnabled(True)
         self.history.setEnabled(True)
@@ -325,7 +430,11 @@ class Fereastra(QMainWindow):
             item=QListWidgetItem(f'#{ident} · {q.context.b:g} × {q.context.h:g} · {answer}'+(' — CONTRADICȚIE' if ident in conflict else ''))
             item.setData(Qt.ItemDataRole.UserRole,ident)
             self.history.addItem(item)
-        for row,(b,zona) in enumerate((b,z) for b in (200,250,300,350,400,450,500,600) for z in ('camp','reazem')):
+        cells=[(b,z) for b in (200,250,300,350,400,450,500,600) for z in ('camp','reazem')]
+        if self.s.p.mod=='continua': cells=[(n,'continua') for n in range(self.s.p.deschideri_min,self.s.p.deschideri_max+1)]
+        self.coverage.setRowCount(len(cells))
+        self.coverage.setVerticalHeaderLabels([f'{b} deschideri' if z=='continua' else f'{b} mm / {z}' for b,z in cells])
+        for row,(b,zona) in enumerate(cells):
             for col in range(3):
                 count=self.s.generator.acoperire[(b,col,zona)]
                 item=QTableWidgetItem(str(count))
@@ -360,15 +469,28 @@ class Fereastra(QMainWindow):
         self.s.jurnal.inchide()
         self.s=new
         self.q=None
+        self.mode.blockSignals(True)
+        self.mode.setCurrentIndex(1 if self.s.p.mod=='continua' else 0)
+        self.mode.blockSignals(False)
         self.actualizeaza_panou()
         self.tabs.setCurrentIndex(0)
         self.urmatoarea()
+
+    def schimba_mod_config(self):
+        try:
+            data=json.loads(self.config_text.toPlainText())
+            data['mod']=self.mode.currentData()
+            self.config_text.setPlainText(json.dumps(data,ensure_ascii=False,indent=2))
+        except (ValueError,TypeError):
+            QMessageBox.warning(self,'Parametri','Corectează JSON-ul înainte de a schimba modul.')
 
     def revizuieste(self,item):
         ident=item.data(Qt.ItemDataRole.UserRole)
         d=next(d for i,d in self.s.raspunsuri if i==ident)
         q=Intrebare.din_dict(self.s.intrebari[d['intrebare_id']]['intrebare'])
         labels=[f'{i+1}. {s.text} · As {s.As:.0f} · MRd {s.mrd:.1f}' for i,s in enumerate(q.solutii)]
+        if hasattr(q.context,'campuri'):
+            labels=[f'{i+1}. {s.familii} familii · {s.tranzitii} tranziții · {s.text}' for i,s in enumerate(q.solutii)]
         chosen,ok=QInputDialog.getItem(self,'Revizuiește alegerea',f'{q.context.b:g} × {q.context.h:g} mm, MEd {q.context.med:.1f} kNm',labels,0,False)
         if ok:
             self.s.revizuieste(ident,{'tip':'alegere','ordine':[labels.index(chosen)],'motive':['revizie'],'comentariu':'Revizuit din istoric','niciodata':[]})

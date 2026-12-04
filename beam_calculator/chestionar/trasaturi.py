@@ -2,7 +2,7 @@
 import numpy as np
 from .. import armare as arm
 
-VERSION = 1
+VERSION = 2
 REGISTRU = {}
 
 
@@ -112,6 +112,9 @@ def colturi(s, c, p, amin):
 
 CONTEXT = ['ingust', 'mediu', 'lat', 'solicitare_mica', 'solicitare_mare', 'reazem', 'camp']
 NUME = list(REGISTRU) + [f'{n}@{c}' for c in CONTEXT for n in REGISTRU]
+GLOBALE = ['familii_grinda','tranzitii_grinda','familii_rand1_grinda',
+           'tranzitii_reazem_camp','continuitate_rand1','surplus_regula_50']
+NUME += GLOBALE
 ETICHETE = {
     'bare':'numărul total de bare', 'randuri':'numărul de rânduri',
     'bare_rand1':'numărul de bare din rândul 1', 'bare_rand2':'numărul de bare din rândul 2',
@@ -126,6 +129,9 @@ ETICHETE = {
     'colturi_groase':'barele cele mai groase la colțuri'}
 ETICHETE_CONTEXT = dict(zip(CONTEXT,['la grinzi înguste','la grinzi medii','la grinzi late',
     'la solicitare mică','la solicitare mare','la reazem','în câmp']))
+ETICHETE.update(dict(zip(GLOBALE,['numărul de familii pe grindă','schimbările între zone consecutive de același tip',
+    'numărul de familii ale primului rând','diferențele de dispunere reazem–câmp',
+    'continuitatea primului rând între zone de același tip','rezerva peste regula de 50% din câmp'])))
 
 
 def eticheta(nume):
@@ -134,6 +140,8 @@ def eticheta(nume):
 
 
 def vector(s, c, p, amin, calibrare=False):
+    if hasattr(s,'zone'):
+        return vector_grinda(s,c,p,amin,calibrare)
     base = np.array([fn(s, c, p, amin)/scale for fn, scale in REGISTRU.values()], dtype=float)
     # Costul cantității se învață separat, numai pe întrebările cu bandă largă.
     if not calibrare:
@@ -142,7 +150,27 @@ def vector(s, c, p, amin, calibrare=False):
     indicators = [c.b<=250, 250<c.b<=400, c.b>400, c.solicitare<.6, c.solicitare>=.6,
                   c.zona=='reazem', c.zona=='camp']
     # Interacțiunile sunt mai puternic regularizate prin scalarea lor fixă.
-    return np.concatenate([base]+[base*flag/3 for flag in indicators])
+    return np.concatenate([base]+[base*flag/3 for flag in indicators]+[np.zeros(len(GLOBALE))])
+
+
+def vector_grinda(s,c,p,amin,calibrare=False):
+    from .continua import metrici_grinda
+    result=np.mean([vector(v,ctx,p,v.As,calibrare) for v,ctx in zip(s.zone,c.zone)],axis=0)
+    if calibrare:
+        result[NUME.index('surplus_As')]=s.As/amin-1
+    # Masa fizică necesită ancorări/lungimi de fasonare; nu inventăm un deviz din ariile pe zone.
+    for i,name in enumerate(NUME):
+        if name.split('@')[0]=='masa': result[i]=0
+    metrics=metrici_grinda(c,s)
+    same_type_edges=2*c.n-1
+    row_changes=sum(a.cfg[0]!=b.cfg[0] for seq in (s.reazeme,s.campuri) for a,b in zip(seq,seq[1:]))
+    global_values=[metrics['familii']/len(s.zone),metrics['tranzitii']/same_type_edges,
+                   metrics['familii_rand1']/len(s.zone),
+                   sum(field.cfg!=support.cfg for i,field in enumerate(s.campuri) for support in s.reazeme[i:i+2])/(2*c.n),
+                   1-row_changes/same_type_edges,
+                   np.mean([field.As/(.5*max(s.reazeme[i].As,s.reazeme[i+1].As))-1 for i,field in enumerate(s.campuri)]) if calibrare else 0]
+    result[-len(GLOBALE):]=global_values
+    return result
 
 
 def matrice(solutii, ctx, p, calibrare=False):

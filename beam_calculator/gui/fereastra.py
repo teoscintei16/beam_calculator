@@ -193,6 +193,7 @@ class FereastraPrincipala(QMainWindow):
         s.addAction("Bare ignorate (dummy)…", self.alege_ignorate)
         s.addAction("Reguli de armare…", lambda: self.editeaza_reguli())
         s.addAction("Chestionarul preferințelor de armare…", self.deschide_chestionar)
+        s.addAction("Chestionar — grinzi continue…", lambda: self.deschide_chestionar(continua=True))
         s.addAction("Recitește geometria din ETABS", lambda: self.incarca_schita(recitire=True))
 
         v = self.menuBar().addMenu("&Vizualizare")
@@ -211,14 +212,15 @@ class FereastraPrincipala(QMainWindow):
 
     # ------------------------------------------------------------ temă
 
-    def deschide_chestionar(self) -> None:
+    def deschide_chestionar(self, continua=False) -> None:
         import sys
         from PySide6.QtCore import QProcess
         import importlib.util
         if importlib.util.find_spec('numpy') is None:
             QMessageBox.information(self, 'Chestionar', 'Instalează dependențele: python -m pip install -e ".[chestionar]"')
             return
-        ok, _ = QProcess.startDetached(sys.executable, ['-m', 'beam_calculator.chestionar'],
+        args=['-m','beam_calculator.chestionar']+(['--mod','continua'] if continua else [])
+        ok, _ = QProcess.startDetached(sys.executable, args,
                                       str(Path(__file__).resolve().parents[2]))
         if not ok:
             QMessageBox.warning(self, 'Chestionar', 'Nu am putut porni chestionarul.')

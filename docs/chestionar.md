@@ -1,7 +1,7 @@
 # Chestionarul preferințelor de armare
 
 Program local Python 3.10+ / PySide6, integrat în ramura care conține motorul de propunere.
-Învață alegeri pe **secțiuni**, nu dimensionează automat un proiect. Nu modifică regulile proiectului
+Învață alegeri pe **secțiuni sau grinzi continue**, fără să modifice automat un proiect. Nu modifică regulile proiectului
 deschis; acestea se importă explicit după export.
 
 ## Pornire
@@ -13,6 +13,16 @@ python -m beam_calculator.chestionar
 
 Pe Windows se poate deschide și `Porneste chestionarul.cmd`. În calculator:
 **Setări → Chestionarul preferințelor de armare…**. Nu este necesar ETABS.
+
+Pentru etapa 7: `Porneste grinzi continue.cmd`, **Setări → Chestionar — grinzi continue…** sau:
+
+```powershell
+python -m beam_calculator.chestionar --mod continua
+```
+
+Acest mod are jurnal separat, `~/.beam_calculator/chestionar_continua.sqlite`. Tipul întrebărilor se poate
+selecta și în tabul **Parametri și domeniu**, la crearea unei sesiuni noi. O sesiune păstrează un singur mod;
+nu amestecă ponderile și criteriile învățate pentru secțiuni cu cele pentru grinzi întregi.
 
 Jurnal implicit: `~/.beam_calculator/chestionar.sqlite`. Pentru sesiuni independente:
 
@@ -165,13 +175,81 @@ Profilele de relaxare și tabelul de referință nu sunt prezentate ca „învă
 Exportul folosește un profil explicit de explorare; un prag de bare pe lățime confirmat activează tabelul doar
 cu limitele confirmate, iar celelalte intervale păstrează plafonul explorat. Pentru minimum de diametru,
 motorul nu are setări pe DC, deci exportul folosește conservator maximul limitelor. ξ/ρ nu sunt chei ale
-motorului existent; rămân în fișierul de parametri al chestionarului. Criteriile pentru grinzi continue nu sunt învățate aici.
+motorului existent; rămân în fișierul de parametri al chestionarului. În modul secțiune se învață `criterii_simpla`,
+iar în modul grindă continuă se învață `criterii_continua` (inclusiv familii, tranziții și familiile primului rând).
+
+## Etapa 7 — grinzi continue
+
+### Modelul și verificările
+
+`continua.py` definește `ContextGrinda`, `SolutieGrinda` și `GeneratorContinua`. O întrebare are implicit
+2–4 deschideri, configurabil 2–6, cu lungimi de 4–6 m. Lățimile pot fi diferite în deschiderile vecine.
+Lățimile sunt alese din 200/250/300/350/400/450/500/600 mm, iar înălțimile din 350–900 mm, pas 50 mm.
+Se generează `n+1` reazeme și `n` câmpuri; fiecare reazem interior are **o singură configurație comună** și
+două contexte de verificare, cu geometria și MEd proprii. Momentele celor două părți pot fi diferite.
+
+La un reazem comun, valoarea conservatoare afișată pe card este `min(MRd_parte) / max(MEd_parte)`.
+În dialogul de detalii apar separat cele două secțiuni și rezultatele lor. Nu se permite redistribuirea.
+În fiecare câmp se impune `As_câmp > 0,5 × max(As_reazem_stânga, As_reazem_dreapta)`, aceeași condiție strictă
+ca în motorul existent. Toate verificările locale de geometrie, ρ și ξ rămân active pe fiecare parte.
+
+Banda de comparabilitate se verifică **pe fiecare zonă și pe fiecare parte a reazemului comun**:
+[1,00; 1,10] și dispersie ≤0,06 pentru întrebările obișnuite, [1,00; 1,50] pentru calibrare.
+Un raport global mediu favorabil nu poate ascunde o zonă insuficientă sau prea diferită între soluții.
+
+### Căutarea și trăsăturile globale
+
+Candidații de secțiune sunt enumerați complet în profilul configurat. După filtrarea benzilor se păstrează
+implicit 16 variante pe zonă (`variante_pe_zona`), inclusiv familii comune zonelor. Combinarea este o
+căutare limitată la 256 de stări (`cautare_continua`), care păstrează soluții cu familii comune, soluții
+cu puține rânduri și o parte aleatoare. Aceste limite sunt explicite; căutarea globală nu este exhaustivă.
+La 30 de contexte fără set comparabil se raportează eroare, fără relaxarea ascunsă a benzii sau a regulii de 50%.
+
+Trăsăturile secțiunilor se agregă prin medie pe zone, reazemul comun fiind numărat o singură dată.
+Se adaugă șase trăsături la nivel de soluție: familii, tranziții consecutive pe același tip de zonă,
+familiile primului rând, diferențe de dispunere reazem–câmp, continuitatea configurației primului rând și
+rezerva peste condiția de 50%. Ultima este activată numai la calibrare. „Continuitate” descrie repetarea
+configurației de bază; nu afirmă că s-au verificat lungimile de ancorare sau înnădire.
+
+Numărarea familiilor, tranzițiilor și criteriilor lexicografice reutilizează `propunere/criterii.py`.
+Familiile câmpului și reazemului sunt numărate separat, identic cu setarea implicită a motorului.
+Se caută toate cele 14 criterii pentru grinzi continue, inclusiv `familii_rand1`.
+Marcajele „niciodată” pot propune și maximum 3 sau 4 familii pe grindă; confirmarea este obligatorie.
+Filtrele legate de lățime se aplică pe **ambele** părți ale reazemului comun, inclusiv la întrebările repetate.
+
+Surplusul global este raportat la suma ariilor zonelor din set, etichetată `ΣAs zone`; nu este arie de secțiune
+și nici cantitate de oțel. Masa fizică nu se estimează fără lungimi de fasonare și ancorări, iar trăsătura
+„masa” este dezactivată în acest mod. Ariile și surplusurile fiecărei zone sunt afișate separat.
+
+### Interfață, jurnal și export
+
+![Întrebare pe grindă continuă](chestionar_validare/interfata_continua.png)
+
+Fiecare card are o elevație cu lungimile la scară și înălțimea schematică, familiile colorate, numărul de
+tranziții și un tabel derulabil cu configurația, As, surplusul local, MRd, MEd, raportul și distanța liberă.
+Butonul **Secțiuni la scară / ambele părți…** deschide toate secțiunile, inclusiv cele două fețe ale fiecărui reazem interior.
+
+![Verificările reazemelor comune](chestionar_validare/sectiuni_continua.png)
+
+Alegerea, clasamentul, motivele, „niciuna”, „echivalente”, „niciodată”, predicția secretă, repetarea și
+revizuirea funcționează pe configurația completă a grinzii. Există motive dedicate pentru familii,
+tranziții și primul rând discontinuu. Acoperirea este urmărită după numărul de deschideri și solicitare.
+
+Jurnalele noi au versiunea 2 și discriminator de tip pe întrebare. Jurnalele de secțiune versiunea 1 se
+pot deschide și reconstrui fără conversie manuală; noile trăsături globale rămân zero pentru secțiuni.
+Exportul liniar este versiunea 2 și include numele trăsăturilor globale și convenția de agregare.
+
+Exportul regulilor unei sesiuni continue completează `criterii_continua`, `reazem_comun="da"`,
+`procent_camp=0.5`, `permite_redistribuire=false` și eventual `max_familii` confirmat.
+Ordinea pentru grinzi simple rămâne cea implicită; o sesiune continuă nu pretinde că a învățat-o.
+Importul în motor este verificat cu încărcătorul real de reguli.
 
 ## Validare reproductibilă
 
 ```powershell
 python -m pytest -q
 python -m beam_calculator.chestionar.simulator
+python -m beam_calculator.chestionar.simulator --mod continua --seed 29
 ```
 
 Rezultatele brute: [rezultate.json](chestionar_validare/rezultate.json).
@@ -183,12 +261,35 @@ La 600 de răspunsuri: 81% activ versus 77% aleator. Ordinea lexicografică repr
 inginerului lexicografic pe setul separat de test. Sunt rezultate ale acestui benchmark, nu garanții pentru
 orice utilizator; curbele au fluctuații și diferențele mici nu sunt prezentate ca semnificative statistic.
 
-## Ce rămâne deschis
+### Inginer virtual pe grinzi continue
 
-Etapele 1–6 au cod, teste și interfață. Aproximația diagonală, căutarea lexicografică euristică și profilul limitat
+[Rezultatele brute pentru etapa 7](chestionar_validare/rezultate_continua.json) folosesc 40 de întrebări
+pentru antrenare și alte 20 pentru test, 3 rulări și 5% zgomot. Fiecare context de antrenare are până la
+12 seturi alternative diverse; selecția activă alege între acestea, păstrând distribuția contextelor ca în aplicație.
+Inginerul virtual are ponderi cunoscute pentru familii, tranziții, continuitate, cantitate și dispunerea locală.
+O predicție este corectă dacă are utilitate maximă; dacă există maxime egale, oricare este acceptat.
+În setul de test al rulării incluse nu apar astfel de egalități.
+Aceasta este o măsură de recuperare a utilității cunoscute, diferită de acuratețea strictă a alegerilor
+utilizatorului, care rămâne neschimbată în aplicație.
+
+![Învățarea pe grinzi continue](chestionar_validare/invatare_continua.png)
+
+Ambele strategii depășesc media de 85% la 60 de răspunsuri. La 400 de răspunsuri, selecția activă are 95%,
+iar cea aleatoare 93,3%. Modelul lexicografic reproduce 90% dintre alegerile inginerului lexicografic pe setul separat.
+Nu se observă un avantaj constant de viteză al selecției active în această extensie. Testul verifică recuperarea
+preferințelor de ambele strategii; nu impune artificial ca selecția activă să câștige orice benchmark.
+Diferența finală mică nu este prezentată ca semnificativă statistic.
+
+Testele etapei 7 acoperă: 2–6 deschideri; secțiuni și momente diferite la reazemul comun; fiecare bandă locală;
+respingerea încălcării regulii de 50%; familii și tranziții identice cu metricile motorului; filtre hard;
+anulare; replay identic; repetarea întrebărilor; export/import; migrarea jurnalului vechi; CLI; randarea
+interfeței, dialogul cu ambele părți și inginerul virtual.
+
+## Domeniu și limite
+
+Etapele 1–7 au cod, teste și interfață. Aproximația diagonală, căutarea lexicografică euristică și profilul limitat
 definesc domeniul versiunii curente. Limitele de proiectare și profilele nu sunt deduse automat din preferințe.
-
-Etapa 7 este ulterioară: întrebări pe grinzi continue, familii, tranziții, reazeme comune și regula de 50%.
-Modelul matematic primește matrici de trăsături și nu depinde de secțiune; extinderea adaugă un tip de soluție
-la nivel de grindă, extractorii și generatorul corespunzător, fără schimbarea algoritmului de învățare.
-Jurnalul trebuie versionat la introducerea acestui tip; datele brute existente pot fi reconstruite în continuare.
+Grinzile continue sunt chestionare de dispunere pe zone, nu un calcul complet al structurii sau un extras
+de fasonare. Momentele sunt situații de antrenare generate, nu rezultate din analiza încărcărilor pe o grindă.
+Ancorările, înnădirile, verificarea nodurilor și verificarea completă la forță tăietoare rămân în afara
+domeniului cerut acestui chestionar.

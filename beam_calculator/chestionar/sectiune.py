@@ -32,8 +32,19 @@ class Parametri:
     repetare_la: int = 13
     explorare: float = .25
     max_configuratii: int = 1000000
+    mod: str = 'sectiune'
+    deschideri_min: int = 2
+    deschideri_max: int = 4
+    variante_pe_zona: int = 16
+    cautare_continua: int = 256
 
     def valideaza(self):
+        if self.mod not in ('sectiune','continua'):
+            raise ValueError('Modul trebuie să fie sectiune sau continua.')
+        if any(type(x) is not int for x in (self.deschideri_min,self.deschideri_max,self.variante_pe_zona,self.cautare_continua)):
+            raise ValueError('Limitele căutării continue trebuie să fie întregi.')
+        if not 2<=self.deschideri_min<=self.deschideri_max<=6 or not 5<=self.variante_pe_zona<=40 or not 32<=self.cautare_continua<=2000:
+            raise ValueError('Grinzi continue: 2–6 deschideri, 5–40 variante/zonă, 32–2000 configurații în căutare.')
         numeric=[*self.diametre,self.c_lat,self.agregat,self.vibrare,self.vertical,self.xi_lim,
                  self.banda,self.dispersie,self.banda_calibrare,self.explorare,*self.rho_max.values(),
                  *self.xi_critic.values(),*self.diametru_min_dc.values()]

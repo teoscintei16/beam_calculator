@@ -15,15 +15,26 @@ class Intrebare:
     calibrare: bool = False
     repetata_din: int | None = None
 
-    def ca_dict(self): return asdict(self)
+    def ca_dict(self):
+        return {**asdict(self),'tip':'continua' if hasattr(self.context,'campuri') else 'sectiune','versiune':2}
 
     @classmethod
     def din_dict(cls, d):
+        if d.get('tip')=='continua':
+            from .continua import ContextGrinda, SolutieGrinda
+            return cls(ContextGrinda.din_dict(d['context']),[SolutieGrinda.din_dict(s) for s in d['solutii']],
+                       d['seed'],d.get('calibrare',False),d.get('repetata_din'))
         return cls(Context(**d['context']), [Solutie(**{**s, 'cfg':arm.normalizeaza(s['cfg'])}) for s in d['solutii']],
                    d['seed'], d.get('calibrare', False), d.get('repetata_din'))
 
 
 def tipare(s, p=None, ctx=None):
+    if hasattr(s,'zone'):
+        out=set(k for value,parts in zip(s.reazeme,ctx.reazeme) for c in parts for k in tipare(value,p,c))
+        out.update(k for value,c in zip(s.campuri,ctx.campuri) for k in tipare(value,p,c))
+        for limit in (3,4):
+            if s.familii>limit: out.add(f'max_familii_{limit}')
+        return sorted(out)
     out = []
     if any(arm.este_mixt(r) for r in s.cfg[1:]): out.append('mix_doar_rand1')
     if any(arm.este_mixt(r) for r in s.cfg): out.append('fara_mix')
