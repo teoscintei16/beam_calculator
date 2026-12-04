@@ -428,8 +428,10 @@ def _momente_efective(intrari: dict, sens: str) -> list[tuple[str, float]]:
 
 
 def membru(x: GrindaProiect, j: int, sens: str, gr: str, tip_: str, lim: float, cap_act: dict, cap_max: dict,
-           reducere_max: float, dz: int = 0, eticheta: str = "") -> Membru:
-    """Membrul (grinda x, deschiderea j, sensul) al unei analize de tipul `tip_` (verticală / plan)."""
+           reducere_max: float, dz: int = 0, eticheta: str = "", rearmata: bool = False) -> Membru:
+    """Membrul (grinda x, deschiderea j, sensul) al unei analize de tipul `tip_` (verticală / plan). `rearmata`: grinda
+    se re-armează după transfer cu motorul de propunere (ținta din ordinea automată), deci capacitatea ei maximă e
+    doar cea a profilelor, nu și a armăturii puse (pe care calculul o poate da puțin mai mare)."""
     intr = x.deschideri[j].intrari
     mom = _momente(intr, sens)
     mef = _momente_efective(intr, sens)
@@ -437,7 +439,8 @@ def membru(x: GrindaProiect, j: int, sens: str, gr: str, tip_: str, lim: float, 
     alte = factor(intr, sens, fara_tip=tip_)
     k_comb = (1 - reducere_max) / max(1 - _delta_camp(intr, sens), 1e-6)
     # armarea pusă (ex. din alt profil sau manuală) poate depăși maximul căutat: rezerva e cea mai mare
-    return Membru(x, dz, sum(M for _, M in mom), factor(intr, sens, fara_grup=gr), act, max(act, _cap(mef, cap_max)),
+    maxim = _cap(mef, cap_max) if rearmata else max(act, _cap(mef, cap_max))
+    return Membru(x, dz, sum(M for _, M in mom), factor(intr, sens, fara_grup=gr), act, maxim,
                   min(max(lim, 0.0), LIMITA_MAXIMA), calculata=bool(cap_act), j=j, sens=sens, baza=alte,
                   k_comb=k_comb, eticheta=eticheta)
 
@@ -495,7 +498,8 @@ def analizeaza(pr: Proiect, g: GrindaProiect, reguli=None, setari: Setari | None
             lista = []
             for x, dz in membri:
                 lim = min(s.limita, s.limita_cuplare) if de_cuplare(x, s) else s.limita
-                lista.append(membru(x, j, sens, gr, TIP, lim, cap_act[x.id][j], cap_max[x.id][j], s.reducere_max, dz))
+                lista.append(membru(x, j, sens, gr, TIP, lim, cap_act[x.id][j], cap_max[x.id][j], s.reducere_max, dz,
+                                    rearmata=partial and x is g))
             sensuri.append(_echilibreaza(j, sens, lista, g, s, partial))
     return AnalizaVerticala(g, s, sensuri, list(dict.fromkeys(avert)), [(x.etaj, dz) for x, dz in membri])
 

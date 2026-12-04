@@ -183,3 +183,16 @@ def test_cli_plan_si_rezolva(tmp_path, capsys, M_max):
     pr2 = Proiect.incarca(cale)
     g = next(x for x in pr2.grinzi if x.titlu == "B1" and x.etaj == "E3")
     assert rp.are_transferuri(pr2, g) and rv.are_transferuri(pr2, g)
+
+
+def test_tinta_rearmata_foloseste_doar_capacitatea_profilelor():
+    """În ordinea automată ținta se re-armează cu profilele: armătura pusă (cu MRd de calcul mai mare decât maximul
+    profilelor) nu trebuie să-i micșoreze cedarea (regresie B77 + B126, E4–E6)."""
+    from tests.test_redistribuire_verticala import _grinda
+    g = _grinda("E3", 100.0)
+    cap_max = rv.capacitate_maxima(g)[0]
+    mare = {k: v * 1.05 for k, v in cap_max.items()}  # armătura pusă: MRd peste maximul profilelor
+    m_pus = rv.membru(g, 0, "J", "x", "plan", 0.05, mare, cap_max, 0.2)
+    m_rearmat = rv.membru(g, 0, "J", "x", "plan", 0.05, mare, cap_max, 0.2, rearmata=True)
+    assert m_rearmat.cap_max == pytest.approx(m_pus.cap_max / 1.05)
+    assert m_rearmat.cap_max < m_pus.cap_max

@@ -157,6 +157,11 @@ def _atribuiri(perechi: list[str]) -> list[tuple[str, str]]:
 def _qt_aplicatie():
     """O QApplication fără fereastră (schițe, PDF). QtWebEngine trebuie importat înaintea ei."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if os.environ["QT_QPA_PLATFORM"] == "offscreen" and "QT_QPA_FONTDIR" not in os.environ:
+        # platforma „offscreen” nu vede fonturile sistemului: fără ele schițele PNG ies fără text
+        fonturi = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" if os.name == "nt" else None
+        if fonturi is not None and fonturi.is_dir():
+            os.environ["QT_QPA_FONTDIR"] = str(fonturi)
     try:
         import PySide6.QtWebEngineWidgets  # noqa: F401
     except ImportError:

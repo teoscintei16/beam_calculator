@@ -154,7 +154,7 @@ def analizeaza(pr: Proiect, g: GrindaProiect, reguli=None, setari: Setari | None
         for sens in rv.SENSURI:
             gr = grup(g, j, sens)
             lista = [rv.membru(g, j, sens, gr, TIP, s.limita, cap_act[g.id][j], cap_max[g.id][j], s.reducere_max,
-                               eticheta=f"{g.titlu} D{j + 1}")]
+                               eticheta=f"{g.titlu} D{j + 1}", rearmata=partial)]
             for x, semn in par:
                 sx = sens if semn > 0 else OPUS[sens]
                 for jx in range(len(x.deschideri)):
