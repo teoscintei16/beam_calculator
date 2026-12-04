@@ -316,7 +316,8 @@ def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale:
             if red:
                 ce = (f"cedează ΔM = {red['deficit']:.1f} kNm către {red['cu']}" if red["rol"] == "cedeaza"
                       else f"preia ΔM = {red['deficit']:.1f} kNm de la {red['cu']}")
-                D.text(f"redistribuire pe reazemul comun: {ce}", x, y - 130, "redistribuire", TEXT_MIC * 0.85,
+                loc = "între reazeme (ales)" if red.get("manual") else "pe reazemul comun"
+                D.text(f"redistribuire {loc}: {ce}", x, y - 130, "redistribuire", TEXT_MIC * 0.85,
                        ancora)
 
     # cote

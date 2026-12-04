@@ -96,17 +96,30 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
 - **Click dreapta** pe un tab de deschidere, pe schiță, pe rândul din tabelul Ansamblu sau pe o grindă / deschidere
   din lista proiectului: exportă schița sau raportul, pentru toată grinda sau doar pentru deschidere.
 - **Schiță interactivă** – tab lângă schiță / rezultate / raport, pe o deschidere și pe toată grinda (Ansamblu).
-  E aceeași schiță a armării (schița clasică rămâne neschimbată), pe care se lucrează direct:
-  - **click pe o armătură** (eticheta sau barele) → o modifici pe loc („3Ø20 / 2Ø16”, butoane ± bară / ± Ø, Enter);
-    pe un reazem comun se schimbă ambele fețe;
-  - **click pe etrieri / barele înclinate** → „Ø8/150 (2 ram.)”, „2Ø16”, pasul maxim din DC, **Propune** (motorul);
+  E aceeași schiță a armării (schița clasică rămâne neschimbată), pe care se lucrează direct. Țintele sunt **doar
+  textele** (armătura, M_Rd / M_Ed, etrierii, barele înclinate) și săgețile, nu barele desenate:
+  - **click pe o armătură** → editorul ei: rândurile (cel mult 2, **+ rând** / **− rând**) și grupele de pe rând
+    (combinații, **+ grupă**, cel mult 3: n × Ø), sau textul scris direct („2Ø25 + 2Ø20 / 2Ø20”); pe un reazem comun
+    se schimbă ambele fețe;
+  - **click pe etrieri / barele înclinate** (în Ansamblu, eticheta „etrieri …” sub fiecare câmp) → rândurile de etrieri
+    (Ø, pas, ramuri; **+ rând de etrieri**), barele înclinate (n × Ø, 0 = fără), pasul maxim din DC, **Propune** (motorul);
   - **click pe M_Rd / M_Ed** → valorile secțiunii; pe un reazem și δ reazem → câmp (cu δ necesar și limita);
-  - **trage o săgeată** din M_Rd / M_Ed (sau armătura) unui reazem spre câmpul deschiderii → δ reazem → câmp; în
-    vederea **Etaje și plan** (aceeași grindă pe ±2 etaje și grinzile paralele de pe etaj, una sub alta) spre reazemul
-    altei grinzi → transferul momentului din seism (de unde → unde; cât, în dialog, cu limitele din reguli);
-  - săgețile existente se desenează (δ, transferuri, „seism × k” lângă reazeme); click dreapta pe o săgeată → anulare;
-  - după fiecare modificare deschiderile atinse se recalculează imediat cu calculul clasic și schița se redesenează;
-    verificările complete rămân în „Rezultate” și în raport.
+  - modificările se aplică **pe loc, fără Enter** (la ~0.25 s după ultima schimbare): deschiderile atinse se
+    recalculează cu calculul clasic, schița și valorile din fereastra mică se actualizează, fereastra rămâne deschisă;
+  - **trage o săgeată** din M_Rd / M_Ed (sau armătura) unui reazem:
+    - spre câmpul deschiderii → δ reazem → câmp;
+    - spre **alt reazem al grinzii** → reazemul cedează deficitul (ΔM) reazemului cu surplus, ca pe reazemul comun
+      (prag MRd / MEd ≥ 0.9, surplus suficient); fețele aceluiași reazem interior se redistribuie automat;
+    - în vederea **Pe verticală** (aceeași grindă – în tabul unei deschideri doar acea deschidere – pe ±2 etaje) sau
+      **În plan** (grinda și grinzile paralele de pe etaj) spre reazemul altei grinzi → transferul momentului din seism
+      (de unde → unde; cât, în dialog, cu limitele din reguli);
+  - săgețile existente se desenează (δ, reazem → reazem cu ΔM, transferuri, „seism × k” lângă reazeme); click sau
+    click dreapta pe o săgeată → anulare;
+  - verificările complete rămân în „Rezultate” și în raport.
+- **Propune și calculează tot** (bara de sus, *Grindă*, Ctrl+Shift+R): propunerea de armare pentru toate grinzile
+  proiectului (regulile proiectului); unde nu ajunge, redistribuirile automate (se aplică doar dacă ajung); apoi
+  calculul tuturor grinzilor și un rezumat pe grinzi (✔ / ✘ și ce s-a folosit). Cere confirmare: armarea introdusă
+  se înlocuiește.
 
 ## Propunerea de armare și raportul
 
@@ -160,6 +173,7 @@ Aceleași operații, fără interfață: [cli.md](cli.md) (`propune`, `raport`, 
 | F5 / Shift+F5 | calculează deschiderea afișată (sau toată grinda, din Ansamblu) / toate grinzile |
 | Ctrl+E | exportă schița |
 | Ctrl+R | propune armarea grinzii curente |
+| Ctrl+Shift+R | propune armarea și calculează toate grinzile |
 | Ctrl+P / Ctrl+Shift+P | raportul de calcul: grinda curentă / tot proiectul |
 | Ctrl+W | închide tabul grinzii |
 | Ctrl+T | comută tema |
@@ -199,7 +213,7 @@ atinge proiectele salvate.
 | `dialog_raport.py` | raportul de calcul (QtWebEngine), exportul PDF / HTML |
 | `tema.py` | temele deschisă / închisă (paletă, foaie de stil, culorile desenelor) |
 | `widgeturi.py` | câmpuri comune, marcajul ETABS, filtrul rotiței (`blocheaza_rotita`) |
-| `schita_interactiva.py` | tabul „Schiță interactivă” (schița armării editabilă: click, săgeți de redistribuire, etaje și plan) |
+| `schita_interactiva.py` | tabul „Schiță interactivă” (schița armării editabilă pe loc: armătură pe rânduri / grupe, etrieri, săgeți δ, reazem → reazem, pe verticală și în plan) |
 | `vedere_raport.py` | tabul „Raport” (raportul grinzii / deschiderii, export PDF / HTML) |
 | `dialog_text.py` | dialogul cu text și acțiuni (redistribuirea în plan, ordinea automată) |
 

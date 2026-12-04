@@ -96,6 +96,11 @@ sub prag), pe fiecare zonă în parte (cu simetria forțată, reazemele-oglindă
 calculul din tabul grinzii, CLI-ul (`calcul`, `raport`) și raportul; pe schiță și în raport apare cu galben,
 „0.95 → 1.00 ⇄” / „1.35 → 1.30 ⇄”, cu o săgeată de la fața care preia la cea care cedează și ΔM deasupra.
 
+**Între reazeme oarecare ale grinzii, ales** (săgeata trasă în „Schiță interactivă”; `intrari["redistribuire_reazeme"]`
+= [{"fata": "st" / "dr", "spre": [deschiderea, fața]}] pe deschiderea care cedează): aceeași regulă (prag
+`raport_minim_redistribuire`, surplusul feței care preia, din care se scade ce a preluat deja), indiferent de opțiunea
+reazemului comun; o față cedează spre un singur reazem. Fără deficit, săgeata rămâne dar nu transferă nimic.
+
 ### Criteriile grinzilor continue (ordinea implicită, decizie 04.12.2026)
 
 Întâi **aceeași armare de bază (rândul 1)** pe toată grinda (`familii_rand1`, apoi `tranzitii_rand1` – schimbările

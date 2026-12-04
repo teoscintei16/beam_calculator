@@ -365,9 +365,10 @@ def _redistribuire_grinda(g: GrindaProiect, transferuri: list) -> str:
     if not transferuri:
         return ""
     fata = {"st": "stânga", "dr": "dreapta"}
-    h = ["<h3>Redistribuirea momentelor pe reazemele comune</h3>",
-         "<p>Pe un reazem interior cu armătura de sus comună, fața cu M<sub>Rd</sub>/M<sub>Ed</sub> &lt; 1 cedează "
-         "deficitul feței vecine, dacă: M<sub>Rd,c</sub>/M<sub>Ed,c</sub> ≥ prag și "
+    h = ["<h3>Redistribuirea momentelor între reazeme</h3>",
+         "<p>Pe un reazem interior cu armătura de sus comună – sau între două reazeme ale grinzii alese în schița "
+         "interactivă („ales”) – fața cu M<sub>Rd</sub>/M<sub>Ed</sub> &lt; 1 cedează deficitul feței care preia, "
+         "dacă: M<sub>Rd,c</sub>/M<sub>Ed,c</sub> ≥ prag și "
          "ΔM = M<sub>Ed,c</sub> − M<sub>Rd,c</sub> ≤ M<sub>Rd,p</sub> − M<sub>Ed,p</sub>. După redistribuire fața "
          "care cedează ajunge la 1.00, iar suprarezistența finală a reazemului e "
          "(M<sub>Rd,p</sub> − ΔM)/M<sub>Ed,p</sub>. Momentele din câmp, ρ<sub>min</sub> și etrierii se verifică "
@@ -379,8 +380,8 @@ def _redistribuire_grinda(g: GrindaProiect, transferuri: list) -> str:
     for t in transferuri:
         (ic, fc), (ip, fp) = t.cedeaza, t.preia
         stare = ('<span class="redistr">⇄ acoperit</span>' if t.ok else f'<span class="nu">✘ {_e(t.motiv)}</span>')
-        h.append(f"<tr class='{'redistr' if t.ok else ''}'><td class='t'>{red.eticheta(g, t.reazem - 1)}–"
-                 f"{red.eticheta(g, t.reazem)}</td><td class='t'>{red.eticheta(g, ic)} {fata[fc]}</td>"
+        h.append(f"<tr class='{'redistr' if t.ok else ''}'><td class='t'>{_e(red.nume_reazem(g, t))}</td>"
+                 f"<td class='t'>{red.eticheta(g, ic)} {fata[fc]}</td>"
                  f"<td>{t.M_Ed_c:.1f}</td><td>{t.M_Rd_c:.1f}</td><td>{fmt_raport(t.raport_cedeaza)}</td>"
                  f"<td class='t'>{red.eticheta(g, ip)} {fata[fp]}</td><td>{t.M_Ed_p:.1f}</td><td>{t.M_Rd_p:.1f}</td>"
                  f"<td>{fmt_raport(t.raport_preia)}</td><td>{t.deficit:.1f}</td>"
@@ -435,8 +436,8 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
             rezultate.append((i, calculeaza(date_grinda(d.intrari, m, d.eticheta, d.lumina())), []))
         except DateInvalide as e:
             rezultate.append((i, None, list(e.erori)))
-    transferuri = (red.analizeaza(g, [red.momente_calcul(r) for _, r, _ in rezultate], prag_redistribuire)
-                   if redistribuire else [])
+    transferuri = red.analizeaza(g, [red.momente_calcul(r) for _, r, _ in rezultate], prag_redistribuire,
+                                 comun=redistribuire)
     acoperit = {t.cedeaza: t for t in transferuri if t.ok}
     preluat = {t.preia: t for t in transferuri if t.ok}
 

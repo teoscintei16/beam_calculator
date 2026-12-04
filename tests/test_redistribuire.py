@@ -105,7 +105,7 @@ def test_cli_si_raportul_arata_redistribuirea():
     assert out[1]["sectiuni"]["st"]["redistribuire"]["ok"]
     assert any("cedează ΔM" in m for m in out[1]["mesaje"]) and any("cedează ΔM" in m for m in out[0]["mesaje"])
     html = raport_grinda(g)
-    assert "Redistribuirea momentelor pe reazemele comune" in html and "⇄ acoperit" in html
+    assert "Redistribuirea momentelor între reazeme" in html and "⇄ acoperit" in html
     assert "→ 1.00 ⇄" in html
     assert "Redistribuirea momentelor" not in raport_grinda(g, redistribuire=False)
     out = calculeaza_grinda(g, redistribuire=False)
@@ -163,3 +163,24 @@ def test_etichetele_schitei_nu_se_suprapun_pe_deschideri_scurte():
     for i, a in enumerate(sus):
         for b in sus[i + 1:]:
             assert not a.intersects(b), (a, b)
+
+
+def test_redistribuirea_aleasa_intre_reazeme_oarecare():
+    """Săgeata reazem → reazem (schița interactivă): deficitul feței care cedează trece la o față oarecare a grinzii
+    care are surplus; pragul rămâne, iar fețele aceluiași reazem comun nu se aleg (redistribuirea lor e automată)."""
+    from beam_calculator.proiect import GrindaProiect, deschideri_manuale
+    g = GrindaProiect("G", deschideri=deschideri_manuale(3))
+    g.armare_continua = False
+    momente = [{"st": (100.0, 95.0), "jos": (50.0, 80.0), "dr": (100.0, 130.0)},
+               {"st": (100.0, 130.0), "jos": (50.0, 80.0), "dr": (100.0, 100.0)},
+               {"st": (100.0, 100.0), "jos": (50.0, 80.0), "dr": (100.0, 102.0)}]
+    assert red.analizeaza(g, momente) == []
+    red.seteaza_manual(g, (0, "st"), (2, "dr"))  # deficit 5, surplus 2: nu ajunge
+    t, = red.analizeaza(g, momente)
+    assert t.manual and not t.ok and "nu acoperă" in t.motiv
+    red.seteaza_manual(g, (0, "st"), (1, "st"))  # înlocuiește săgeata aceleiași fețe; surplus 30
+    t, = red.analizeaza(g, momente)
+    assert t.manual and t.ok and t.preia == (1, "st") and t.deficit == pytest.approx(5.0)
+    assert "aleasă între reazeme" in red.text(g, t) and "(ales)" in red.nume_reazem(g, t)
+    assert red.fete_comune(g, (0, "dr"), (1, "st")) and not red.fete_comune(g, (0, "st"), (1, "st"))
+    assert red.sterge_manual(g, (0, "st")) and red.manuale(g) == []

@@ -72,6 +72,8 @@ def intrari_implicite() -> dict:
         "redistribuire_verticala": None,
         # redistribuirea reazem → câmp (vezi beam_calculator.redistribuire_camp): {"I": δ, "J": δ, …}; None = fără
         "redistribuire_camp": None,
+        # redistribuirea aleasă între două reazeme ale grinzii (vezi beam_calculator.redistribuire); None = fără
+        "redistribuire_reazeme": None,
         "surse": {},  # câmpurile citite din ETABS: cheie → sursa (ex. "b", "L", "I.M_max", "dc")
     }
 
