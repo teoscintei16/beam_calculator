@@ -54,6 +54,15 @@ Fără ETABS: **Grindă → Grindă nouă, introdusă manual…** (Ctrl+M) – t
   etichetelor „st” / „dr” și sub „jos”; în ansamblu, deasupra fiecărui reazem și sub fiecare câmp. Pe un reazem
   comun a două deschideri apar ambele valori, „D1: 1.05 ✔ | D2: 0.98 ✘” (stânga | dreapta), pe reazemele separate
   fiecare lângă armătura ei. O deschidere necalculată sau modificată după calcul nu are raport;
+- **redistribuirea pe reazemul comun** (galben): fața cu raport sub 1 (dar ≥ pragul din reguli, 0.9) acoperită de
+  fața vecină apare „D2: 0.95 → 1.00 ⇄”, vecina „D1: 1.35 → 1.30 ⇄”, cu o săgeată de la fața care preia la cea care
+  cedează și „ΔM = … kNm” deasupra; legenda o explică. În elevația deschiderii apare rândul „redistribuire pe
+  reazemul comun: cedează / preia ΔM”, în panoul de rezultate starea galbenă „✔ Verificările sunt îndeplinite cu
+  redistribuirea momentului pe reazemul comun”, iar în tabelul ansamblului „0.95 → 1.00 ⇄”. Se recalculează la
+  fiecare calcul sau modificare a unei deschideri vecine; se dezactivează din reguli („Redistribuire între fețele
+  unui reazem comun”);
+- etichetele de deasupra grinzii (armare, rapoarte, săgeți, numele deschiderilor) urcă până nu se mai suprapun,
+  deci rămân lizibile și pe deschiderile scurte;
 - rapoartele se rotunjesc **în jos** peste tot (schiță, tabel, raport, CLI): 0.998 apare 0.99, nu „1.00 ✘”;
 - cote: lumina desenată $L_0$ și $L$ ax la ax;
 - **Exportă schița…** (Ctrl+E): PDF (A3 landscape, 300 dpi), PNG sau SVG, pe fundal alb indiferent de temă. Exportă ansamblul sau deschiderea afișată.

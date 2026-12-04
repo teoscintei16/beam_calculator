@@ -44,11 +44,31 @@ def _tabel(antet: list[str], randuri: list[list[str]]) -> str:
     return f"<table cellspacing='0'><tr>{cap}</tr>{corp}</table>"
 
 
-def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
+def _redistribuire(red: dict | None) -> str:
+    """Celula de stare pentru o față cu redistribuire pe reazemul comun."""
+    if not red:
+        return ""
+    c = _c()
+    if not red.get("ok"):
+        return f" <span style='color:{c['eroare']}'>(fără redistribuire: {escape(red.get('motiv', ''))})</span>"
+    if red["rol"] == "cedeaza":
+        return (f" <b style='color:{c['redistribuire']}'>⇄ redistribuit către {red['cu']}: ΔM = {red['deficit']:.1f} kNm"
+                f" → 1.00</b>")
+    return (f" <b style='color:{c['redistribuire']}'>⇄ preia ΔM = {red['deficit']:.1f} kNm de la {red['cu']} → "
+            f"{fmt_raport(red['raport_final'])}</b>")
+
+
+def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict | None = None) -> str:
+    """`rez` – rezumatul deschiderii cu marcajele redistribuirii pe reazemele comune (vezi `redistribuire.aplica`)."""
     f, cup = r.forte_taietoare, r.cuplare
     c = _c()
+    sec_rez = (rez or {}).get("sectiuni") or {}
+    red = {k: s.get("redistribuire") for k, s in sec_rez.items() if s.get("redistribuire")}
     if r.ok:
         banner = f"<p style='font-size:13pt; color:{c['ok']}'><b>✔ Toate verificările sunt îndeplinite</b></p>"
+    elif rez and rez.get("ok"):
+        banner = (f"<p style='font-size:13pt; color:{c['redistribuire']}'><b>✔ Verificările sunt îndeplinite cu "
+                  "redistribuirea momentului pe reazemul comun</b></p>")
     else:
         banner = f"<p style='font-size:13pt; color:{c['eroare']}'><b>✘ Există verificări neîndeplinite</b></p>"
     if cup.activa:
@@ -67,7 +87,10 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
         [
             [NUME_SECTIUNI[k], f"{s.M_Ed:.2f}", f"{s.d:.1f}", f"{s.As:.0f}", f"{s.As_nec:.0f}", f"{s.x:.1f}",
              f"{s.M_Rd:.2f}", fmt_raport(s.raport_M, 3), f"{s.rho * 100:.3f}",
-             _stare(s.ok_moment, text_nu="M_Rd < M_Ed") + ("" if s.ok_rho_min else " " + _stare(False, text_nu="ρ < ρ_min"))]
+             (f"<b style='color:{c['redistribuire']}'>M_Rd &lt; M_Ed</b>"
+              if not s.ok_moment and (red.get(k) or {}).get("ok") else _stare(s.ok_moment, text_nu="M_Rd < M_Ed"))
+             + _redistribuire(red.get(k))
+             + ("" if s.ok_rho_min else " " + _stare(False, text_nu="ρ < ρ_min"))]
             for k, s in r.sectiuni.items()
         ],
     )
@@ -141,9 +164,9 @@ class PanouRezultate(QTextBrowser):
         text = ("Datele s-au modificat după ultimul calcul." if vechi else "Completează datele și apasă")
         self.setHtml(f"{stil()}<p style='color:{_c()['estompat']}'>{text} <b>Calculează</b> (F5).</p>")
 
-    def afiseaza(self, r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> None:
-        self._ultimul = ("rez", (r, list(avertizari_etabs)))
-        self.setHtml(html_rezultat(r, avertizari_etabs))
+    def afiseaza(self, r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict | None = None) -> None:
+        self._ultimul = ("rez", (r, list(avertizari_etabs), rez))
+        self.setHtml(html_rezultat(r, avertizari_etabs, rez))
 
     def afiseaza_erori(self, erori: list[str]) -> None:
         self._ultimul = ("err", list(erori))

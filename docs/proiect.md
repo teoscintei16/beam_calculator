@@ -36,7 +36,9 @@ Proiect
       ├─ reazem_st, reazem_dr: {tip, zona, dincolo} [m] (pentru desen)
       ├─ s0                        abscisa deschiderii pe lanț [m] (pentru ansamblu)
       ├─ etabs                     ce s-a citit din ETABS: stații, rânduri, avertizări
-      └─ rezultat                  rezumatul ultimului calcul (ok, rapoarte, V_Rd,s, mesaje) sau null
+      └─ rezultat                  rezumatul ultimului calcul (ok, rapoarte, V_Rd,s, mesaje) sau null;
+                                   sectiuni.st/dr.redistribuire = {rol, cu, deficit, ok, raport_final, motiv}
+                                   pe un reazem comun cu redistribuire (ok-ul deschiderii o include)
 ```
 
 ## Reguli

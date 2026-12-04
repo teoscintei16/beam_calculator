@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..calcul import RezultatGrinda, calculeaza
 from ..date_intrare import DateInvalide
+from .. import redistribuire as red
 from ..proiect import GrindaProiect, abateri_reguli, date_grinda, rezumat
 from .armare_schita import VedereDesen, exporta, scena_ansamblu, scena_deschidere
 from ..formatare import raport as fmt_raport
@@ -78,6 +79,9 @@ class TabGrinda(QWidget):
         super().__init__(parent)
         self.g = g
         self.rezultate: dict[int, RezultatGrinda] = {}  # index deschidere → ultimul calcul (în memorie)
+        # (pragul, activă) pentru redistribuirea pe reazemele comune; fereastra o leagă de regulile de armare
+        self.reguli_redistribuire = lambda: (red.PRAG_IMPLICIT, True)
+        self.transferuri: list[red.Transfer] = []
         self._redesenare = QTimer(self)
         self._redesenare.setSingleShot(True)
         self._redesenare.setInterval(250)
@@ -183,6 +187,7 @@ class TabGrinda(QWidget):
             d.rezultat = None
             self.rezultate.pop(i, None)
             self.deschideri[i].rezultate.goleste(vechi=True)
+            self.aplica_redistribuirea()  # vecina pierde redistribuirea cu deschiderea invalidată
             self._actualizeaza_taburi()
         self._redesenare.start()
         self.modificat.emit()
@@ -223,12 +228,26 @@ class TabGrinda(QWidget):
             return None
         self.rezultate[i] = r
         d.rezultat = rezumat(r)
-        t.rezultate.afiseaza(r, (d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari]
-                             + abateri_reguli(d.intrari))
         if arata:
             t.dreapta.setCurrentWidget(t.rezultate)
-        self._dupa_calcul()
-        return r.ok
+        self._dupa_calcul()  # redistribuirea pe reazemele comune poate schimba starea deschiderii și a vecinelor
+        return bool(d.rezultat.get("ok"))
+
+    def _avertizari(self, i: int) -> list[str]:
+        d = self.g.deschideri[i]
+        return ((d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari]
+                + abateri_reguli(d.intrari))
+
+    def aplica_redistribuirea(self) -> None:
+        """Marchează redistribuirea pe reazemele comune în rezultate și reafișează panourile calculate."""
+        try:
+            prag, activ = self.reguli_redistribuire()
+        except Exception:  # regulile proiectului nu se pot citi: pragul implicit
+            prag, activ = red.PRAG_IMPLICIT, True
+        self.transferuri = red.aplica(self.g, prag, activ)
+        for i, r in self.rezultate.items():
+            if i < len(self.deschideri):
+                self.deschideri[i].rezultate.afiseaza(r, self._avertizari(i), self.g.deschideri[i].rezultat)
 
     def calculeaza_toate(self) -> None:
         for i in range(len(self.deschideri)):
@@ -244,6 +263,7 @@ class TabGrinda(QWidget):
             self.calculeaza_deschiderea(i)
 
     def _dupa_calcul(self) -> None:
+        self.aplica_redistribuirea()
         self._actualizeaza_taburi()
         self.actualizeaza_desene()
         self.stare_schimbata.emit()
@@ -283,6 +303,9 @@ class TabGrinda(QWidget):
 
             def raport(k):
                 v = sec.get(k, {}).get("raport")
+                red = (sec.get(k) or {}).get("redistribuire") or {}
+                if v is not None and red.get("ok"):
+                    return f"{fmt_raport(v)} → {fmt_raport(red['raport_final'])} ⇄"
                 return "—" if v is None and not sec else ("∞" if v is None else fmt_raport(v))
 
             v = "—"

@@ -46,6 +46,9 @@ td.t, th.t { text-align: left; }
 .ok { color: #15803d; font-weight: 600; }
 .nu { color: #b91c1c; font-weight: 600; }
 .atentie { color: #b45309; font-weight: 600; }
+.redistr { color: #a16207; font-weight: 600; }
+td.redistr, tr.redistr td { background: #fefce8; }
+.mesaj.redistr { background: #fefce8; border-left-color: #ca8a04; font-weight: normal; color: inherit; }
 .nota { color: #6b7280; font-size: 9pt; margin: 2px 0 6px 14px; }
 .deschidere { page-break-before: always; }
 .grinda { page-break-before: always; }
@@ -300,6 +303,37 @@ def _ok(v: bool) -> str:
     return '<span class="ok">✔ OK</span>' if v else '<span class="nu">✘ NU</span>'
 
 
+def _redistribuire_grinda(g: GrindaProiect, transferuri: list) -> str:
+    """Secțiunea redistribuirii pe reazemele comune: condițiile și bilanțul fiecărui reazem."""
+    from .. import redistribuire as red
+    if not transferuri:
+        return ""
+    fata = {"st": "stânga", "dr": "dreapta"}
+    h = ["<h3>Redistribuirea momentelor pe reazemele comune</h3>",
+         "<p>Pe un reazem interior cu armătura de sus comună, fața cu M<sub>Rd</sub>/M<sub>Ed</sub> &lt; 1 cedează "
+         "deficitul feței vecine, dacă: M<sub>Rd,c</sub>/M<sub>Ed,c</sub> ≥ prag și "
+         "ΔM = M<sub>Ed,c</sub> − M<sub>Rd,c</sub> ≤ M<sub>Rd,p</sub> − M<sub>Ed,p</sub>. După redistribuire fața "
+         "care cedează ajunge la 1.00, iar suprarezistența finală a reazemului e "
+         "(M<sub>Rd,p</sub> − ΔM)/M<sub>Ed,p</sub>. Momentele din câmp, ρ<sub>min</sub> și etrierii se verifică "
+         "neschimbat pe fiecare față.</p>",
+         "<table><tr><th class='t'>Reazemul</th><th class='t'>Cedează</th><th>M<sub>Ed,c</sub></th>"
+         "<th>M<sub>Rd,c</sub></th><th>M<sub>Rd</sub>/M<sub>Ed</sub></th><th class='t'>Preia</th>"
+         "<th>M<sub>Ed,p</sub></th><th>M<sub>Rd,p</sub></th><th>M<sub>Rd</sub>/M<sub>Ed</sub></th><th>ΔM</th>"
+         "<th>final</th><th class='t'>Stare</th></tr>"]
+    for t in transferuri:
+        (ic, fc), (ip, fp) = t.cedeaza, t.preia
+        stare = ('<span class="redistr">⇄ acoperit</span>' if t.ok else f'<span class="nu">✘ {_e(t.motiv)}</span>')
+        h.append(f"<tr class='{'redistr' if t.ok else ''}'><td class='t'>{red.eticheta(g, t.reazem - 1)}–"
+                 f"{red.eticheta(g, t.reazem)}</td><td class='t'>{red.eticheta(g, ic)} {fata[fc]}</td>"
+                 f"<td>{t.M_Ed_c:.1f}</td><td>{t.M_Rd_c:.1f}</td><td>{fmt_raport(t.raport_cedeaza)}</td>"
+                 f"<td class='t'>{red.eticheta(g, ip)} {fata[fp]}</td><td>{t.M_Ed_p:.1f}</td><td>{t.M_Rd_p:.1f}</td>"
+                 f"<td>{fmt_raport(t.raport_preia)}</td><td>{t.deficit:.1f}</td>"
+                 f"<td>{'1.00 / ' + fmt_raport(t.raport_preia_final) if t.ok else '—'}</td><td class='t'>{stare}</td></tr>")
+    h.append(f"</table><div class='nota'>kNm; prag = {transferuri[0].prag:g} (regulile de armare ale proiectului: "
+             "„MRd / MEd minim cu redistribuire”).</div>")
+    return "".join(h)
+
+
 def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = None) -> str:
     h = [f"<h3 style='margin-top:6px'>{_e(titlu)}</h3>" if titlu else "", _date_intrare(r)]
     if schita_svg:
@@ -317,8 +351,11 @@ def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = No
 # ---------------------------------------------------------------- grinda și proiectul
 
 
-def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False) -> str:
-    """Secțiunea unei grinzi: materialele, rezumatul pe deschideri, apoi fiecare deschidere."""
+def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False,
+                  prag_redistribuire: float = 0.9, redistribuire: bool = True) -> str:
+    """Secțiunea unei grinzi: materialele, rezumatul pe deschideri (cu redistribuirea pe reazemele comune),
+    apoi fiecare deschidere."""
+    from .. import redistribuire as red
     titlu = g.titlu + (f" · etaj {g.etaj}" if g.etaj else "")
     m = g.materiale
     h = [f'<section class="grinda{" prima" if prima else ""}"><h2>Grinda {_e(titlu)}</h2>',
@@ -334,6 +371,23 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
             rezultate.append((i, calculeaza(date_grinda(d.intrari, m, d.eticheta)), []))
         except DateInvalide as e:
             rezultate.append((i, None, list(e.erori)))
+    transferuri = (red.analizeaza(g, [red.momente_calcul(r) for _, r, _ in rezultate], prag_redistribuire)
+                   if redistribuire else [])
+    acoperit = {t.cedeaza: t for t in transferuri if t.ok}
+    preluat = {t.preia: t for t in transferuri if t.ok}
+
+    def ok_final(i: int, r: RezultatGrinda) -> bool:
+        return (all((s.ok_moment or (i, k) in acoperit) and s.ok_rho_min for k, s in r.sectiuni.items())
+                and r.ok_completare and r.forte_taietoare.ok_etrieri)
+
+    def celula(i: int, k: str, r: RezultatGrinda) -> str:
+        v = fmt_raport(r.sectiuni[k].raport_M)
+        if (i, k) in acoperit:
+            return f"<td class='redistr'>{v} → 1.00 ⇄</td>"
+        if (i, k) in preluat:
+            return f"<td class='redistr'>{v} → {fmt_raport(preluat[(i, k)].raport_preia_final)} ⇄</td>"
+        return f"<td>{v}</td>"
+
     ok_r = next((r for _, r, _ in rezultate if r is not None), None)
     if ok_r is not None:
         b, o = ok_r.date.beton, ok_r.date.otel
@@ -353,14 +407,15 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
             h.append(f"<tr><td class='t'>D{d.index} · {_e(d.eticheta)}</td><td class='t' colspan='7'>date incomplete</td>"
                      f"<td class='t'>{_ok(False)}</td></tr>")
             continue
-        rap = [fmt_raport(r.sectiuni[k].raport_M)
-               for k in ("st", "jos", "dr")]
         rv = r.forte_taietoare.raport_V
         arm_t = [_e(arm.text(r.date.armare(k).configuratie())) for k in SECTIUNI]
+        stare = (_ok(True) if r.ok else '<span class="redistr">✔ cu redistribuire</span>' if ok_final(i, r)
+                 else _ok(False))
         h.append(f"<tr><td class='t'>D{d.index} · {_e(d.eticheta)}</td><td class='t'>{arm_t[0]}</td>"
-                 f"<td class='t'>{arm_t[1]}</td><td class='t'>{arm_t[2]}</td><td>{rap[0]}</td><td>{rap[1]}</td>"
-                 f"<td>{rap[2]}</td><td>{'∞' if not math.isfinite(rv) else f'{rv:.2f}'}</td><td class='t'>{_ok(r.ok)}</td></tr>")
+                 f"<td class='t'>{arm_t[1]}</td><td class='t'>{arm_t[2]}</td>{celula(i, 'st', r)}{celula(i, 'jos', r)}"
+                 f"{celula(i, 'dr', r)}<td>{fmt_raport(rv)}</td><td class='t'>{stare}</td></tr>")
     h.append("</table>")
+    h.append(_redistribuire_grinda(g, transferuri))
     for i, r, err in rezultate:
         d = g.deschideri[i]
         h.append('<div class="deschidere">')
@@ -368,6 +423,9 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
         if r is None:
             h.append("".join(f'<div class="eroare">{_e(e)}</div>' for e in err))
         else:
+            for t in transferuri:
+                if i in (t.cedeaza[0], t.preia[0]):
+                    h.append(f'<div class="mesaj{" redistr" if t.ok else ""}">{_e(red.text(g, t))}</div>')
             h.append(raport_deschidere(r, "", (schite or {}).get((g.id, i))))
         h.append("</div>")
     h.append("</section>")
@@ -409,7 +467,10 @@ def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, 
         sub.append(f"model {proiect.model_etabs}")
     if proiect.combinatie_seismica:
         sub.append(f"ENVE: {proiect.combinatie_seismica}, GS: {proiect.combinatie_gravitationala}")
-    corp = "".join(raport_grinda(g, schite, prima=(k == 0)) for k, g in enumerate(grinzi))
+    from ..redistribuire import prag_din_reguli
+    prag, activ = prag_din_reguli(proiect.reguli_armare)
+    corp = "".join(raport_grinda(g, schite, prima=(k == 0), prag_redistribuire=prag, redistribuire=activ)
+                   for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"
     return document(corp, titlu, " · ".join(sub), proiect.antet)

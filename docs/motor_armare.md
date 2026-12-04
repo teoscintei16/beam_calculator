@@ -78,6 +78,15 @@ Bilanțul se verifică în căutare imediat după ultimul reazem, deci soluțiil
 beam search. Propunerea arată cine cedează și cine preia; verificarea pe deschidere arată deficitul ca avertizare
 „acoperit prin redistribuire”.
 
+**Pe reazemul comun** (`redistribuire_reazem_comun`, implicit **da**; modulul `redistribuire.py`): când aceleași
+bare trec peste un reazem interior, fața cu MRd/MEd < 1 (dar ≥ `raport_minim_redistribuire`) cedează deficitul
+ΔM = MEd,c − MRd,c feței vecine, dacă aceasta are surplus: ΔM ≤ MRd,p − MEd,p. Fața care cedează ajunge la 1.00,
+cea care preia rămâne cu (MRd,p − ΔM)/MEd,p – suprarezistența finală. Exemplu (momente egale): 0.95 și 1.35 → 1.00
+și 1.30. În căutare, zona reazemului comun cu o față slabă are raportul ΣMRd/ΣMEd (sau raportul feței slabe, dacă e
+sub prag), pe fiecare zonă în parte (cu simetria forțată, reazemele-oglindă nu se adună). Aceeași regulă o aplică
+calculul din tabul grinzii, CLI-ul (`calcul`, `raport`) și raportul; pe schiță și în raport apare cu galben,
+„0.95 → 1.00 ⇄” / „1.35 → 1.30 ⇄”, cu o săgeată de la fața care preia la cea care cedează și ΔM deasupra.
+
 Momentul capabil: implicit metoda **„nucleu”** (cea din verificarea programului: z = d − 0.4x, cu d la centrul de
 greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. Metoda **„simplificat”**
 (Σ 0.85·As·fyd·d pe rânduri, din pseudocod) e disponibilă ca parametru.
@@ -103,6 +112,7 @@ greutate al rândurilor), deci orice propunere trece verificarea pe deschidere. 
 | se permit diametre diferite pe rând | `permite_diametre_mixte` |
 | armare comună pe reazemul interior | `reazem_comun` („grinda” = bifa din tabul grinzii, „da”, „nu”) |
 | redistribuire ≥ 0.9, doar momente negative, deficitul preluat de alte reazeme | `permite_redistribuire` (nu), `raport_minim_redistribuire` (0.9), `redistribuire_reazeme` („toate”) |
+| pe reazemul comun, fața slabă (≥ 0.9) e acoperită de fața vecină (decizie 04.12.2026) | `redistribuire_reazem_comun` (da), același prag `raport_minim_redistribuire` |
 | reazem separat la schimbarea lățimii | `reazem_separat_la_latimi_diferite` (da), `toleranta_latime` (1 mm) |
 | etrieri | grupul „Etrieri”: `propune_etrieri`, `etrieri_diametre` (8, 10, 12), `etrieri_ramuri` (2, 3, 4), `etrieri_ordine`, pașii, `etrieri_uniformi` |
 | număr maxim de familii | `max_familii` (0 = oricâte), `familii_separate_pe_tip` |

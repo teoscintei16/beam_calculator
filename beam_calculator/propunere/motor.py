@@ -89,7 +89,7 @@ def redistribuire(model: Model, stare: dict) -> list[tuple[str, float, float]] |
     for k, z in enumerate(model.zone):
         v = stare.get(model.entitate_zonei[k])
         if z.tip == "reazem" and v is not None and v.M_Ed > 0:
-            x.append((z.id, v.M_Rd - v.M_Ed, v.raport))
+            x.append((z.id, v.surplus, v.raport))
     deficit = -sum(d for _, d, _ in x if d < 0)
     surplus = sum(d for _, d, _ in x if d > 0)
     return x if deficit <= surplus + 1e-9 else None
@@ -413,7 +413,11 @@ class _Cautare:
         if not toate:
             return f"{ent.eticheta}: nicio configurație nu încape în lățimea b = {ent.b_min:g} mm"
         Mmax = max(v.M_Rd for v in toate)
-        if Mmax < ent.M_Ed * self.raport_minim(ent):
+        prag = self.raport_minim(ent)
+        if self.r.redistribuire_reazem_comun and ent.tip == "reazem" and any(
+                len({p.deschidere for p in z.parti}) > 1 for z in ent.zone):
+            prag = min(prag, self.r.raport_minim_redistribuire)
+        if Mmax < ent.M_Ed * prag:
             return f"{ent.eticheta}: MEd = {ent.M_Ed:.1f} kNm > cel mai mare MRd posibil = {Mmax:.1f} kNm"
         return f"{ent.eticheta}: nicio armare nu respectă împreună MRd/MEd ≥ 1, ρmin și MRd/MEd ≤ {self.r.raport_maxim:g}"
 
@@ -518,21 +522,36 @@ def aplica(grinda: GrindaProiect, solutie: Solutie, etrieri: bool = True) -> Non
 def verifica(grinda: GrindaProiect, solutie: Solutie, reguli: Reguli | None = None) -> list[dict]:
     """Verificarea completă a fiecărei deschideri cu nucleul de calcul, cu armarea propusă. Cu redistribuirea
     permisă, un reazem cu MRd ≥ prag · MEd apare ca avertizare (deficitul e preluat de alte reazeme)."""
+    from .. import redistribuire as _red
     prag = (reguli.raport_minim_redistribuire if reguli is not None and reguli.permite_redistribuire else None)
     g = deepcopy(grinda)
     aplica(g, solutie)
     out = []
     nume = {"jos": "câmp", "st": "reazem stânga", "dr": "reazem dreapta"}
+    calcule = []
+    for i, d in enumerate(g.deschideri):
+        try:
+            calcule.append(calculeaza(date_grinda(d.intrari, g.materiale, d.eticheta or f"D{i + 1}")))
+        except DateInvalide as ex:
+            calcule.append(ex)
+    comun = {}
+    if reguli is None or reguli.redistribuire_reazem_comun:
+        p_comun = reguli.raport_minim_redistribuire if reguli is not None else _red.PRAG_IMPLICIT
+        for t in _red.analizeaza(g, [None if isinstance(r, DateInvalide) else _red.momente_calcul(r)
+                                     for r in calcule], p_comun):
+            if t.ok:
+                comun[t.cedeaza] = _red.text(g, t)
     for i, d in enumerate(g.deschideri):
         et = d.eticheta or f"D{i + 1}"
-        try:
-            r = calculeaza(date_grinda(d.intrari, g.materiale, et))
-        except DateInvalide as ex:
-            out.append({"eticheta": et, "ok": False, "probleme": list(ex.erori), "avertizari": []})
+        r = calcule[i]
+        if isinstance(r, DateInvalide):
+            out.append({"eticheta": et, "ok": False, "probleme": list(r.erori), "avertizari": []})
             continue
         prob, av = [], []
         for k, s in r.sectiuni.items():
-            if not s.ok_moment and prag is not None and k != "jos" and s.M_Rd >= prag * s.M_Ed - 1e-6:
+            if not s.ok_moment and (i, k) in comun:
+                av.append(f"{nume[k]}: acoperit prin redistribuire pe reazemul comun – {comun[(i, k)]}")
+            elif not s.ok_moment and prag is not None and k != "jos" and s.M_Rd >= prag * s.M_Ed - 1e-6:
                 av.append(f"{nume[k]}: MRd = {s.M_Rd:.1f} < MEd = {s.M_Ed:.1f} kNm (MRd/MEd = "
                           f"{s.M_Rd / s.M_Ed:.2f}), acoperit prin redistribuire")
             elif not s.ok_moment:

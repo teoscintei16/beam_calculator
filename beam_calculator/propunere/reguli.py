@@ -187,6 +187,11 @@ class Reguli:
                                                  "continuă (contează secțiunea mai slabă), iar cea de jos e oricum "
                                                  "separată pe deschideri.")
     toleranta_latime: float = _p(1.0, "Toleranța la compararea lățimilor [mm]", "Grinzi continue", min=0, max=100)
+    redistribuire_reazem_comun: bool = _p(True, "Redistribuire între fețele unui reazem comun", "Grinzi continue",
+                                          "Pe un reazem interior cu armătura comună, fața cu MRd / MEd sub 1 (dar cel "
+                                          "puțin pragul de mai jos) cedează deficitul ΔM = MEd − MRd feței vecine, "
+                                          "dacă aceasta are surplus: ΣMRd ≥ ΣMEd pe cele două fețe. Ex.: 0.95 și 1.35 "
+                                          "→ 1.00 și ≈ 1.30. Apare galben pe schiță și în raport.")
     permite_redistribuire: bool = _p(False, "Se permite redistribuirea momentelor negative între reazeme",
                                      "Grinzi continue",
                                      "Un reazem poate rămâne cu MRd / MEd ≥ pragul de mai jos (ex. 0.9) dacă deficitul lui "
@@ -198,8 +203,9 @@ class Reguli:
                                     "„toate”: orice reazem (inclusiv de capăt) poate rămâne sub 1; „interioare”: doar "
                                     "reazemele interioare. Surplusul îl pot prelua toate reazemele grinzii.",
                                     variante=["toate", "interioare"])
-    raport_minim_redistribuire: float = _p(0.9, "MRd / MEd minim cu redistribuire", "Grinzi continue", min=0.5, max=1,
-                                           pas=0.01)
+    raport_minim_redistribuire: float = _p(0.9, "MRd / MEd minim cu redistribuire", "Grinzi continue",
+                                           "Pragul fețelor care cedează moment, pentru ambele redistribuiri (pe reazemul "
+                                           "comun și între reazeme).", min=0.5, max=1, pas=0.01)
     max_familii: int = _p(0, "Număr maxim de familii de armare (0 = oricâte)", "Grinzi continue",
                           "Familie = o configurație de armare (ex. 3Φ20 + 2Φ16) folosită în una sau mai multe zone.",
                           min=0, max=50)

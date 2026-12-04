@@ -51,7 +51,9 @@ python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [-
 ```
 
 - `calcul` verifică toate deschiderile cu armarea din proiect și afișează MEd / MRd / ρ pe secțiuni, etrierii și
-  mesajele nucleului; `--salveaza` scrie rezumatele în proiect (ca interfața).
+  mesajele nucleului; `--salveaza` scrie rezumatele în proiect (ca interfața). Redistribuirea pe reazemul comun
+  (pragul și activarea din regulile proiectului) apare ca „0.95 → 1.00 ⇄” și ca mesaj pe ambele deschideri; în JSON,
+  secțiunea are cheia `redistribuire` (`rol`, `cu`, `deficit`, `ok`, `raport_final`, `motiv`).
 - `propune` rulează motorul de propunere (docs/motor_armare.md) și arată soluția pe zone, etrierii propuși,
   verificarea fiecărei deschideri și, cu `--alternative`, alternativele. **Regulile**: `--reguli fișier` > regulile proiectului (puse din
   interfață sau cu `reguli seteaza --proiect`) > cele implicite. Regulile „implicite” ale interfeței (QSettings) nu
@@ -60,7 +62,8 @@ python -m beam_calculator raport  P.grinzi [G1 …] -o raport.pdf|raport.html [-
   (sau în `-o`).
 - `proiect antet` arată sau setează datele lucrării din antetul și cartușul raportului (lucrare, amplasament,
   beneficiar, proiectant, nr_proiect, faza, sef_proiect, proiectat, verificat, data; `cheie=` șterge).
-- `raport` recalculează grinzile alese și scrie raportul de calcul (pașii 1–14, formulele, schițele armării). PDF-ul
+- `raport` recalculează grinzile alese și scrie raportul de calcul (pașii 1–14, formulele, schițele armării; la
+  grinzile continue, secțiunea „Redistribuirea momentelor pe reazemele comune” cu bilanțul ΔM). PDF-ul
   se tipărește cu QtWebEngine fără fereastră (`QT_QPA_PLATFORM=offscreen` e pus automat); fără QtWebEngine, doar HTML.
 
 ## Regulile motorului

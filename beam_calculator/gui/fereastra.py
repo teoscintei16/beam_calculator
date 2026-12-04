@@ -433,6 +433,7 @@ class FereastraPrincipala(QMainWindow):
         if tab is None:
             g = self.proiect.grinda(id_)
             tab = TabGrinda(g)
+            tab.reguli_redistribuire = self._reguli_redistribuire
             tab.modificat.connect(self._seteaza_modificat)
             tab.stare_schimbata.connect(self._actualizeaza_arbore)
             tab.cere_recitire.connect(self.reciteste_grinda)
@@ -537,6 +538,10 @@ class FereastraPrincipala(QMainWindow):
                 self.statusBar().showMessage(f"Regulile de armare ale proiectului nu sunt valide ({e}); "
                                              "folosesc regulile implicite.")
         return self.reguli_implicite() or Reguli()
+
+    def _reguli_redistribuire(self) -> tuple[float, bool]:
+        r = self.reguli_armare()
+        return float(r.raport_minim_redistribuire), bool(r.redistribuire_reazem_comun)
 
     def antet_implicit(self) -> dict:
         try:

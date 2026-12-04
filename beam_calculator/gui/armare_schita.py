@@ -74,12 +74,23 @@ def text_armare(a) -> str:
 
 
 def raport_sectiune(rezultat: dict | None, cheie: str) -> tuple[str, str] | None:
-    """(„1.05 ✔”, culoarea) pentru M_Rd / M_Ed din ultimul calcul al secțiunii, sau None (necalculată)."""
+    """(„1.05 ✔”, culoarea) pentru M_Rd / M_Ed din ultimul calcul al secțiunii, sau None (necalculată).
+    Cu redistribuire pe reazemul comun (galben): „0.95 → 1.00 ⇄” pe fața care cedează, „1.35 → 1.28 ⇄” pe cea
+    care preia."""
     s = ((rezultat or {}).get("sectiuni") or {}).get(cheie) or {}
     if s.get("raport") is None:
         return None
+    red = s.get("redistribuire")
+    if red and red.get("ok"):
+        return f"{fmt_raport(s['raport'])} → {fmt_raport(red['raport_final'])} ⇄", "redistribuire"
     ok = bool(s.get("ok"))
     return f"{fmt_raport(s['raport'])} {'✔' if ok else '✘'}", ("ok" if ok else "eroare")
+
+
+def _redistribuire(rezultat: dict | None, cheie: str) -> dict | None:
+    s = ((rezultat or {}).get("sectiuni") or {}).get(cheie) or {}
+    red = s.get("redistribuire")
+    return red if red and red.get("ok") else None
 
 
 def text_etrieri(etrieri) -> str:
@@ -128,6 +139,26 @@ class _Desen:
         item = self.s.addPath(p, self.creion(culoare, grosime))
         item.setZValue(z)
         return item
+
+    def sageata(self, x1: float, x2: float, y: float, culoare: str, inaltime: float) -> list:
+        """Săgeată curbă de la x1 la x2 (vârful la x2), arcuită în sus cu `inaltime`."""
+        p = QPainterPath(QPointF(x1, y))
+        p.quadTo(QPointF((x1 + x2) / 2, y - 2 * inaltime), QPointF(x2, y))
+        item = self.s.addPath(p, self.creion(culoare, 9 * self.k))
+        item.setZValue(6)
+        # vârful: tangenta la capăt are direcția (x2 - xc, y - yc)
+        import math as _m
+        dx, dy = x2 - (x1 + x2) / 2, 2 * inaltime
+        L = _m.hypot(dx, dy) or 1.0
+        ux, uy = dx / L, dy / L
+        a = 70 * self.k
+        varf = QPainterPath(QPointF(x2, y))
+        for s in (+1, -1):
+            varf.moveTo(QPointF(x2, y))
+            varf.lineTo(QPointF(x2 - a * ux + s * a * 0.5 * uy, y - a * uy - s * a * 0.5 * ux))
+        v = self.s.addPath(varf, self.creion(culoare, 9 * self.k))
+        v.setZValue(6)
+        return [item, v]
 
     def cota(self, x1: float, x2: float, y: float, text: str) -> None:
         t = 60
@@ -229,6 +260,12 @@ def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale:
         r = raport_sectiune(rezultat, cheie)
         if r:
             D.text(f"M_Rd / M_Ed = {r[0]}", x, y, r[1], TEXT_MIC, ancora, True)
+            red = _redistribuire(rezultat, cheie)
+            if red:
+                ce = (f"cedează ΔM = {red['deficit']:.1f} kNm către {red['cu']}" if red["rol"] == "cedeaza"
+                      else f"preia ΔM = {red['deficit']:.1f} kNm de la {red['cu']}")
+                D.text(f"redistribuire pe reazemul comun: {ce}", x, y - 130, "redistribuire", TEXT_MIC * 0.85,
+                       ancora)
 
     # cote
     y_cota = g.h + JOS_REAZEM + 200
@@ -305,10 +342,9 @@ def _sectiune(D: _Desen, g: _G, cx: float, y0: float, S: float, titlu: str, sus,
     rand = y0 + h + 280
     D.text(f"sus: {text_armare(sus) if sus is not None else 'nedefinită'}", cx, rand, "armatura", TEXT_MIC, "centru")
     D.text(f"jos: {text_armare(jos)}", cx, rand + 140, "armatura", TEXT_MIC, "centru")
-    if rez and rez.get("raport") is not None:
-        ok = bool(rez.get("ok"))
-        D.text(f"M_Rd / M_Ed ({cheie}) = {fmt_raport(rez['raport'])}  {'✔' if ok else '✘'}", cx, rand + 300,
-               "ok" if ok else "eroare", TEXT_MIC, "centru", True)
+    r = raport_sectiune({"sectiuni": {cheie: rez}} if rez else None, cheie)
+    if r:
+        D.text(f"M_Rd / M_Ed ({cheie}) = {r[0]}", cx, rand + 300, r[1], TEXT_MIC, "centru", True)
 
 
 # ---------------------------------------------------------------- ansamblu
@@ -338,22 +374,52 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
             if cheie not in desenate:
                 desenate.add(cheie)
                 D.reazem(a, b, h_max, tip)
+    # cotele: sub reazeme, dar și sub textele câmpurilor (care cresc cu scara k)
+    y_cota = max(h_max + JOS_REAZEM + 250, h_max + 600 * k)
+    ocupate: list[tuple[float, float, float, float]] = []
+
+    def liber(*items) -> None:
+        """Urcă grupul de etichete până nu mai atinge etichetele deja așezate, apoi îi rezervă locul.
+        Pe deschiderile scurte etichetele reazemelor, săgețile redistribuirii și numele deschiderilor
+        ar cădea altfel unele peste altele."""
+        items = [t for t in items if t is not None]
+        if not items:
+            return
+        m, pas = 25 * k, 30 * k
+
+        def dreptunghi():
+            r = [t.sceneBoundingRect() for t in items]
+            return (min(x.left() for x in r), min(x.top() for x in r), max(x.right() for x in r),
+                    max(x.bottom() for x in r))
+
+        r = dreptunghi()
+        for _ in range(400):
+            if not any(r[0] - m < o[2] and o[0] < r[2] + m and r[1] - m / 2 < o[3] and o[1] < r[3] + m / 2
+                       for o in ocupate):
+                break
+            for t in items:
+                t.moveBy(0, -pas)
+            r = dreptunghi()
+        ocupate.append(r)
+
+    centre = []
     for i, (x0, x_) in enumerate(zip(xs, geo)):
         f_st, f_dr = x0 + x_.st_in, x0 + x_.L - x_.dr_in
         D.beton(f_st, f_dr, x_.h)
         _etrieri(D, x_, f_st, f_dr)
         _bare_jos(D, x_, x0)
         d = g.deschideri[i]
-        nume = f"D{d.index}" + (f" · {d.eticheta}" if d.eticheta != f"D{d.index}" else "")
-        D.text(nume, (f_st + f_dr) / 2, -SUS_REAZEM - 110 * k, "cota", TEXT, "centru", True)
+        centre.append((f_st + f_dr) / 2)
         D.text(f"jos: {text_armare(x_.arm['jos'])}", (f_st + f_dr) / 2, x_.h + 170 * k, "armatura", TEXT_MIC,
                "centru")
         r = raport_sectiune(d.rezultat, "jos")
         if r:
             D.text(f"M_Rd / M_Ed = {r[0]}", (f_st + f_dr) / 2, x_.h + 300 * k, r[1], TEXT_MIC, "centru", True)
-        D.cota(x0, x0 + x_.L, h_max + JOS_REAZEM + 250, f"{x_.L / 1000:.3f} m")
-    # barele de pe reazeme: capetele lanțului și perechile de deschideri vecine
+        D.cota(x0, x0 + x_.L, y_cota, f"{x_.L / 1000:.3f} m")
+    # barele de pe reazeme: capetele lanțului și perechile de deschideri vecine; etichetele de armare acum,
+    # rapoartele M_Rd / M_Ed după (întâi pe reazemele comune, de care țin săgețile, apoi la capete)
     n = len(geo)
+    comune, capete = [], []
     for i in range(n + 1):
         st = geo[i - 1] if i > 0 else None  # deschiderea din stânga (armătura ei „dr”)
         dr = geo[i] if i < n else None
@@ -366,39 +432,67 @@ def deseneaza_ansamblu(scena: QGraphicsScene, g: GrindaProiect, c: dict, titlu: 
                 y = st.y_sus(rand, a)
                 D.cale([(f_st - st.L0 / 3, y), (f_dr + dr.L0 / 3, y)], "armatura", max(arm.diametru_max_rand(r), 14))
             cx = (f_st + f_dr) / 2
-            D.text(text_armare(a), cx, -170 * k, "armatura", TEXT_MIC, "centru", True)
-            # reazem comun: M_Rd / M_Ed pentru fiecare deschidere (stânga | dreapta)
-            r_st = raport_sectiune(g.deschideri[i - 1].rezultat, "dr")
-            r_dr = raport_sectiune(g.deschideri[i].rezultat, "st")
-            if r_st or r_dr:
-                y = -310 * k
-                D.text("|", cx, y, "cota", TEXT_MIC, "centru")
-                if r_st:
-                    D.text(f"D{g.deschideri[i - 1].index}: {r_st[0]}", cx - 40 * k, y, r_st[1], TEXT_MIC, "dreapta", True)
-                if r_dr:
-                    D.text(f"D{g.deschideri[i].index}: {r_dr[0]}", cx + 40 * k, y, r_dr[1], TEXT_MIC, "stanga", True)
+            liber(D.text(text_armare(a), cx, -170 * k, "armatura", TEXT_MIC, "centru", True))
+            comune.append((i, cx))
             continue
         if st is not None:
             _bare_sus(D, st, "dr", f_st, st.dr_in + st.dr_out - 60, -1, st.L0 / 3)
-            D.text(text_armare(st.arm["dr"]), f_st - 40, -170 * k, "armatura", TEXT_MIC, "dreapta", True)
-            r = raport_sectiune(g.deschideri[i - 1].rezultat, "dr")
-            if r:
-                D.text(f"D{g.deschideri[i - 1].index}: {r[0]}", f_st - 40, -310 * k, r[1], TEXT_MIC, "dreapta", True)
+            liber(D.text(text_armare(st.arm["dr"]), f_st - 40, -170 * k, "armatura", TEXT_MIC, "dreapta", True))
+            capete.append((i - 1, "dr", f_st - 40, "dreapta"))
         if dr is not None:
             _bare_sus(D, dr, "st", f_dr, dr.st_in + dr.st_out - 60, +1, dr.L0 / 3)
-            D.text(text_armare(dr.arm["st"]), f_dr + 40, -170 * k, "armatura", TEXT_MIC, "stanga", True)
-            r = raport_sectiune(g.deschideri[i].rezultat, "st")
-            if r:
-                D.text(f"D{g.deschideri[i].index}: {r[0]}", f_dr + 40, -310 * k, r[1], TEXT_MIC, "stanga", True)
+            liber(D.text(text_armare(dr.arm["st"]), f_dr + 40, -170 * k, "armatura", TEXT_MIC, "stanga", True))
+            capete.append((i, "st", f_dr + 40, "stanga"))
+    y = -310 * k
+    sageti = []
+    for i, cx in comune:
+        # reazem comun: M_Rd / M_Ed pentru fiecare deschidere (stânga | dreapta)
+        r_st = raport_sectiune(g.deschideri[i - 1].rezultat, "dr")
+        r_dr = raport_sectiune(g.deschideri[i].rezultat, "st")
+        if not (r_st or r_dr):
+            continue
+        t_st = t_dr = None
+        bara = D.text("|", cx, y, "cota", TEXT_MIC, "centru")
+        if r_st:
+            t_st = D.text(f"D{g.deschideri[i - 1].index}: {r_st[0]}", cx - 40 * k, y, r_st[1], TEXT_MIC,
+                          "dreapta", True)
+        if r_dr:
+            t_dr = D.text(f"D{g.deschideri[i].index}: {r_dr[0]}", cx + 40 * k, y, r_dr[1], TEXT_MIC,
+                          "stanga", True)
+        liber(bara, t_st, t_dr)
+        red = _redistribuire(g.deschideri[i - 1].rezultat, "dr")
+        if red and t_st is not None and t_dr is not None:
+            sageti.append((red, t_st, t_dr, cx))
+    for i, cheie, x, ancora in capete:
+        r = raport_sectiune(g.deschideri[i].rezultat, cheie)
+        if r:
+            liber(D.text(f"D{g.deschideri[i].index}: {r[0]}", x, y, r[1], TEXT_MIC, ancora, True))
+    for red, t_st, t_dr, cx in sageti:
+        # săgeata: de la fața care preia la fața care cedează, cu ΔM deasupra
+        a, b = t_st.sceneBoundingRect(), t_dr.sceneBoundingRect()
+        x1, x2 = (a.center().x(), b.center().x()) if red["rol"] == "preia" else (b.center().x(), a.center().x())
+        ys = min(a.top(), b.top()) - 30 * k
+        elemente = D.sageata(x1, x2, ys, "redistribuire", 110 * k)
+        elemente.append(D.text(f"ΔM = {red['deficit']:.1f} kNm", cx, ys - 190 * k, "redistribuire",
+                               TEXT_MIC * 0.9, "centru", True))
+        liber(*elemente)
+    for d, cx in zip(g.deschideri, centre):
+        nume = f"D{d.index}" + (f" · {d.eticheta}" if d.eticheta != f"D{d.index}" else "")
+        liber(D.text(nume, cx, -SUS_REAZEM - 110 * k, "cota", TEXT, "centru", True))
     stanga = xs[0] - geo[0].st_out
+    sus = min([o[1] for o in ocupate] + [-SUS_REAZEM - 200 * k])
     if any(d.rezultat for d in g.deschideri):
-        D.text("Deasupra reazemelor și sub câmpuri: M_Rd / M_Ed din ultimul calcul, pe deschideri.",
-               stanga, -SUS_REAZEM - 250 * k, "cota", TEXT_MIC * 0.9)
+        t = D.text("Deasupra reazemelor și sub câmpuri: M_Rd / M_Ed din ultimul calcul, pe deschideri.",
+                   stanga, sus - 140 * k, "cota", TEXT_MIC * 0.9)
+        if any(_redistribuire(d.rezultat, f) for d in g.deschideri for f in ("st", "dr")):
+            D.text("  Galben ⇄ = redistribuit pe reazemul comun (fața slabă ajunge la 1.00, vecina preia ΔM).",
+                   t.sceneBoundingRect().right(), sus - 140 * k, "redistribuire", TEXT_MIC * 0.9)
+        sus -= 140 * k
     total = xs[-1] + geo[-1].L - xs[0]
-    y_total = h_max + JOS_REAZEM + 250 + 310 * k
+    y_total = y_cota + 310 * k
     D.cota(xs[0], xs[-1] + geo[-1].L, y_total, f"L total = {total / 1000:.3f} m")
     if titlu:
-        D.text(titlu, stanga, -SUS_REAZEM - 450 * k, "cota", TEXT * 1.4, "stanga", True)
+        D.text(titlu, stanga, sus - 180 * k, "cota", TEXT * 1.4, "stanga", True)
     D.text(NOTA, stanga, y_total + 340 * k, "cota", TEXT_MIC * 0.9)
 
 
