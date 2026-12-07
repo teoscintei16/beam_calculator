@@ -4,7 +4,11 @@ __pycache__/
 *.egg-info/
 .venv/
 ~$*
+*.bak
+# documentația API ETABS (locală, licențiată)
 API ETABS/
 *.sqlite
 *.sqlite-*
 *.sqlite.lock
+# rezultatele verificărilor pe proiecte reale (rapoarte și schițe mari, generate cu CLI-ul)
+verificare_*/

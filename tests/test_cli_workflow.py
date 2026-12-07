@@ -22,6 +22,7 @@ def test_calcul_json_cu_moment_nul(proiect, capsys):
 
 def test_propune_strict_lot_nu_scrie_proiect_partial(proiect, capsys):
     pr = Proiect.incarca(proiect)
+    pr.reguli_armare["propune_etrieri"] = False  # verifică etrierii existenți în acest test
     d = deschideri_manuale(1, 6)[0]
     d.intrari.update(dc="DCM", b=300, h=550, etrieri=[[4, 200, 2]])
     d.intrari["eforturi"]["I"].update(M_min=-80, V_G=80)
@@ -61,19 +62,20 @@ def test_lungimi_si_etrieri_pe_zone_in_calcul_si_raport(proiect, tmp_path, capsy
                    "etrieri.I=8/100/2; 8/100/2", "etrieri.camp=8/150/2", "zona.I=1", "zona.J=1")
     assert cod == 0
     g = Proiect.incarca(proiect).grinzi[0]
-    assert date_grinda(g.deschideri[0].intrari, g.materiale).L == 6
+    date = date_grinda(g.deschideri[0].intrari, g.materiale)
+    assert (date.L, date.L_lumina) == (6.4, 6)
     desen = _G(g.deschideri[0], g.materiale)
     assert (desen.L, desen.L0) == (6400.0, 6000.0)
     _, r = rulez(capsys, "calcul", proiect)
     zone = r["grinzi"][0]["deschideri"][0]["etrieri_zone"]
-    assert [zone[z]["lungime"] for z in ("I", "camp", "J")] == [1, 4, 1]
-    assert zone["I"]["V_Rd_s"] == pytest.approx(3 * zone["camp"]["V_Rd_s"])
+    assert [zone[z]["lungime"] for z in ("st", "camp", "dr")] == [1, 4, 1]
+    assert zone["st"]["V_Rd_s"] == pytest.approx(3 * zone["camp"]["V_Rd_s"])
     html = tmp_path / "pachet.html"
     cod, r = rulez(capsys, "raport", proiect, "--compact", "-o", html)
     assert cod == 0 and r["schite_numar"] == r["schite_asteptate"] == 2
     assert not r["schite_lipsa"]
     pagina = html.read_text(encoding="utf-8")
-    assert "Etrieri Ø/pas" in pagina and "Pasul 12" not in pagina
+    assert "Ø8/150 (2 ram.)" in pagina and "Pasul 12" not in pagina
     assert pagina.count("data:image/svg+xml;base64") == 2
 
 
@@ -109,7 +111,7 @@ def test_etabs_xml_extreme_cu_provenienta(tmp_path, capsys):
                  Element="E", **{"Unique Name": "B123", "Output Case": caz})
     cale = tmp_path / "etabs.xml"
     ET.ElementTree(rad).write(cale, encoding="utf-8")
-    cod, r = rulez(capsys, "etabs", "grinda", "B1", "P", "--xml", cale)
+    cod, r = rulez(capsys, "etabs", "grinda", "B1", "P", "--xml", cale, "--seism", "ENVE", "--grav", "GS")
     assert cod == 0 and (r["b"], r["h"], r["L"]) == (400, 600, 5)
     assert r["camp"]["statie"] == 1 and r["camp"]["M_max"] == 100
     assert r["extreme"]["M_max"]["obiect"] == "B123" and r["extreme"]["V_G_abs"]["V2"] == 30

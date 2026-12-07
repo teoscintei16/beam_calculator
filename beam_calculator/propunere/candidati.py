@@ -37,7 +37,10 @@ def mix_admis(n1: int, d1: float, n2: int, d2: float, reguli: Reguli) -> bool:
     if n1 < max(2, reguli.mix_min_bare_pe_diametru) or n2 < reguli.mix_min_bare_pe_diametru:
         return False
     lista = sorted({float(x) for x in reguli.diametre})
-    if _trepte(lista, d1, d2) > reguli.mix_max_trepte:
+    maxim = reguli.mix_max_trepte
+    if d2 < reguli.mix_diametru_mic - 1e-9:  # diametre mici: 2Φ20 + 2Φ14 e exagerat
+        maxim = min(maxim, reguli.mix_trepte_diametre_mici)
+    if _trepte(lista, d1, d2) > maxim:
         return False
     if reguli.mix_max_diferenta_mm > 0 and d1 - d2 > reguli.mix_max_diferenta_mm + 1e-9:
         return False
@@ -73,7 +76,8 @@ def _randuri(diam: list[float], n_min: int, n_max: int | None, mix: bool, b: flo
     return out
 
 
-def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float) -> list[arm.Configuratie]:
+def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float, *,
+              calareti_locali: bool = False) -> list[arm.Configuratie]:
     """Toate configurațiile admise de profil pentru lățimea `b` (cea mai mică, la un reazem comun)."""
     diam = reguli.diametre_profil(profil)
     if not diam:
@@ -92,10 +96,12 @@ def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float) -> list[arm.C
             return False
         if reguli.rand_superior_diametru_max_rand1 and arm.diametru_max_rand(r) > arm.diametru_max_rand(r1) + 1e-9:
             return False
+        if calareti_locali:
+            return all(min(abs(d - d1) for _, d1 in r1) <= reguli.calareti_salt_maxim_mm + 1e-9 for _, d in r)
         return True
 
     out: list[arm.Configuratie] = []
-    max_r = max(1, min(int(profil.max_randuri), 3))
+    max_r = max(1, min(int(profil.max_randuri), int(reguli.randuri_maxim), 3))
     for r1 in rand1:
         out.append((r1,))
         if max_r < 2:

@@ -6,7 +6,8 @@ from html import escape
 
 from PySide6.QtWidgets import QTextBrowser
 
-from ..calcul import RezultatGrinda
+from ..calcul import PROCENT_CAMP, TOLERANTA_CAMP, RezultatGrinda
+from ..formatare import raport as fmt_raport
 from .tema import tema
 
 NUME_SECTIUNI = {"jos": "jos (inferior)", "st": "st (reazem stânga)", "dr": "dr (reazem dreapta)"}
@@ -43,15 +44,36 @@ def _tabel(antet: list[str], randuri: list[list[str]]) -> str:
     return f"<table cellspacing='0'><tr>{cap}</tr>{corp}</table>"
 
 
-def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
+def _redistribuire(red: dict | None) -> str:
+    """Celula de stare pentru o față cu redistribuire pe reazemul comun."""
+    if not red:
+        return ""
+    c = _c()
+    if not red.get("ok"):
+        return f" <span style='color:{c['eroare']}'>(fără redistribuire: {escape(red.get('motiv', ''))})</span>"
+    if red["rol"] == "cedeaza":
+        return (f" <b style='color:{c['redistribuire']}'>⇄ redistribuit către {red['cu']}: ΔM = {red['deficit']:.1f} kNm"
+                f" → 1.00</b>")
+    return (f" <b style='color:{c['redistribuire']}'>⇄ preia ΔM = {red['deficit']:.1f} kNm de la {red['cu']} → "
+            f"{fmt_raport(red['raport_final'])}</b>")
+
+
+def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict | None = None) -> str:
+    """`rez` – rezumatul deschiderii cu marcajele redistribuirii pe reazemele comune (vezi `redistribuire.aplica`)."""
     f, cup = r.forte_taietoare, r.cuplare
     c = _c()
+    sec_rez = (rez or {}).get("sectiuni") or {}
+    red = {k: s.get("redistribuire") for k, s in sec_rez.items() if s.get("redistribuire")}
     if r.ok:
         banner = f"<p style='font-size:13pt; color:{c['ok']}'><b>✔ Toate verificările sunt îndeplinite</b></p>"
+    elif rez and rez.get("ok"):
+        banner = (f"<p style='font-size:13pt; color:{c['redistribuire']}'><b>✔ Verificările sunt îndeplinite cu "
+                  "redistribuirea momentului pe reazemul comun</b></p>")
     else:
         banner = f"<p style='font-size:13pt; color:{c['eroare']}'><b>✘ Există verificări neîndeplinite</b></p>"
     if cup.activa:
-        banner += f"<p style='color:{c['atentie']}'><b>⚠ Posibilă grindă de cuplare</b> (pasul 14)</p>"
+        banner += (f"<p style='color:{c['atentie']}'><b>⚠ Grindă scurtă, posibilă grindă de cuplare</b> "
+                   f"(L₀/h = {cup.L_pe_h:.2f} ≤ 3, pasul 14)</p>")
 
     titlu = f"<h2 style='margin:0'>{escape(r.date.nume or 'Grindă')}</h2>"
     general = (
@@ -65,13 +87,17 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
          "M_Rd/M_Ed", "ρ [%]", "Stare"],
         [
             [NUME_SECTIUNI[k], f"{s.M_Ed:.2f}", f"{s.d:.1f}", f"{s.As:.0f}", f"{s.As_nec:.0f}", f"{s.x:.1f}",
-             f"{s.M_Rd:.2f}", f"{s.raport_M:.3f}", f"{s.rho * 100:.3f}",
-             _stare(s.ok_moment, text_nu="M_Rd < M_Ed") + ("" if s.ok_rho_min else " " + _stare(False, text_nu="ρ < ρ_min"))]
+             f"{s.M_Rd:.2f}", fmt_raport(s.raport_M, 3), f"{s.rho * 100:.3f}",
+             (f"<b style='color:{c['redistribuire']}'>M_Rd &lt; M_Ed</b>"
+              if not s.ok_moment and (red.get(k) or {}).get("ok") else _stare(s.ok_moment, text_nu="M_Rd < M_Ed"))
+             + _redistribuire(red.get(k))
+             + ("" if s.ok_rho_min else " " + _stare(False, text_nu="ρ < ρ_min"))]
             for k, s in r.sectiuni.items()
         ],
     )
     completare = (
-        f"<p>A_s,jos &gt; 0.5·max(A_s,st, A_s,dr): {_stare(r.ok_completare, text_nu='completare necesară')}</p>"
+        f"<p>A_s,jos ≥ {PROCENT_CAMP - TOLERANTA_CAMP:g}·max(A_s,st, A_s,dr) (50 %, toleranță "
+        f"{TOLERANTA_CAMP:g}): {_stare(r.ok_completare, text_nu='completare necesară')}</p>"
     )
 
     capete = _tabel(
@@ -87,20 +113,29 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
     etrieri = _tabel(
         ["", "valoare"],
         [
+            ["lumina L₀ [m] (pasul 8)", f"{f.L:.3f}" + ("" if abs(f.L - r.date.L) < 1e-9 else
+                                                         f"  (L ax la ax = {r.date.L:.3f})")],
             ["V_M,st / V_M,dr [kN]", f"{f.V_M_st:.1f} / {f.V_M_dr:.1f}"],
             ["d_min [mm]", f"{f.d_min:.1f}"],
             ["V_max [kN]", f"{f.V_max:.1f}"],
-            ["V_etr [kN]", f"{f.V_etr:.1f}"],
-            ["V_Rd,s [kN]", f"{f.V_Rd_s:.1f}"],
-            ["V_Rd,s / V_etr", f"{f.raport_V:.3f}  {_stare(f.ok_etrieri)}"],
             ["(A_sw/s)_nec [mm²/100 mm]", f"{f.Asw_s_nec:.1f}"],
         ]
-        + ([["A_si,nec [mm²/direcție]", f"{f.Asi_nec:.0f}"]] if f.Asi_nec is not None else []),
+        + ([["A_si,nec [mm²/direcție]", f"{f.Asi_nec:.0f}"],
+             ["bare înclinate puse", (f"{f.inclinate[0]}Ø{f.inclinate[1]:g} / direcție = {f.Asi_eff:.0f} mm²"
+                                      if f.inclinate else "—") + "  " + _stare(f.ok_inclinate, text_nu="lipsă / insuficiente")]]
+           if f.Asi_nec is not None else []),
+    )
+    zone = _tabel(
+        ["Zonă", "V_etr [kN]", "V_Rd,s [kN]", "Verificare"],
+        [[{"st": "Reazem stânga", "dr": "Reazem dreapta", "camp": "Câmp"}[k],
+          f"{v['V_etr']:.1f}", f"{v['V_Rd_s']:.1f}", _stare(v["V_Rd_s"] + 1e-9 >= v["V_etr"])]
+         for k, v in f.etrieri_zone.items()],
     )
     cuplare = (
-        f"<p>L/h = {cup.L_pe_h:.2f} {'≤' if cup.conditie_dimensiuni else '>'} 3  ·  "
-        f"V_max = {cup.V_max:.1f} kN {'>' if cup.conditie_eforturi else '≤'} V_lim = {cup.V_lim:.1f} kN "
-        f"(k = {cup.k:g})  →  {_stare(not cup.activa, 'fără avertizare', 'avertizare')}</p>"
+        f"<p>L₀/h = {cup.L_pe_h:.2f} {'≤' if cup.conditie_dimensiuni else '>'} 3  →  "
+        f"{_stare(not cup.activa, 'fără avertizare', 'avertizare: grindă scurtă, armare diagonală (X)')}  ·  "
+        f"informativ: V_max = {cup.V_max:.1f} kN {'>' if cup.conditie_eforturi else '≤'} V_lim = {cup.V_lim:.1f} kN "
+        f"(k = {cup.k:g})</p>"
     )
     mesaje = [*avertizari_etabs, *r.mesaje]
     lista = "".join(f"<li>{escape(m)}</li>" for m in mesaje)
@@ -109,7 +144,7 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> str:
         stil() + titlu + banner + general
         + "<h3>Încovoiere (pașii 1–7)</h3>" + incovoiere + completare
         + "<h3>Forță tăietoare la capete (pașii 8–10)</h3>" + capete
-        + "<h3>Etrieri (pașii 11–13)</h3>" + etrieri
+        + "<h3>Etrieri (pașii 11–13)</h3>" + zone + etrieri
         + "<h3>Grindă de cuplare (pasul 14)</h3>" + cuplare
         + (f"<h3>Mesaje</h3><ul>{lista}</ul>" if mesaje else "")
     )
@@ -140,9 +175,9 @@ class PanouRezultate(QTextBrowser):
         text = ("Datele s-au modificat după ultimul calcul." if vechi else "Completează datele și apasă")
         self.setHtml(f"{stil()}<p style='color:{_c()['estompat']}'>{text} <b>Calculează</b> (F5).</p>")
 
-    def afiseaza(self, r: RezultatGrinda, avertizari_etabs: list[str] = ()) -> None:
-        self._ultimul = ("rez", (r, list(avertizari_etabs)))
-        self.setHtml(html_rezultat(r, avertizari_etabs))
+    def afiseaza(self, r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict | None = None) -> None:
+        self._ultimul = ("rez", (r, list(avertizari_etabs), rez))
+        self.setHtml(html_rezultat(r, avertizari_etabs, rez))
 
     def afiseaza_erori(self, erori: list[str]) -> None:
         self._ultimul = ("err", list(erori))

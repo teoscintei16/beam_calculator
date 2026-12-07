@@ -153,3 +153,59 @@ def test_camp_pastreaza_randurile_etabs_pe_element():
     _, d = citeste(rupturi_gs={2.475: -12.0})
     assert [r.element for r in d.camp.randuri_grav] == ["125-2", "125-3"]
     assert [r.tip_pas for r in d.camp.randuri_seism] == ["Max", "Min"]
+
+
+def test_maximul_din_camp_poate_fi_departe_de_mijloc():
+    sap, d = citeste(enve={0.0: (90, -110), 1.0: (230, -20), 2.475: (100, -15), 4.95: (80, -110)},
+                     gs={0.0: -45, 1.0: -16, 2.475: 5, 4.95: 25})
+    assert (d.camp.statie, d.camp.M_max) == (1, 230)
+    assert [a[1] for a in sap.apeluri_frameforce] == [("ENVE",), ("GS",)]
+    with pytest.raises(EtabsError, match="singură combinație"):
+        citeste_grinda(sap, "B12", "Story3", SetariEtabs("ENVE; ULS", "GS"))
+    assert len(sap.apeluri_frameforce) == 2
+
+
+def test_fara_statii_interioare_importul_cere_completarea_modelului():
+    with pytest.raises(EtabsError, match="nu are stații interioare"):
+        citeste(enve={0.0: (90, -110), 4.95: (80, -110)}, gs={0.0: -45, 4.95: 25})
+
+
+def test_lista_de_combinatii_si_combinatiile_seismice():
+    from beam_calculator.etabs import citire
+
+    assert citire.lista_combinatii("1.T1_XPP; 25.T1_XPP+YNN ;") == ["1.T1_XPP", "25.T1_XPP+YNN"]
+    assert citire.lista_combinatii("ENVE") == ["ENVE"]
+
+    class _Sap:
+        class RespCombo:
+            combos = {"GS": (0, ["Dead"]), "X": (0, ["Dead", "EX"]), "XY": (1, ["X"]), "ENV": (1, ["X", "GS"])}
+
+            @classmethod
+            def GetNameList(cls):
+                return [len(cls.combos), tuple(cls.combos), 0]
+
+            @classmethod
+            def GetCaseList(cls, n):
+                t, c = cls.combos[n]
+                return [len(c), tuple(t for _ in c), tuple(c), tuple(1.0 for _ in c), 0]
+
+            @staticmethod
+            def GetTypeCombo(n):
+                return [1 if n == "ENV" else 0, 0]
+
+        class LoadCases:
+            @staticmethod
+            def GetTypeOAPI(c):
+                return [1, 0, 0]
+
+            class StaticLinear:
+                @staticmethod
+                def GetLoads(c):
+                    return [1, ("Load",), (c,), (1.0,), 0]
+
+        class LoadPatterns:
+            @staticmethod
+            def GetLoadType(p):
+                return [5 if p == "EX" else 1, 0]
+
+    assert citire.combinatii_seismice(_Sap) == ["X", "XY"]  # „ENV” e înfășurătoare, „GS” nu are seism

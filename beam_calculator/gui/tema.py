@@ -25,7 +25,7 @@ CULORI = {
         "schita_perete_contur": "#9ca3af", "schita_selectie": "#2563eb",
         # schița armării
         "desen_fundal": "#ffffff", "beton": "#eceff3", "beton_contur": "#4b5563", "armatura": "#c81e1e",
-        "etrier": "#2563eb", "cota": "#374151", "reazem": "#9ca3af",
+        "etrier": "#2563eb", "cota": "#374151", "reazem": "#9ca3af", "redistribuire": "#ca8a04",
     },
     "inchisa": {
         "fundal": "#15171b", "suprafata": "#1e2127", "suprafata2": "#252932", "bordura": "#353b46",
@@ -36,7 +36,7 @@ CULORI = {
         "schita_text": "#e5e7eb", "schita_stalp": "#cbd5e1", "schita_perete": "#3a414d",
         "schita_perete_contur": "#6b7280", "schita_selectie": "#60a5fa",
         "desen_fundal": "#181b20", "beton": "#262b33", "beton_contur": "#aab2bf", "armatura": "#f87171",
-        "etrier": "#60a5fa", "cota": "#cbd5e1", "reazem": "#5b6472",
+        "etrier": "#60a5fa", "cota": "#cbd5e1", "reazem": "#5b6472", "redistribuire": "#facc15",
     },
 }
 

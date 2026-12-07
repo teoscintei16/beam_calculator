@@ -16,6 +16,7 @@ from .date_intrare import (
     E_IMPLICIT,
     ClasaDuctilitate,
     DateGrinda,
+    lungime_zona_reazem,
     valideaza,
 )
 
@@ -24,6 +25,9 @@ ETA = 1.0
 SECTIUNI = ("jos", "st", "dr")
 L_PE_H_CUPLARE = 3.0
 ZETA_LIMITA = -0.5
+# 7.3: As,jos ≥ procent·max(As,st, As,dr), cu o toleranță (0.48 trece; decizie 04.12.2026)
+PROCENT_CAMP = 0.5
+TOLERANTA_CAMP = 0.02
 
 
 @dataclass(frozen=True)
@@ -55,21 +59,6 @@ class RezultatSectiune:
 
 
 @dataclass(frozen=True)
-class RezultatZonaEtrieri:
-    lungime: float  # m
-    V_etr: float  # kN
-    V_Rd_s: float  # kN
-
-    @property
-    def raport(self) -> float:
-        return self.V_Rd_s / self.V_etr if self.V_etr else math.inf
-
-    @property
-    def ok(self) -> bool:
-        return self.V_Rd_s >= self.V_etr
-
-
-@dataclass(frozen=True)
 class RezultatForteTaietoare:
     d_min: float  # mm
     V_M_dr: float  # kN
@@ -89,22 +78,28 @@ class RezultatForteTaietoare:
     V_Rd_s: float  # kN
     Asw_s_nec: float  # mm²/100 mm, orientativ
     Asi_nec: float | None  # mm² pe fiecare direcție; None dacă nu sunt necesare
-    zone: dict[str, RezultatZonaEtrieri] = field(default_factory=dict)
+    L: float = 0.0  # m, lumina folosită la pasul 8
+    Asi_eff: float = 0.0  # mm² pe fiecare direcție, din barele înclinate puse
+    inclinate: tuple[int, float] | None = None  # (n pe direcție, Ø)
+    etrieri_zone: dict[str, dict[str, float]] = field(default_factory=dict)
 
     @property
     def inclinate_necesare(self) -> bool:
         return self.inclinate_A or self.inclinate_B
 
     @property
+    def ok_inclinate(self) -> bool:
+        """Barele înclinate acoperă aria necesară la capătul cel mai solicitat unde sunt cerute."""
+        return self.Asi_nec is None or self.Asi_eff >= self.Asi_nec - 1e-6
+
+    @property
     def raport_V(self) -> float:
         """V_Rd,s / V_etr (inf dacă V_etr = 0)."""
-        if self.zone:
-            return min(v.raport for v in self.zone.values())
         return self.V_Rd_s / self.V_etr if self.V_etr > 0 else math.inf
 
     @property
     def ok_etrieri(self) -> bool:
-        return all(v.ok for v in self.zone.values()) if self.zone else self.V_Rd_s >= self.V_etr
+        return self.V_Rd_s >= self.V_etr
 
 
 @dataclass(frozen=True)
@@ -118,7 +113,9 @@ class AvertizareCuplare:
 
     @property
     def activa(self) -> bool:
-        return self.conditie_dimensiuni or self.conditie_eforturi
+        """Doar condiția geometrică (lumina / h ≤ 3, grinzi scurte). Condiția de eforturi rămâne informativă:
+        la grinzile mai lungi, forța tăietoare mare o preiau barele înclinate (pasul 13)."""
+        return self.conditie_dimensiuni
 
 
 @dataclass(frozen=True)
@@ -132,6 +129,8 @@ class RezultatGrinda:
     forte_taietoare: RezultatForteTaietoare
     cuplare: AvertizareCuplare
     mesaje: list[str] = field(default_factory=list)
+    # redistribuirea reazem → câmp: verificarea ductilității pe fiecare reazem redus (SR EN 1992-1-1, 5.5 (4))
+    ductilitate: list = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -140,6 +139,8 @@ class RezultatGrinda:
             all(s.ok_moment and s.ok_rho_min for s in self.sectiuni.values())
             and self.ok_completare
             and self.forte_taietoare.ok_etrieri
+            and self.forte_taietoare.ok_inclinate
+            and all(v["ok"] for v in self.ductilitate)
         )
 
 
@@ -160,9 +161,9 @@ def momente_de_calcul(date: DateGrinda) -> dict[str, float]:
     ef = date.eforturi
     return {
         # la grinzile guvernate de seism momentul pozitiv de pe reazem poate depăși câmpul
-        "jos": max(abs(ef.M_max_0), abs(ef.M_max_L), abs(ef.M_max_camp)),
-        "st": abs(ef.M_min_0),
-        "dr": abs(ef.M_min_L),
+        "jos": max(0.0, ef.M_max_0, ef.M_max_L, ef.M_max_camp),
+        "st": max(0.0, -ef.M_min_0),
+        "dr": max(0.0, -ef.M_min_L),
     }
 
 
@@ -200,6 +201,11 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     else:
         e = date.e
 
+    if date.factori_verticala:
+        kJ, kI = date.factori_verticala
+        mesaje.append(f"momentele de capăt sunt redistribuite pe verticală (NP 007, 4.1.6): ×{kJ:.3f} pe sensul cu "
+                      f"M− la dreapta, ×{kI:.3f} pe sensul cu M− la stânga")
+
     # acoperiri: implicit și minim 20 mm
     c_jos = max(date.c_inf, C_MIN)
     c_sus = max(date.c_sup, C_MIN)
@@ -225,27 +231,56 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
         )
 
     # 7.3
-    ok_completare = sectiuni["jos"].As > 0.5 * max(sectiuni["st"].As, sectiuni["dr"].As)
+    ok_completare = sectiuni["jos"].As >= (PROCENT_CAMP - TOLERANTA_CAMP) * max(sectiuni["st"].As,
+                                                                             sectiuni["dr"].As) - 1e-6
 
     d_min = min(s.d for s in sectiuni.values())
     forte = _forte_taietoare(date, sectiuni, d_min)
     cuplare = _avertizare_cuplare(date, forte, d_min)
+    ductilitate = _ductilitate_redistribuire(date, sectiuni, mesaje)
 
     return RezultatGrinda(
         date=date, rho_min=rho_min, Ow_max=Ow_max, e=e, sectiuni=sectiuni,
         ok_completare=ok_completare, forte_taietoare=forte, cuplare=cuplare, mesaje=mesaje,
+        ductilitate=ductilitate,
     )
 
 
-def _raport(numarator: float, numitor: float) -> float:
-    if numitor == 0:
-        return 0.0 if numarator == 0 else math.copysign(math.inf, numarator)
-    return numarator / numitor
+def _ductilitate_redistribuire(date: DateGrinda, s: dict[str, RezultatSectiune], mesaje: list[str]) -> list[dict]:
+    """Redistribuirea reazem → câmp: 1 − δ ≥ k1 + k2·xu/d și ≥ 0.70 (SR EN 1992-1-1, 5.5 (4)), cu xu din armătura
+    întinsă de sus minus cea comprimată de jos (presupusă curgând)."""
+    if not date.redistribuire_camp:
+        return []
+    from .redistribuire_camp import delta_minim_ductilitate
+    dI, dJ, dM = date.redistribuire_camp
+    mesaje.append(f"redistribuire reazem → câmp: M− redus cu {dI:.0%} la stânga și {dJ:.0%} la dreapta, câmpul crește "
+                  f"cu {dM:.1f} kNm")
+    out = []
+    fcd, fyd = date.beton.fcd, date.otel.fyd
+    for k, delta in (("st", dI), ("dr", dJ)):
+        if delta <= 0:
+            continue
+        x = max(s[k].As - s["jos"].As, 0.0) * fyd / (LAMBDA * ETA * date.b * fcd)
+        xu_d = x / s[k].d
+        prag = delta_minim_ductilitate(date.beton.fck, xu_d)
+        ok = 1 - delta >= prag - 1e-9
+        out.append({"sectiune": k, "delta": delta, "xu": x, "xu_d": xu_d, "prag": prag, "ok": ok})
+        if not ok:
+            mesaje.append(f"reazemul {'stâng' if k == 'st' else 'drept'}: ductilitate insuficientă pentru δ = {delta:.0%}"
+                          f" (1 − δ = {1 - delta:.2f} < {prag:.2f}, xu/d = {xu_d:.3f}; SR EN 1992-1-1, 5.5 (4))")
+    return out
+
+
+def zeta(V1: float, V2: float) -> float:
+    """ζ = V_Ed,min / V_Ed,max (P 100-1/2013, 5.3.4.1.1 (5), rel. 5.17): forța mai mică în valoare absolută supra
+    cea mai mare, cu semnul raportului (negativ când forța tăietoare schimbă semnul). 0 dacă ambele sunt nule."""
+    mare, mic = (V1, V2) if abs(V1) >= abs(V2) else (V2, V1)
+    return 0.0 if mare == 0 else mic / mare
 
 
 def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: float) -> RezultatForteTaietoare:
     """Pașii 8–13."""
-    b, L = date.b, date.L
+    b, L = date.b, date.L_lumina  # lumina (P100-1: l_cl), nu L ax la ax
     fctd, fyd = date.beton.fctd, date.otel.fyd
     ef = date.eforturi
 
@@ -259,9 +294,10 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
     V_A2 = abs(ef.V_G_0) - V_M_st
     V_B2 = -(abs(ef.V_G_L) + V_M_st)
 
-    # pasul 10
-    zeta_A = _raport(V_A2, V_A1)
-    zeta_B = _raport(V_B1, V_B2)
+    # pasul 10 (P 100-1/2013, 5.3.4.1.1 (5)): ζ = V_Ed,min / V_Ed,max, raport algebric în secțiunea de capăt, cu
+    # V_Ed,max forța mai mare în valoare absolută dintre cele două sensuri (rel. 5.17) ⇒ −1 ≤ ζ ≤ 1
+    zeta_A = zeta(V_A1, V_A2)
+    zeta_B = zeta(V_B1, V_B2)
     baza = b * d_min * fctd * 1e-3
     V_lim_A = (2 + zeta_A) * baza
     V_lim_B = (2 + zeta_B) * baza
@@ -269,42 +305,61 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
     incl_B = zeta_B < ZETA_LIMITA and max(abs(V_B1), abs(V_B2)) > V_lim_B
 
     # pasul 11
-    V_max = max(abs(V_A1), abs(V_B1), abs(V_A2), abs(V_B2))
-    V_etr = V_max / 2 if (incl_A or incl_B) else V_max
+    V_A, V_B = max(abs(V_A1), abs(V_A2)), max(abs(V_B1), abs(V_B2))
+    V_max = max(V_A, V_B)
 
     # pasul 12
     z = 0.9 * d_min
-    def capacitate(seturi):
-        return sum(arie_bare(et.ramuri, et.diametru) / et.pas for et in seturi) * z * fyd * 1e-3
+    forta_pe_arie = z * fyd * 1e-3
+    def capacitate(zona):
+        return sum(
+            arie_bare(et.ramuri, et.diametru) / ((et.pas_camp or et.pas) if zona == "camp" else et.pas)
+            for et in date.etrieri_in_zona(zona)
+        ) * forta_pe_arie
 
-    V_Rd_s = capacitate(date.etrieri)
-    zone = {}
+    zone = {
+        "st": {"V_etr": V_A / 2 if incl_A else V_A, "V_Rd_s": capacitate("I")},
+        "dr": {"V_etr": V_B / 2 if incl_B else V_B, "V_Rd_s": capacitate("J")},
+    }
     if date.etrieri_zone:
         li, lj = date.lungimi_zone
-        # În câmp nu avem diagrama de forță tăietoare la capacitate: folosim cererea integrală maximă.
-        for k, lungime, cerere in (("I", li, max(abs(V_A1), abs(V_A2)) / (2 if incl_A else 1)),
-                                   ("camp", L - li - lj, V_max),
-                                   ("J", lj, max(abs(V_B1), abs(V_B2)) / (2 if incl_B else 1))):
-            zone[k] = RezultatZonaEtrieri(lungime, cerere, capacitate(date.etrieri_zone.get(k, date.etrieri)))
-        critic = min(zone.values(), key=lambda v: v.raport)
-        V_etr, V_Rd_s = critic.V_etr, critic.V_Rd_s
+        zone["st"]["lungime"] = li
+        zone["dr"]["lungime"] = lj
+    else:
+        li = lj = lungime_zona_reazem(date.clasa_ductilitate.value, date.h, L)
+    if li + lj < L and (date.etrieri_zone or ef.V_G_statii or any(et.pas_camp is not None for et in date.etrieri)):
+        grav_camp = [
+            max(v1, v2) for (x1, v1), (x2, v2) in zip(ef.V_G_statii, ef.V_G_statii[1:])
+            if x1 <= 1 - lj / L and x2 >= li / L
+        ]
+        # Fără stații păstrăm în câmp anvelopa din capete fără reducerea aferentă diagonalelor.
+        V_camp = max(grav_camp) + max(V_M_st, V_M_dr) if grav_camp else V_max
+        zone["camp"] = {"V_etr": V_camp, "V_Rd_s": capacitate("camp")}
+        if date.etrieri_zone:
+            zone["camp"]["lungime"] = L - li - lj
+    critic = max(zone.values(), key=lambda v: v["V_etr"] / v["V_Rd_s"])
+    V_etr, V_Rd_s = critic["V_etr"], critic["V_Rd_s"]
     Asw_s_nec = V_etr * 1e5 / (z * fyd)
 
     # pasul 13
-    Asi_nec = (V_max / 2) * 1e3 / (2 * fyd * math.sin(math.radians(45))) if (incl_A or incl_B) else None
+    V_inclinate = max(V_A if incl_A else 0.0, V_B if incl_B else 0.0) / 2
+    Asi_nec = V_inclinate * 1e3 / (2 * fyd * math.sin(math.radians(45))) if V_inclinate else None
+    incl = date.inclinate if date.inclinate and int(date.inclinate[0]) > 0 and float(date.inclinate[1]) > 0 else None
+    Asi_eff = arie_bare(int(incl[0]), float(incl[1])) if incl else 0.0
 
     return RezultatForteTaietoare(
         d_min=d_min, V_M_dr=V_M_dr, V_M_st=V_M_st,
         V_A1=V_A1, V_B1=V_B1, V_A2=V_A2, V_B2=V_B2,
         zeta_A=zeta_A, zeta_B=zeta_B, V_lim_A=V_lim_A, V_lim_B=V_lim_B,
         inclinate_A=incl_A, inclinate_B=incl_B,
-        V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec, zone=zone,
+        V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec,
+        L=L, Asi_eff=Asi_eff, inclinate=(int(incl[0]), float(incl[1])) if incl else None, etrieri_zone=zone,
     )
 
 
 def _avertizare_cuplare(date: DateGrinda, f: RezultatForteTaietoare, d_min: float) -> AvertizareCuplare:
     """Pasul 14. Forța tăietoare se compară în valoare absolută."""
-    L_pe_h = date.L * 1000 / date.h
+    L_pe_h = date.L_lumina * 1000 / date.h
     k = 1.0 if date.clasa_ductilitate is ClasaDuctilitate.DCH else 1.5
     V_lim = k * date.b * d_min * date.beton.fctd * 1e-3
     return AvertizareCuplare(

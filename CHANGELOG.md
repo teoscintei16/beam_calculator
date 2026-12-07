@@ -10,6 +10,7 @@
 - Comenzile ETABS acceptă `--pid` și `--xml`. Rezultatele păstrează combinația, obiectul, elementul și stația. CLI folosește din oficiu maximul M3 de la stațiile interioare disponibile.
 - `redistribuire` compară diagrame statice semnate și raportează efectele la noduri. Opțional, compară verificările armării din proiect pe cele două stări ale diagramei.
 - `raport --compact` include verificările, schemele native și numărul schițelor generate. Ieșirea identifică schițele lipsă.
+- Versiunea include schimbările de pe GitHub privind redistribuirile, schița interactivă, propunerea automată a etrierilor și călăreții locali. Opțiunile de pachete și studiul pe diagrame semnate sunt disponibile alături de aceste funcții.
 
 ## 0.1.0
 

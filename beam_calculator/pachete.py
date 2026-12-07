@@ -7,7 +7,7 @@ from copy import deepcopy
 from math import isclose
 from uuid import uuid4
 
-from .proiect import CAPETE, EFORTURI, GrindaProiect, Proiect, lungime_libera
+from .proiect import CAPETE, EFORTURI, GrindaProiect, Proiect, lungime_ax
 
 
 def _schema(g: GrindaProiect) -> tuple:
@@ -21,7 +21,7 @@ def _compatibile(a: GrindaProiect, b: GrindaProiect) -> bool:
         i, j = x.intrari, y.intrari
         if any(i.get(k) != j.get(k) for k in ("b", "h", "dc", "etrieri", "etrieri_zone", "lungimi_zone")):
             return False
-        geometrie = [(lungime_libera(i), lungime_libera(j)), (i.get("L_ax", i["L"]), j.get("L_ax", j["L"]))]
+        geometrie = [(x.lumina(), y.lumina()), (lungime_ax(i), lungime_ax(j))]
         for r, s in ((x.reazem_st, y.reazem_st), (x.reazem_dr, y.reazem_dr)):
             geometrie.extend((r.get(k) or 0, s.get(k) or 0) for k in ("zona", "dincolo"))
         if not all(isclose(float(u), float(v), abs_tol=1e-6) for u, v in geometrie):
@@ -67,6 +67,9 @@ def formeaza(pr: Proiect, nume: str, niveluri: list[str], *, inlocuieste: bool =
                 nou.titlu += f" [varianta {k}]"
             for i, d in enumerate(nou.deschideri):
                 d.rezultat = None
+                d.intrari["L0"] = prima.deschideri[i].lumina()
+                for cheie in ("diagrama_V_G", "redistribuire_camp", "redistribuire_reazeme", "redistribuire_verticala"):
+                    d.intrari.pop(cheie, None)
                 provenienta = {}
                 candidat = [(g, g.deschideri[i]) for g in grup]
                 for c in CAPETE:

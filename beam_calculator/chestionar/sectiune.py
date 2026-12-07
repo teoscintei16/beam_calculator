@@ -75,8 +75,9 @@ class Parametri:
     def reguli(self):
         self.valideaza()
         return Reguli(diametre=self.diametre, diametru_minim=min(self.diametre),
+                      min_bare_rand1=2, randuri_maxim=self.max_randuri,
                       acoperire_laterala=self.c_lat, spatiu_vibrare=max(20, self.vibrare),
-                      diametru_max_agregat=self.agregat, mix_max_trepte=self.mix_trepte,
+                      diametru_max_agregat=self.agregat, mix_max_trepte=self.mix_trepte, mix_diametru_mic=0.0,
                       mix_doar_rand1=False, mix_doar_daca_aduce_avantaj=False,
                       rand_superior_max_bare_rand1=False, rand_superior_diametru_max_rand1=False)
 

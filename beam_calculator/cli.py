@@ -8,7 +8,15 @@ Comenzile (detalii: `python -m beam_calculator <comandă> -h`, documentație: do
     grinda  nou | arata | seteaza | sterge
     calcul                             verificarea grinzilor (nucleul de calcul)
     propune                            motorul de propunere a armării (opțional --aplica)
+    armeaza                            propune și verifică armarea fără redistribuiri, cu opțiune explicită
+                                       pentru redistribuirile automate
+    manual  arata | reazem | delta | transfer   redistribuirile alese (ca săgețile din „Schiță interactivă”)
+    schita                             schița armării ca în program (cu redistribuirile), PNG / SVG / PDF
     raport                             raportul de calcul (HTML sau PDF)
+    vertical                           redistribuirea pe verticală (cu cascadă)
+    plan                               redistribuirea în plan (grinzile paralele de pe etaj)
+    rezolva                            redistribuirile în ordine: reazem → câmp, în plan, pe verticală
+    diagrama                           schițele redistribuirilor (elevația verticală, reazem → câmp), SVG
     reguli  arata | export | seteaza   regulile motorului de propunere
     etabs   model | grinda | lanturi | schita | importa | reciteste   (ETABS deschis)
 
@@ -20,23 +28,30 @@ scripturi și pentru AI). Coduri de ieșire: 0 = în regulă, 1 = eroare (date, 
 from __future__ import annotations
 
 import argparse
-import math
 import json
+import math
 import os
 import sys
-from dataclasses import fields
+from copy import deepcopy
+from dataclasses import fields, replace
 from pathlib import Path
 
 from . import armare as arm
+from .date_intrare import SetEtrieri, etrieri_din_liste
+from .formatare import raport as fmt_raport
+from .propunere.etrieri import etrier_text
 from .proiect import (
+    _json_sigur,
+    abateri_reguli,
     CAPETE,
     EFORTURI,
     SECTIUNI,
     GrindaProiect,
     Proiect,
     configuratie,
-    date_grinda,
+    date_deschidere,
     deschideri_manuale,
+    lungime_ax,
     rezumat,
     seteaza_configuratie,
 )
@@ -44,6 +59,11 @@ from .proiect import (
 
 class EroareCli(Exception):
     """Eroare de utilizare (fișier, grindă negăsită, valoare greșită): mesaj și cod 1."""
+
+
+class ParserCli(argparse.ArgumentParser):
+    def error(self, message):
+        raise EroareCli(message)
 
 
 # ---------------------------------------------------------------- utilitare
@@ -82,8 +102,32 @@ def _grinda(proiect: Proiect, sel: str) -> GrindaProiect:
                     + ("; ".join(f"{i}: {x.titlu}@{x.etaj} ({x.id})" for i, x in enumerate(g, 1)) or "niciuna"))
 
 
-def _grinzi(proiect: Proiect, sel: list[str] | None) -> list[GrindaProiect]:
-    return [_grinda(proiect, s) for s in sel] if sel else list(proiect.grinzi)
+def _grinzi(proiect: Proiect, sel: list[str] | None, etaje: list[str] | None = None) -> list[GrindaProiect]:
+    """Grinzile alese (implicit toate), opțional doar de pe etajele date."""
+    out = [_grinda(proiect, s) for s in sel] if sel else list(proiect.grinzi)
+    if etaje:
+        e = {x.strip().lower() for x in etaje}
+        necunoscute = e - {x.etaj.lower() for x in proiect.grinzi}
+        if necunoscute:
+            raise EroareCli(f"etajele {', '.join(sorted(necunoscute))} nu au grinzi în proiect (etajele cu grinzi: "
+                            f"{', '.join(sorted({x.etaj for x in proiect.grinzi}))})")
+        out = [x for x in out if x.etaj.lower() in e]
+    return out
+
+
+FETE = {"st": "st", "stanga": "st", "stânga": "st", "i": "st", "dr": "dr", "dreapta": "dr", "j": "dr"}
+
+
+def _fata(g: GrindaProiect, s: str) -> tuple[int, str]:
+    """„D1:st”, „1:dr”, „D2.stanga” → (indicele deschiderii, „st” / „dr”)."""
+    import re
+    m = re.match(r"^\s*[Dd]?(\d+)\s*[:.\s]\s*(\w+)\s*$", s or "")
+    if not m or m.group(2).lower() not in FETE:
+        raise EroareCli(f"„{s}”: reazemul se dă ca D<deschidere>:st sau D<deschidere>:dr (ex. D1:st)")
+    i = int(m.group(1))
+    if not 1 <= i <= len(g.deschideri):
+        raise EroareCli(f"grinda {g.titlu} / {g.etaj} are deschiderile 1–{len(g.deschideri)}, nu {i}")
+    return i - 1, FETE[m.group(2).lower()]
 
 
 def _deschideri(g: GrindaProiect, sel: str | None) -> list[int]:
@@ -107,11 +151,11 @@ def _deschideri(g: GrindaProiect, sel: str | None) -> list[int]:
 def _float(v: str, cheie: str) -> float:
     try:
         numar = float(str(v).replace(",", "."))
-        if not math.isfinite(numar):
-            raise ValueError(v)
-        return numar
     except ValueError as e:
         raise EroareCli(f"{cheie}: „{v}” nu e un număr") from e
+    if not math.isfinite(numar):
+        raise EroareCli(f"{cheie}: „{v}” trebuie să fie un număr finit")
+    return numar
 
 
 def _atribuiri(perechi: list[str]) -> list[tuple[str, str]]:
@@ -127,6 +171,11 @@ def _atribuiri(perechi: list[str]) -> list[tuple[str, str]]:
 def _qt_aplicatie():
     """O QApplication fără fereastră (schițe, PDF). QtWebEngine trebuie importat înaintea ei."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if os.environ["QT_QPA_PLATFORM"] == "offscreen" and "QT_QPA_FONTDIR" not in os.environ:
+        # platforma „offscreen” nu vede fonturile sistemului: fără ele schițele PNG ies fără text
+        fonturi = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" if os.name == "nt" else None
+        if fonturi is not None and fonturi.is_dir():
+            os.environ["QT_QPA_FONTDIR"] = str(fonturi)
     try:
         import PySide6.QtWebEngineWidgets  # noqa: F401
     except ImportError:
@@ -138,8 +187,9 @@ def _qt_aplicatie():
 # ---------------------------------------------------------------- calcul
 
 
-def calculeaza_grinda(g: GrindaProiect) -> list[dict]:
-    """Calculează toate deschiderile; scrie rezumatul în proiect (`rezultat`) și îl întoarce."""
+def calculeaza_grinda(g: GrindaProiect, prag: float = 0.9, redistribuire: bool = True) -> list[dict]:
+    """Calculează toate deschiderile; scrie rezumatul în proiect (`rezultat`), cu redistribuirea pe reazemele
+    comune, și îl întoarce."""
     from .calcul import calculeaza
     from .date_intrare import DateInvalide
 
@@ -147,16 +197,36 @@ def calculeaza_grinda(g: GrindaProiect) -> list[dict]:
     for d in g.deschideri:
         x = {"deschidere": d.index, "eticheta": d.eticheta}
         try:
-            r = calculeaza(date_grinda(d.intrari, g.materiale, f"{d.eticheta} / {g.etaj} – D{d.index}"))
+            r = calculeaza(date_deschidere(d, g.materiale, f"{d.eticheta} / {g.etaj} – D{d.index}"))
         except DateInvalide as e:
             d.rezultat = None
             out.append({**x, "ok": None, "erori": list(e.erori)})
             continue
         d.rezultat = rezumat(r)
-        out.append({**x, **d.rezultat,
-                     "armare": {k: arm.text(configuratie(d.intrari, k)) for k in SECTIUNI},
-                     "avertizari": list((d.etabs or {}).get("avertizari", []))})
+        out.append({**x, "armare": {k: arm.text(configuratie(d.intrari, k)) for k in SECTIUNI},
+                    "avertizari": list((d.etabs or {}).get("avertizari", [])) + abateri_reguli(d.intrari)})
+    from . import redistribuire as red
+    transferuri = red.aplica(g, prag, redistribuire)
+    for i, (x, d) in enumerate(zip(out, g.deschideri)):
+        if d.rezultat is not None:
+            x.update({**d.rezultat, "armare": x["armare"], "avertizari": x["avertizari"]})
+            x["mesaje"] = list(x.get("mesaje", [])) + [red.text(g, t) for t in transferuri
+                                                        if i in (t.cedeaza[0], t.preia[0])]
     return out
+
+
+def _prag(pr: Proiect) -> tuple[float, bool]:
+    """Pragul și activarea redistribuirii pe reazemele comune, din regulile de armare ale proiectului."""
+    from .redistribuire import prag_din_reguli
+    return prag_din_reguli(pr.reguli_armare)
+
+
+def _text_redistribuire(red: dict | None) -> str:
+    if not red or not red.get("ok"):
+        return ""
+    if red["rol"] == "cedeaza":
+        return f"  ⇄ redistribuit către {red['cu']} (ΔM {red['deficit']:.1f} kNm) → 1.00"
+    return f"  ⇄ preia ΔM {red['deficit']:.1f} kNm de la {red['cu']} → {fmt_raport(red['raport_final'])}"
 
 
 def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
@@ -170,15 +240,18 @@ def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
         L.append(f"  D{r['deschidere']} {r['eticheta']}".rstrip() + f": {'OK' if r['ok'] else 'NU TRECE'}")
         for k in SECTIUNI:
             s = r["sectiuni"][k]
-            raport = "  n/a" if s["raport"] is None else f"{s['raport']:5.2f}"
             L.append(f"    {nume[k]:10} {r['armare'][k]:22} MEd {s['M_Ed']:8.1f}  MRd {s['M_Rd']:8.1f}  "
-                     f"MRd/MEd {raport}  ρ {s['rho']:.4f} (min {s['rho_min']:.4f})  {'ok' if s['ok'] else 'NU'}")
+                     f"MRd/MEd {fmt_raport(s['raport'], 2, 5)}  ρ {s['rho']:.4f} (min {s['rho_min']:.4f})  {'ok' if s['ok'] else 'NU'}"
+                     + _text_redistribuire(s.get("redistribuire")))
         L.append(f"    etrieri: Vetr {r['V_etr']:.1f} kN, VRd,s {r['V_Rd_s']:.1f} kN  {'ok' if r['ok_etrieri'] else 'NU'}"
-                 + ("; bare înclinate necesare" if r["inclinate"] else "") + ("; cuplare" if r["cuplare"] else "")
-                 + ("" if r["ok_completare"] else "; câmp ≤ 50 % din reazeme (7.3)"))
-        for zona, v in r["etrieri_zone"].items():
-            L.append(f"      {zona}: {v['lungime']:.3f} m, Vetr {v['V_etr']:.1f} kN, "
-                     f"VRd,s {v['V_Rd_s']:.1f} kN  {'ok' if v['ok'] else 'NU'}")
+                 + (f"; bare înclinate A_si,nec {r['Asi_nec']:.0f} mm², puse {r['Asi_eff']:.0f} mm² "
+                    f"{'ok' if r['ok_inclinate'] else 'NU'}" if r["inclinate"] else "")
+                 + (f"; grindă scurtă (cuplare), L₀ = {r['L0']:g} m" if r["cuplare"] else "")
+                 + ("" if r["ok_completare"] else "; câmp sub 50 % din reazeme (7.3)"))
+        for k, v in r["etrieri_zone"].items():
+            zona = {"st": "stânga", "dr": "dreapta", "camp": "câmp"}[k]
+            l = f"{v['lungime']:.3f} m, " if "lungime" in v else ""
+            L.append(f"      {zona}: {l}Vetr {v['V_etr']:.1f} kN, VRd,s {v['V_Rd_s']:.1f} kN")
         for m in r["mesaje"]:
             L.append(f"    · {m}")
         for m in r["avertizari"]:
@@ -240,6 +313,62 @@ def cmd_proiect_pachet(a) -> tuple[dict, str]:
                 f"Pachet {a.nume} cu {len(grinzi)} grinzi, salvat în {cale}")
 
 
+def cmd_proiect_antet(a) -> tuple[dict, str]:
+    from .proiect import CAMPURI_ANTET
+    pr = _incarca(a.fisier)
+    chei = dict(CAMPURI_ANTET)
+    for k, v in _atribuiri(a.valori or []):
+        if k not in chei:
+            raise EroareCli(f"câmp necunoscut „{k}”. Câmpuri: {', '.join(chei)}")
+        if v:
+            pr.antet[k] = v
+        else:
+            pr.antet.pop(k, None)
+    if a.valori:
+        _salveaza(pr, a.fisier)
+    return dict(pr.antet), "\n".join(f"  {chei[k]:20} {pr.antet.get(k, '—')}  ({k})" for k in chei)
+
+
+def cmd_proiect_importa(a) -> tuple[dict, str]:
+    from .proiect import importa_grinzi
+    pr = _incarca(a.fisier)
+    if Path(a.sursa).resolve() == Path(a.fisier).resolve():
+        raise EroareCli("Sursa e chiar proiectul în care importi.")
+    sursa = _incarca(a.sursa)
+    ids = [g.id for g in _grinzi(sursa, a.grinzi)] if a.grinzi else None
+    adaugate, sarite, avert = importa_grinzi(pr, sursa, ids, a.dubluri)
+    if adaugate:
+        _salveaza(pr, a.fisier)
+    linii = [f"Importate {len(adaugate)} grinzi din {Path(a.sursa).name}: "
+             + (", ".join(f"{g.titlu}@{g.etaj}" if g.etaj else g.titlu for g in adaugate) or "—")]
+    if sarite:
+        linii.append("Sărite (există deja): " + ", ".join(sarite))
+    linii += [f"Atenție: {x}" for x in avert]
+    return ({"importate": [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj} for g in adaugate], "sarite": sarite,
+             "avertizari": avert}, "\n".join(linii))
+
+
+def cmd_proiect_exporta(a) -> tuple[dict, str]:
+    from .proiect import proiect_cu_grinzi
+    pr = _incarca(a.fisier)
+    tinta = Path(a.iesire)
+    if tinta.resolve() == Path(a.fisier).resolve():
+        raise EroareCli("Alege alt fișier decât proiectul sursă.")
+    if tinta.exists() and not a.suprascrie:
+        raise EroareCli(f"{tinta} există deja (folosește --suprascrie)")
+    ids = {g.id for g in _grinzi(pr, a.grinzi)}
+    try:
+        nou = proiect_cu_grinzi(pr, list(ids))
+    except ValueError as e:
+        raise EroareCli(str(e)) from e
+    cale = _salveaza(nou, str(tinta))
+    legate = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj} for g in nou.grinzi if g.id not in ids]
+    return {"fisier": cale, "grinzi": len(nou.grinzi), "incluse_prin_transferuri": legate}, (
+        f"Exportate {len(nou.grinzi)} grinzi în {cale}."
+        + (f" {len(legate)} incluse pentru a păstra transferurile." if legate else "")
+    )
+
+
 def cmd_grinda_nou(a) -> tuple[dict, str]:
     pr = _incarca(a.fisier)
     g = GrindaProiect(a.titlu, etaj=a.etaj or "", armare_continua=not a.reazeme_separate)
@@ -252,14 +381,16 @@ def cmd_grinda_nou(a) -> tuple[dict, str]:
 def _date_deschidere(g: GrindaProiect, i: int) -> dict:
     d = g.deschideri[i]
     x = d.intrari
-    return {"deschidere": d.index, "eticheta": d.eticheta, "nume": d.nume, "b": x["b"], "h": x["h"], "L": x["L"],
-            "L_ax": x.get("L_ax"), "L_liber": x.get("L_liber"), "dc": x["dc"], "eforturi": x["eforturi"],
+    return {"deschidere": d.index, "eticheta": d.eticheta, "nume": d.nume, "b": x["b"], "h": x["h"],
+            "L": lungime_ax(x), "L_ax": lungime_ax(x), "L_liber": d.lumina(),
+            "L0": round(d.lumina(), 4), "L0_impusa": x.get("L0"), "inclinate": x.get("inclinate"),
+            "dc": x["dc"], "eforturi": x["eforturi"],
             "armare": {k: arm.text(configuratie(x, k)) for k in SECTIUNI},
             "etrieri": x["etrieri"], "reazem_st": d.reazem_st, "reazem_dr": d.reazem_dr,
             "etrieri_zone": x.get("etrieri_zone", {}), "lungimi_zone": x.get("lungimi_zone", {}),
-            "surse": x.get("surse", {}), "rezultat": d.rezultat,
             "surse_pachet": (d.etabs or {}).get("surse_pachet", {}),
             "extreme_etabs": (d.etabs or {}).get("extreme", {}),
+            "surse": x.get("surse", {}), "rezultat": d.rezultat,
             "avertizari": list((d.etabs or {}).get("avertizari", []))}
 
 
@@ -278,12 +409,13 @@ def cmd_grinda_arata(a) -> tuple[dict, str]:
         L.append(f"  ! {w}")
     for x in ds:
         L.append(f"  D{x['deschidere']} {x['eticheta']}: b × h = {x['b']:g} × {x['h']:g} mm, L = {x['L']:g} m, "
-                 f"DC {x['dc'] or '—'}")
+                 f"L₀ = {x['L0']:g} m{' (impusă)' if x['L0_impusa'] else ''}, DC {x['dc'] or '—'}")
         ef = x["eforturi"]
         for c in CAPETE:
             L.append(f"    {c:5} M_max {ef[c]['M_max']:9.2f}  M_min {ef[c]['M_min']:9.2f}  V_G {ef[c]['V_G']:9.2f}")
         L.append(f"    armare: jos {x['armare']['jos']}, st {x['armare']['st']}, dr {x['armare']['dr']};  etrieri "
-                 + ", ".join(f"Ø{e[0]:g}/{e[1]:g} × {e[2]}" for e in x["etrieri"]))
+                 + ", ".join(etrier_text(e) for e in etrieri_din_liste(x["etrieri"]))
+                 + (f";  înclinate {x['inclinate'][0]}Ø{x['inclinate'][1]:g} / direcție" if x["inclinate"] else ""))
     return d, "\n".join(L)
 
 
@@ -304,6 +436,8 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
             g.materiale["e"] = None
         else:
             g.materiale[cheie] = _float(v, cheie)
+        for d in g.deschideri:
+            d.rezultat = None
         return
     if cheie in ("titlu", "etaj", "familie"):
         setattr(g, cheie, v)
@@ -314,12 +448,22 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
     for i in idx:
         d = g.deschideri[i]
         x = d.intrari
-        if cheie in ("b", "h", "L", "L_ax", "L_liber"):
-            x[cheie] = _float(v, cheie)
-            if cheie == "L":
-                x.pop("L_liber", None)
+        if cheie in ("b", "h", "L", "L_ax"):
+            k = "L" if cheie == "L_ax" else cheie
+            x[k] = _float(v, cheie)
+            if k == "L":
                 x.pop("L_ax", None)
-                x.pop("zone_rigide", None)
+        elif cheie in ("L0", "L_liber"):  # lumina impusă; „auto” / 0 = automată
+            x["L0"] = None if v.strip().lower() in ("", "auto", "0") else _float(v, "L0")
+            x.pop("L_liber", None)
+        elif cheie == "inclinate":  # „2/20” = 2Ø20 pe direcție; „-” = fără
+            if v.strip() in ("", "-", "0"):
+                x["inclinate"] = None
+            else:
+                parti = v.replace("Ø", "/").replace("fi", "/").split("/")
+                if len(parti) != 2:
+                    raise EroareCli(f"inclinate: „{v}” nu e de forma n/Ø (ex. 2/20)")
+                x["inclinate"] = [int(_float(parti[0], "n")), _float(parti[1], "Ø")]
         elif cheie == "dc":
             if v.upper() not in ("DCL", "DCM", "DCH", ""):
                 raise EroareCli("dc: DCL, DCM sau DCH")
@@ -333,34 +477,36 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
                 raise EroareCli(f"{cheie}: {e}") from e
         elif cheie in ("zona.I", "zona.J"):
             x.setdefault("lungimi_zone", {})[cheie[-1]] = _float(v, cheie)
-        elif cheie == "etrieri" or cheie in {f"etrieri.{z}" for z in CAPETE}:
-            if "." in cheie and v == "-":
-                x.get("etrieri_zone", {}).pop(cheie.split(".")[1], None)
+        elif cheie in ("etrieri", "etrieri.I", "etrieri.camp", "etrieri.J"):
+            zona = cheie.partition(".")[2]
+            if zona and v.strip() == "-":
+                x.get("etrieri_zone", {}).pop(zona, None)
                 d.rezultat = None
                 continue
-            # „8/100/2” sau „8/100/2; 10/150/4”
             seturi = []
             for s in v.replace(";", " ").split():
                 parti = s.split("/")
-                if len(parti) not in (2, 3):
-                    raise EroareCli(f"etrieri: „{s}” nu e de forma Ø/pas/ramuri (ex. 8/100/2)")
-                try:
-                    ramuri = int(parti[2]) if len(parti) == 3 else 2
-                except ValueError as exc:
-                    raise EroareCli(f"etrieri: numărul de ramuri din „{s}” trebuie să fie întreg") from exc
-                seturi.append([_float(parti[0], "Ø"), _float(parti[1], "pas"), ramuri])
+                if len(parti) not in (2, 3, 4) or (len(parti) >= 3 and parti[2] != "2"):
+                    raise EroareCli(f"etrieri: „{s}” trebuie să fie Ø/pas_reazem/2/pas_câmp (ex. 8/100/2/150)")
+                diam, pas = _float(parti[0], "Ø"), _float(parti[1], "pas reazem")
+                camp = _float(parti[3], "pas câmp") if len(parti) == 4 else None
+                if min(diam, pas, camp if camp is not None else pas) <= 0:
+                    raise EroareCli("etrieri: diametrul și pașii trebuie să fie pozitivi")
+                seturi.append(SetEtrieri(diam, pas, 2, camp).ca_lista())
             if not seturi:
                 raise EroareCli("etrieri: cel puțin un set")
-            if cheie == "etrieri":
-                x["etrieri"] = seturi
+            if zona:
+                x.setdefault("etrieri_zone", {})[zona] = seturi
             else:
-                x.setdefault("etrieri_zone", {})[cheie.split(".")[1]] = seturi
+                x["etrieri"] = seturi
         elif "." in cheie and cheie.split(".", 1)[0] in CAPETE and cheie.split(".", 1)[1] in EFORTURI:
             c, e = cheie.split(".", 1)
             x["eforturi"][c][e] = _float(v, cheie)
+            x["surse"].pop(cheie, None)
         else:
             raise EroareCli(f"cheie necunoscută „{cheie}”. Chei: {', '.join(CHEI_MATERIALE)}, titlu, etaj, "
-                            "armare_continua; pe deschidere: b, h, L, dc, eticheta, jos, st, dr, etrieri, "
+                            "armare_continua; pe deschidere: b, h, L, L0, dc, eticheta, jos, st, dr, etrieri, "
+                            "inclinate, "
                             "I|camp|J.M_max|M_min|V_G")
         d.rezultat = None
 
@@ -377,22 +523,33 @@ def cmd_grinda_seteaza(a) -> tuple[dict, str]:
 
 
 def cmd_grinda_sterge(a) -> tuple[dict, str]:
+    from .redistribuire_automata import anuleaza_pentru
+
     pr = _incarca(a.fisier)
     g = _grinda(pr, a.grinda)
+    atinse = anuleaza_pentru(pr, [g])
     pr.grinzi.remove(g)
-    _salveaza(pr, a.fisier)
+    _recalculeaza_salveaza(pr, (x for x in atinse if x is not g), a.fisier)
     return {"id": g.id, "titlu": g.titlu}, f"Grinda {g.titlu} a fost scoasă din proiect."
 
 
-def cmd_calcul(a) -> tuple[dict, str]:
+def cmd_calcul(a) -> tuple[dict, str, int]:
     pr = _incarca(a.fisier)
-    grinzi = _grinzi(pr, a.grinda)
-    rez = {g.id: calculeaza_grinda(g) for g in grinzi}
+    grinzi = _grinzi(pr, a.grinda, a.etaj)
+    if not grinzi:
+        raise EroareCli("Nu există grinzi de verificat în selecție.")
+    if a.fara_redistribuiri:
+        from .redistribuire_automata import anuleaza_pentru
+        anuleaza_pentru(pr, grinzi)
+    prag, reazem_comun = _prag(pr)
+    rez = {g.id: calculeaza_grinda(g, prag, reazem_comun and not a.fara_redistribuiri) for g in grinzi}
     if a.salveaza:
         _salveaza(pr, a.fisier)
-    ok = all(r["ok"] for v in rez.values() for r in v)
-    d = {"ok": ok, "grinzi": [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "deschideri": rez[g.id]} for g in grinzi]}
-    t = "" if a.json else ("\n\n".join(_text_calcul(g, rez[g.id]) for g in grinzi) or "Proiectul nu are grinzi.")
+    out = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "ok": bool(rez[g.id]) and all(r["ok"] for r in rez[g.id]),
+            "deschideri": rez[g.id]} for g in grinzi]
+    ok = all(g["ok"] for g in out)
+    d = {"ok": ok, "fara_redistribuiri": a.fara_redistribuiri, "grinzi": out}
+    t = "" if a.json else "\n\n".join(_text_calcul(g, rez[g.id]) for g in grinzi)
     return d, t, (0 if ok else 2)
 
 
@@ -408,7 +565,10 @@ def reguli_pentru(a, pr: Proiect | None):
         except (OSError, ValueError, TypeError) as e:
             raise EroareCli(f"{a.reguli}: {e}") from e
     if pr is not None and pr.reguli_armare:
-        return Reguli.din_dict(pr.reguli_armare), "proiect"
+        try:
+            return Reguli.din_dict(pr.reguli_armare), "proiect"
+        except (ValueError, TypeError) as e:
+            raise EroareCli(f"regulile de armare ale proiectului nu sunt valide: {e}") from e
     return Reguli(), "implicite"
 
 
@@ -420,12 +580,18 @@ def _solutie_dict(prop, s) -> dict:
                      "armare": v.text, "As": round(v.As, 1), "M_Rd": round(v.M_Rd, 2), "raport": round(v.raport, 3)})
     return {"profil": prop.reguli.profile[s.profil].nume, "zone": zone,
             "armare": [{k: arm.text(c) for k, c in x.items()} for x in s.armare],
+            "reazeme_rand1_comun": list(s.reazeme_rand1 or ()),
+            "etrieri": [{"deschidere": e.deschidere + 1, "eticheta": e.eticheta, "ok": e.ok, "diametru": e.diametru,
+                         "pas": e.pas, "ramuri": e.ramuri, "text": e.text, "V_etr": round(e.V_etr, 2),
+                         "V_Rd_s": round(e.V_Rd_s, 2), "s_max": round(e.s_max, 1), "motiv": e.motiv,
+                         "seturi": e.seturi, "zone": e.zone, "inclinate": list(e.inclinate) if e.inclinate else None,
+                         "Asi_nec": None if e.Asi_nec is None else round(e.Asi_nec, 1)}
+                        for e in s.etrieri],
             "metrici": {k: v for k, v in s.metrici.items() if isinstance(v, (int, float, str))}}
 
 
-def _propune_grinda(g, reguli, sursa, a) -> tuple[dict, str, int]:
-    from .propunere import aplica, propune
-    from .propunere.motor import verifica
+def _propune_grinda(a, pr, g, reguli, sursa) -> tuple[dict, str, int]:
+    from .propunere import aplica, propune, verifica
 
     prop = propune(g, reguli)
     d = {"status": prop.status, "grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "reguli": sursa,
@@ -438,19 +604,33 @@ def _propune_grinda(g, reguli, sursa, a) -> tuple[dict, str, int]:
     sol = [prop.solutie] + prop.alternative
     d["solutie"] = _solutie_dict(prop, prop.solutie)
     d["alternative"] = [_solutie_dict(prop, s) for s in prop.alternative]
-    k = a.aplica or 0
-    if not 0 <= k < len(sol):
-        raise EroareCli(f"--aplica {k}: sunt {len(sol) - 1} alternative (0 = soluția recomandată)")
-    d["selectata"] = k
-    d["verificare"] = verifica(g, sol[k]) if k else prop.verificare
-    d["ok_calcul"] = all(v["ok"] for v in d["verificare"])
-    d["detaliere_necesara"] = any(v.get("inclinate", False) or v.get("cuplare", False) for v in d["verificare"])
-    selectata = d["alternative"][k - 1] if k else d["solutie"]
+    ales = a.aplica if a.aplica is not None else 0
+    if not 0 <= ales < len(sol):
+        raise EroareCli(f"--aplica {ales}: sunt {len(sol) - 1} alternative (0 = soluția recomandată)")
+    candidata = deepcopy(g)
+    aplica(candidata, sol[ales])
+    calcul = calculeaza_grinda(candidata, *_prag(pr))
+    ok = bool(calcul) and all(v["ok"] for v in calcul) and sol[ales].ok_etrieri
+    d["selectata"] = ales
+    d["ok_calcul"] = ok
+    d["detaliere_necesara"] = any(v.get("cuplare") or (v.get("inclinate") and not v.get("ok_inclinate"))
+                                  for v in calcul)
+    d["verificare_calcul"] = calcul
+    d["verificare"] = verifica(g, sol[ales], reguli) if ales else prop.verificare
+    selectata = d["alternative"][ales - 1] if ales else d["solutie"]
     L.append(f"  profil {selectata['profil']}")
+    for j in selectata["reazeme_rand1_comun"]:
+        L.append(f"  reazem {prop.model.etichete[j - 1]}–{prop.model.etichete[j]}: rândul 1 comun, călăreți locali")
     for z in selectata["zone"]:
         L.append(f"  {z['eticheta']:42} {z['armare']:22} As {z['As']:7.0f}  MEd {z['M_Ed']:8.1f}  "
-                 f"MRd {z['M_Rd']:8.1f}  {z['raport']:5.2f}")
-    for v in d["verificare"]:
+                 f"MRd {z['M_Rd']:8.1f}  {fmt_raport(z['raport'], 2, 5)}")
+    for e in selectata["etrieri"]:
+        incl = (f", înclinate {e['inclinate'][0]}Ø{e['inclinate'][1]:g} / direcție" if e["inclinate"] else "")
+        L.append(f"  etrieri {e['eticheta']}: {e['text']}{incl} {'' if e['ok'] else '– NU AJUNG '}({e['motiv']})")
+    for v, c in zip(d["verificare"], calcul):
+        if v["ok"] and not c["ok"]:
+            v["probleme"].append("Verificarea armării aplicate nu trece. Vezi rezultatul calculului deschiderii.")
+        v["ok"] = bool(c["ok"])
         L.append(f"  verificare {v['eticheta']}: {'OK' if v['ok'] else 'NU TRECE'}"
                  + "".join(f"\n    - {p}" for p in v["probleme"]) + "".join(f"\n    · {w}" for w in v["avertizari"]))
     for m in prop.mesaje:
@@ -458,16 +638,24 @@ def _propune_grinda(g, reguli, sursa, a) -> tuple[dict, str, int]:
     if a.alternative:
         for k, alt in enumerate(d["alternative"], 1):
             L.append(f"  alternativa {k} (profil {alt['profil']}): "
-                     + "; ".join(f"{z['zona']} {z['armare']}" for z in alt["zone"]))
+                     + "; ".join(f"{z['zona']} {z['armare']}" for z in alt["zone"])
+                     + ("; etrieri " + ", ".join(e["text"] for e in alt["etrieri"]) if alt["etrieri"] else ""))
     elif prop.alternative:
         L.append(f"  ({len(prop.alternative)} alternative: --alternative le arată)")
-    if a.strict and (not d["ok_calcul"] or d["detaliere_necesara"]):
-        L.append("  --strict: soluția selectată nu poate fi aplicată.")
+    if not ok or (a.strict and d["detaliere_necesara"]):
+        d["status"] = "insuficient"
+        L.append("Armarea aleasă nu trece verificarea completă." if not ok
+                 else "--strict: armarea aleasă necesită verificări de detaliere.")
         return d, "\n".join(L), 2
     if a.aplica is not None:
-        aplica(g, sol[k])
-        calculeaza_grinda(g)
+        g.deschideri = candidata.deschideri
     return d, "\n".join(L), 0
+
+
+def _grinzi_din_pachet(pr: Proiect, pachet: str) -> list[GrindaProiect]:
+    if pachet not in pr.pachete:
+        raise EroareCli(f"Pachet necunoscut: {pachet}")
+    return [g for g in pr.grinzi if g.pachet == pachet]
 
 
 def cmd_propune(a) -> tuple[dict, str, int]:
@@ -476,68 +664,290 @@ def cmd_propune(a) -> tuple[dict, str, int]:
         raise EroareCli("Alege o grindă, --toate sau --pachet.")
     if a.grinda:
         grinzi = [_grinda(pr, a.grinda)]
-    elif a.pachet:
-        if a.pachet not in pr.pachete:
-            raise EroareCli(f"Pachet necunoscut: {a.pachet}")
-        grinzi = [g for g in pr.grinzi if g.pachet == a.pachet]
     else:
-        grinzi = pr.grinzi
+        grinzi = _grinzi_din_pachet(pr, a.pachet) if a.pachet else pr.grinzi
     if not grinzi:
         raise EroareCli("Selecția nu conține grinzi.")
     reguli, sursa = reguli_pentru(a, pr)
-    rezultate = [_propune_grinda(g, reguli, sursa, a) for g in grinzi]
-    mesaje = [mesaj for _, mesaj, _ in rezultate]
-    date = [d for d, _, _ in rezultate]
-    cod = max(c for _, _, c in rezultate)
-    out = date[0] if a.grinda else {"grinzi": date, "pachet": a.pachet}
+    rezultate = [_propune_grinda(a, pr, g, reguli, sursa) for g in grinzi]
+    date, mesaje, coduri = zip(*rezultate)
+    cod = max(coduri)
+    out = date[0] if a.grinda else {"grinzi": list(date), "pachet": a.pachet}
+    text = "\n".join(mesaje)
     if a.aplica is not None and cod == 0:
         cale = _salveaza(pr, a.iesire or a.fisier)
         for d in date:
             d["aplicata"] = a.aplica
         out["salvat"] = cale
-        mesaje.append(f"Proiect salvat în {cale}")
-    return out, "\n".join(mesaje), cod
+        text += f"\nProiect salvat în {cale}"
+    return out, text, cod
 
 
-def cmd_redistribuire(a) -> tuple[dict, str]:
-    from .redistribuire import studiu
-
-    try:
-        date = json.loads(Path(a.fisier).read_text(encoding="utf-8-sig"))
-        rezultat = studiu(date, a.procent)
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
-        raise EroareCli(f"Diagrame de studiu invalide: {exc}") from exc
-    if bool(a.proiect) != bool(a.grinda):
-        raise EroareCli("Pentru verificarea secțiunilor, specifică atât --proiect, cât și --grinda.")
-    if a.proiect:
-        rezultat["verificari"] = _verifica_studiu(_grinda(_incarca(a.proiect), a.grinda), rezultat)
-    if a.iesire:
-        cale = Path(a.iesire)
-        cale.write_text(json.dumps(rezultat, ensure_ascii=False, indent=1, allow_nan=False), encoding="utf-8")
-        rezultat["fisier"] = str(cale)
-    return rezultat, (f"Studiu {a.procent:g}% pe {len(rezultat['cazuri'])} cazuri semnate. "
-                      "Verificarea nodurilor rămâne deschisă." + (f" Rezultate: {a.iesire}" if a.iesire else ""))
+# ---------------------------------------------------------------- propune și calculează tot
 
 
-def _verifica_studiu(g, rezultat):
-    from copy import deepcopy
+def cmd_armeaza(a) -> tuple[dict, str, int]:
+    """Propune și verifică grinzile alese. Redistribuirile automate se cer explicit."""
+    import time
 
-    indici = {str(d.index) for d in g.deschideri}
-    for c in rezultat["cazuri"]:
-        if {str(d["id"]) for d in c["deschideri"]} != indici:
-            raise EroareCli(f"{c['id']}: ID-urile deschiderilor trebuie să corespundă grinzii {g.titlu}.")
-    verificari = {}
-    for faza in ("initial", "studiu"):
-        grinda = deepcopy(g)
-        for d in grinda.deschideri:
-            diagrame = [x[faza] for c in rezultat["cazuri"] for x in c["deschideri"] if str(x["id"]) == str(d.index)]
-            for zona, randuri in (("I", [r[0] for r in diagrame]),
-                                  ("camp", [x for r in diagrame for x in r[1:-1]]), ("J", [r[-1] for r in diagrame])):
-                ef = d.intrari["eforturi"][zona]
-                ef["M_max"] = max(0.0, max(x["M"] for x in randuri))
-                ef["M_min"] = min(0.0, min(x["M"] for x in randuri))
-        verificari[faza] = calculeaza_grinda(grinda)
-    return verificari
+    from . import redistribuire_automata as ra
+    from . import redistribuire_verticala as rv
+    pr = _incarca(a.fisier)
+    grinzi = _grinzi(pr, a.grinda, a.etaj)
+    if not grinzi:
+        raise EroareCli("nicio grindă aleasă")
+    reguli, sursa = reguli_pentru(a, pr)
+    if a.fara_redistribuiri and a.fara is not None:
+        raise EroareCli("Alege --fara-redistribuiri sau --fara pentru a exclude numai pașii indicați.")
+    cu_redistribuiri = a.cu_redistribuiri or a.fara is not None
+    pasi = tuple(p for p in ra.PASI if p not in (a.fara or ())) if cu_redistribuiri else ()
+    if cu_redistribuiri:
+        if "camp" not in pasi:
+            reguli = replace(reguli, redistribuire_camp=False)
+    else:
+        reguli = replace(reguli, redistribuire_reazem_comun=False, permite_redistribuire=False,
+                        redistribuire_camp=False, redistribuire_plan=False, redistribuire_verticala=False)
+        if not a.de_la_zero and any(
+            d.intrari.get("redistribuire_camp") or d.intrari.get("redistribuire_reazeme")
+            or rv.inregistrari(d.intrari) for g in grinzi for d in g.deschideri
+        ):
+            raise EroareCli("Selecția are redistribuiri deja salvate. Folosește --de-la-zero cu -o pentru o copie "
+                            "fără ele, sau --cu-redistribuiri pentru a le păstra.")
+    if a.de_la_zero:
+        ra.anuleaza_pentru(pr, grinzi)
+    t0 = time.time()
+
+    def progres(k, n, text):
+        if a.progres:
+            print(f"[{k}/{n}] {text}", file=sys.stderr, flush=True)
+        return True
+
+    fara_reazem = {g.id for g in grinzi} if not cu_redistribuiri else ()
+    stari = ra.armeaza_tot(pr, grinzi, reguli, pasi, progres, fara_reazem_comun=fara_reazem)
+    cale = _salveaza(pr, a.iesire or a.fisier)
+    ok = sum(st.ok for st in stari)
+    d = {"reguli": sursa, "cu_redistribuiri": cu_redistribuiri, "pasi": list(pasi),
+         "timp": round(time.time() - t0, 1), "salvat": cale,
+         "grinzi": [{"id": st.grinda.id, "titlu": st.grinda.titlu, "etaj": st.grinda.etaj, "stare": st.stare,
+                     "ok": st.ok, "folosite": st.rezolvare.folosite if st.rezolvare else [], "mesaj": st.mesaj,
+                     "jurnal": st.rezolvare.pasi if st.rezolvare and a.jurnal else None,
+                     "verificari": [{"deschidere": d.index, "eticheta": d.eticheta, "rezultat": d.rezultat}
+                                    for d in st.grinda.deschideri]} for st in stari]}
+    L = [f"Propune și calculează tot (reguli {sursa}; redistribuiri: "
+         f"{', '.join(ra.NUME[p] for p in pasi) or 'niciuna'}): {len(stari)} grinzi, {time.time() - t0:.0f} s"]
+    for st in stari:
+        L.append(f"  {'OK ' if st.ok else 'NU '} {st.grinda.titlu} / {st.grinda.etaj}: {st.text()}")
+        if a.jurnal and st.rezolvare is not None:
+            L += [f"        {x}" for x in st.rezolvare.pasi]
+    L.append(f"verificate complet: {ok} / {len(stari)}; salvat în {cale}")
+    return d, "\n".join(L), 0 if ok == len(stari) else 2
+
+
+# ---------------------------------------------------------------- redistribuiri alese manual
+
+
+def _recalculeaza_salveaza(pr: Proiect, grinzi, cale: str) -> None:
+    for x in {id(x): x for x in grinzi}.values():
+        calculeaza_grinda(x, *_prag(pr))
+    _salveaza(pr, cale)
+
+
+def cmd_manual_arata(a) -> tuple[dict, str]:
+    from . import redistribuire as red
+    from . import redistribuire_camp as rc
+    from . import redistribuire_manuala as rm
+    from . import redistribuire_verticala as rv
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    transferuri = {t.cedeaza: t for t in red.aplica(g, *_prag(pr)) if t.manual} if all(
+        d.rezultat for d in g.deschideri) else {}
+    reazeme = []
+    for c, p in red.manuale(g):
+        t = transferuri.get(c)
+        reazeme.append({"cedeaza": f"D{c[0] + 1}:{c[1]}", "preia": f"D{p[0] + 1}:{p[1]}",
+                        "deficit": None if t is None else round(t.deficit, 2), "ok": None if t is None else t.ok,
+                        "motiv": None if t is None else t.motiv})
+    delte = [{"deschidere": i + 1, "st": rc.factori(d.intrari)[0], "dr": rc.factori(d.intrari)[1],
+              "sursa": (rc.citeste(d.intrari) or {}).get("sursa")} for i, d in enumerate(g.deschideri)
+             if rc.citeste(d.intrari)]
+    seism = [{"deschidere": i + 1, "sens": r.get("sens"), "dk": r.get("dk"), "rol": r.get("rol"), "tip": rv.tip(r),
+              "grup": r.get("grup"), "manual": str(r.get("grup", "")).startswith(rm.PREFIX),
+              "tinta": f"{r.get('grinda', '')}@{r.get('tinta', '')}"}
+             for i, d in enumerate(g.deschideri) for r in rv.inregistrari(d.intrari)]
+    L = [f"Redistribuirile grinzii {g.titlu} / {g.etaj}"]
+    L.append("  reazem → reazem (ales): " + ("niciuna" if not reazeme else ""))
+    for r in reazeme:
+        L.append(f"    {r['cedeaza']} → {r['preia']}: " + ("fără deficit (nimic de cedat)" if r["deficit"] is None else
+                                                          f"ΔM {r['deficit']:.1f} kNm, {'ok' if r['ok'] else 'NU: ' + str(r['motiv'])}"))
+    L.append("  reazem → câmp (δ): " + ("niciuna" if not delte else ""))
+    for x in delte:
+        L.append(f"    D{x['deschidere']}: st {x['st']:.0%}, dr {x['dr']:.0%} ({x['sursa']})")
+    L.append("  din seism (pe verticală / în plan): " + ("niciuna" if not seism else ""))
+    for x in seism:
+        L.append(f"    D{x['deschidere']} sensul {x['sens']}: {float(x['dk']):+.3f} ({x['rol']}, {x['tip']}"
+                 f"{', ales' if x['manual'] else ''}; ținta {x['tinta']})")
+    for i, d in enumerate(g.deschideri):
+        k = {s: rv.factor(d.intrari, s) for s in ("I", "J")}
+        if any(abs(v - 1) > 1e-6 for v in k.values()):
+            L.append(f"    D{i + 1}: factorul momentelor din seism I × {k['I']:.3f}, J × {k['J']:.3f}")
+    return {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "reazem_reazem": reazeme, "delta": delte,
+            "seism": seism}, "\n".join(L)
+
+
+def cmd_manual_reazem(a) -> tuple[dict, str]:
+    from . import redistribuire as red
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    c = _fata(g, a.cedeaza)
+    if a.sterge:
+        if not red.sterge_manual(g, c):
+            raise EroareCli(f"D{c[0] + 1}:{c[1]} nu are o redistribuire aleasă spre alt reazem")
+        _recalculeaza_salveaza(pr, [g], a.fisier)
+        return {"sters": f"D{c[0] + 1}:{c[1]}"}, f"Săgeata D{c[0] + 1} {red.FATA[c[1]]} → … a fost ștearsă."
+    if not a.preia:
+        raise EroareCli("dă reazemul care preia (ex. D3:dr) sau --sterge")
+    p = _fata(g, a.preia)
+    if c == p:
+        raise EroareCli("reazemul care cedează și cel care preia sunt aceleași")
+    if red.fete_comune(g, c, p):
+        raise EroareCli("fețele aceluiași reazem interior se redistribuie automat (reazemul comun), nu se aleg")
+    red.seteaza_manual(g, c, p)
+    calculeaza_grinda(g, *_prag(pr))
+    t = next((t for t in red.aplica(g, *_prag(pr)) if t.manual and t.cedeaza == c), None)
+    _salveaza(pr, a.fisier)
+    txt = (red.text(g, t) if t is not None else
+           f"D{c[0] + 1} {red.FATA[c[1]]} → D{p[0] + 1} {red.FATA[p[1]]}: pusă; acum reazemul nu are deficit "
+           "(M_Rd ≥ M_Ed), deci nu cedează nimic.")
+    return ({"cedeaza": f"D{c[0] + 1}:{c[1]}", "preia": f"D{p[0] + 1}:{p[1]}",
+             "deficit": None if t is None else t.deficit, "ok": None if t is None else t.ok}, txt)
+
+
+def cmd_manual_delta(a) -> tuple[dict, str]:
+    from . import redistribuire_camp as rc
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    i, f = _fata(g, a.reazem)
+    reguli, _ = reguli_pentru(a, pr)
+    v = a.valoare / 100 if a.valoare > 1 else a.valoare
+    lim = rc.limita_fata(g, i, f, reguli)
+    if v > lim + 1e-9:
+        raise EroareCli(f"δ = {v:.0%} peste limita feței ({lim:.0%}: limita din reguli și reducerea combinată)")
+    atinse = rc.seteaza_fata(g, i, f, v, rc.Setari.din_reguli(reguli))
+    _recalculeaza_salveaza(pr, [g], a.fisier)
+    s = (g.deschideri[i].rezultat or {}).get("sectiuni", {}).get(f, {})
+    return ({"deschideri": [j + 1 for j in atinse], "delta": v, "raport": s.get("raport")},
+            f"δ = {v:.0%} pe D{i + 1} {f} (deschiderile {', '.join(f'D{j + 1}' for j in atinse)}); "
+            f"MRd/MEd = {fmt_raport(s.get('raport'))}")
+
+
+def cmd_manual_transfer(a) -> tuple[dict, str, int]:
+    from . import redistribuire_manuala as rm
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    if a.anuleaza:
+        atinse = rm.anuleaza(pr, g)
+        _recalculeaza_salveaza(pr, atinse, a.fisier)
+        return {"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]}, \
+            f"Transferurile alese cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi).", 0
+    if not a.reazem:
+        raise EroareCli("dă reazemul care cedează (ex. D1:st) sau --anuleaza")
+    j, f = _fata(g, a.reazem)
+    sens = "I" if f == "st" else "J"
+    reguli, _ = reguli_pentru(a, pr)
+    tinta, cand = rm.candidati(pr, g, j, sens, reguli)
+
+    def descrie(c):
+        m = c.membru
+        return (f"{m.grinda.titlu}@{m.grinda.etaj} D{m.j + 1}:{'st' if m.sens == 'I' else 'dr'} ({c.tip}, "
+                f"rezervă {c.rezerva:.0f} kNm)")
+
+    if a.lista or not a.spre:
+        L = [f"{g.titlu} / {g.etaj} D{j + 1}:{f} (sensul {sens}): S = {tinta.S:.0f} kNm, factor {tinta.k0:.3f}, "
+             f"minim admis {tinta.k_jos:.3f}; poate prelua:"]
+        L += [f"  {descrie(c)}" for c in cand]
+        return {"tinta": {"S": tinta.S, "k0": tinta.k0, "k_jos": tinta.k_jos},
+                "candidati": [descrie(c) for c in cand]}, "\n".join(L), 0
+    for sel, fata in a.spre:
+        gx = _grinda(pr, sel)
+        jx, fx = _fata(gx, fata)
+        sx = "I" if fx == "st" else "J"
+        c = next((c for c in cand if c.membru.grinda is gx and c.membru.j == jx and c.membru.sens == sx), None)
+        if c is None:
+            raise EroareCli(f"{gx.titlu}@{gx.etaj} D{jx + 1}:{fx} nu poate prelua de la {g.titlu} / {g.etaj} "
+                            f"D{j + 1}:{f} (nu e aliniată / paralelă sau sensul nu corespunde). Candidații: "
+                            + "; ".join(descrie(c) for c in cand))
+        c.ales = True
+    if a.reducere is not None:
+        reducere = a.reducere / 100 if a.reducere > 1 else a.reducere
+    else:
+        reducere = max(min(tinta.k0 - tinta.k_tinta if tinta.deficitar else 0.0, tinta.k0 - tinta.k_jos), 0.0)
+        if reducere <= 1e-9:
+            raise EroareCli("reazemul nu are deficit: dă reducerea dorită cu --reducere (ex. 0.03)")
+    ok, mesaj = rm.distribuie(tinta, cand, reducere)
+    atinse = rm.aplica(pr, g, j, sens, tinta, cand)
+    _recalculeaza_salveaza(pr, atinse, a.fisier)
+    L = [f"Transfer ales: {g.titlu} / {g.etaj} D{j + 1}:{f} factor {tinta.k0:.3f} → {tinta.k:.3f} – {mesaj}"]
+    L += [f"  preia {descrie(c)}: factor {c.membru.k0:.3f} → {c.membru.k:.3f}" for c in cand if c.ales]
+    L += [f"  {x.titlu} / {x.etaj}: verificare {'ok' if all((d.rezultat or {}).get('ok') for d in x.deschideri) else 'NU'}"
+          for x in atinse]
+    return ({"ok": ok, "mesaj": mesaj, "factor": tinta.k, "atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
+            "\n".join(L), 0 if ok else 2)
+
+
+# ---------------------------------------------------------------- schița armării, ca în program
+
+
+def _nume_fisier(s: str) -> str:
+    import re
+    return re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_") or "grinda"
+
+
+def cmd_schita(a) -> tuple[dict, str]:
+    """Schița fiecărei grinzi exact ca în tabul „Schiță interactivă”: armătura, M_Rd / M_Ed, etrierii, redistribuirea
+    pe reazemele comune, δ reazem → câmp, „seism × k”, săgețile reazem → reazem, plus – unde există – vederile „Pe
+    verticală” și „În plan” cu transferurile din seism."""
+    from . import redistribuire as red
+    from . import redistribuire_verticala as rv
+    pr = _incarca(a.fisier)
+    grinzi = _grinzi(pr, a.grinda, a.etaj)
+    if not grinzi:
+        raise EroareCli("nicio grindă aleasă")
+    _qt_aplicatie()
+    from .gui.armare_schita import exporta
+    from .gui.schita_interactiva import DesenSchita
+    from .gui.tema import CULORI
+    reguli, _ = reguli_pentru(a, pr)
+    c = CULORI[a.tema]
+    vederi = set(a.vederi or ["auto"])
+    director = Path(a.iesire)
+    prag = _prag(pr)
+    for x in pr.grinzi:  # transferurile din seism și δ schimbă și vecinii: totul calculat cu datele curente
+        if a.recalculeaza or any(d.rezultat is None for d in x.deschideri):
+            calculeaza_grinda(x, *prag)
+    scrise = []
+    for g in grinzi:
+        transferuri = red.aplica(g, *prag)
+        nr = pr.grinzi.index(g) + 1
+        baza = director / _nume_fisier(g.etaj or "fara_etaj") / f"{nr:03d}_{_nume_fisier(g.titlu)}"
+        baza.parent.mkdir(parents=True, exist_ok=True)
+        tipuri = {rv.tip(r) for d in g.deschideri for r in rv.inregistrari(d.intrari)}
+        moduri = ["grinda"] if vederi & {"auto", "grinda"} else []
+        for m in ("verticala", "plan"):
+            if m in vederi or ("auto" in vederi and m in tipuri):
+                moduri.append(m)
+        desen = DesenSchita(g, pr, reguli, transferuri)
+        for m in moduri:
+            cale = baza.with_name(baza.name + ("" if m == "grinda" else f"_{m}") + f".{a.format}")
+            exporta(desen.scena(m, c), cale, a.latime, c["desen_fundal"])
+            scrise.append(str(cale))
+        if "deschideri" in vederi:
+            for i, d in enumerate(g.deschideri):
+                cale = baza.with_name(baza.name + f"_D{d.index}.{a.format}")
+                exporta(DesenSchita(g, pr, reguli, transferuri, [i]).scena("grinda", c), cale, a.latime,
+                        c["desen_fundal"])
+                scrise.append(str(cale))
+    return ({"fisiere": scrise, "grinzi": len(grinzi)},
+            f"{len(scrise)} schițe pentru {len(grinzi)} grinzi în {director}")
 
 
 # ---------------------------------------------------------------- raport
@@ -571,21 +981,204 @@ def html_in_pdf(cale_html: Path, cale_pdf: Path, timp_max: int = 120_000) -> Pat
     return Path(cale_pdf)
 
 
+def cmd_vertical(a) -> tuple[dict, str, int]:
+    from dataclasses import replace
+
+    from . import redistribuire_verticala as rv
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    reguli, _ = reguli_pentru(a, pr)
+    if a.anuleaza:
+        atinse = rv.anuleaza(pr, g)
+        for x in atinse:
+            calculeaza_grinda(x, *_prag(pr))
+        _salveaza(pr, a.fisier)
+        return ({"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
+                f"Transferurile cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi recalculate).", 0)
+    s = rv.Setari.din_reguli(reguli)
+    if not (s.activa or a.permite):
+        raise EroareCli("redistribuirea pe verticală e dezactivată în regulile de armare: activeaz-o cu "
+                        "`reguli seteaza --proiect P.grinzi redistribuire_verticala=true` sau rulează cu --permite")
+    if a.etaje:
+        s = replace(s, etaje=a.etaje)
+    if a.limita is not None:
+        s = replace(s, limita=min(a.limita, rv.LIMITA_MAXIMA))
+    if a.cascada is not None:
+        s = replace(s, cascada=a.cascada)
+    if a.cascada_max:
+        s = replace(s, cascada_max=a.cascada_max)
+    an = rv.analizeaza(pr, g, reguli, s)
+    if a.schita:
+        from .schite_redistribuire import randuri_analiza, svg_elevatie
+        Path(a.schita).write_text(svg_elevatie(randuri_analiza(an), f"Redistribuire pe verticală – {g.titlu} / "
+                                                                  f"{g.etaj}"), encoding="utf-8")
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "etaje": s.etaje, "limita": s.limita,
+         "cascada": s.cascada, "cascada_max": s.cascada_max,
+         "fereastra": an.fereastra, "necesar": an.necesar, "ok": an.ok, "avertizari": an.avertizari,
+         "sensuri": [{"deschidere": s.deschidere + 1, "sens": s.sens, "necesar": s.necesar, "ok": s.ok,
+                      "motiv": s.motiv, "deficit": s.deficit, "rezerva_actuala": s.rezerva_act,
+                      "rezerva_maxima": s.rezerva_max, "fereastra_etaje": s.raza,
+                      "membri": [{"etaj": m.etaj, "dz": m.dz, "S": m.S, "k0": m.k0, "k": m.k,
+                                  "cap_actuala": m.cap_act, "cap_maxima": m.cap_max, "rearmare": m.rearmare,
+                                  "rol": "tinta" if m is s.tinta else "cedeaza" if m in s.cedeaza
+                                  else "donator" if m in s.donatori else "fara_rezerva"}
+                                 for m in s.membri]}
+                     for s in an.sensuri]}
+    L = [rv.text(an)]
+    if not a.aplica:
+        return d, "\n".join(L), 0 if an.ok else 2
+    if not an.necesar:
+        return d, "\n".join(L + ["Nimic de aplicat."]), 0
+    if not an.ok:
+        return d, "\n".join(L + ["Nu se aplică: redistribuirea nu acoperă deficitul."]), 2
+    rezultate = []
+    for x, stare in rv.aplica_si_rearmeaza(pr, an, reguli):
+        calculeaza_grinda(x, *_prag(pr))
+        rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": stare,
+                          "ok": all((dd.rezultat or {}).get("ok") for dd in x.deschideri)})
+        L.append(f"  {x.titlu} / {x.etaj}: re-armare {stare}, verificare {'ok' if rezultate[-1]['ok'] else 'NU'}")
+    _salveaza(pr, a.fisier)
+    d["aplicat"] = rezultate
+    return d, "\n".join(L), 0 if all(r["ok"] for r in rezultate) else 2
+
+
+def cmd_plan(a) -> tuple[dict, str, int]:
+    from dataclasses import replace
+
+    from . import redistribuire_plan as rp
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    reguli, _ = reguli_pentru(a, pr)
+    if a.anuleaza:
+        atinse = rp.anuleaza(pr, g)
+        for x in atinse:
+            calculeaza_grinda(x, *_prag(pr))
+        _salveaza(pr, a.fisier)
+        return ({"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
+                f"Transferurile în plan cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi).", 0)
+    s = rp.Setari.din_reguli(reguli)
+    if not (s.activa or a.permite):
+        raise EroareCli("redistribuirea în plan e dezactivată în regulile de armare: activeaz-o cu "
+                        "`reguli seteaza --proiect P.grinzi redistribuire_plan=true` sau rulează cu --permite")
+    if a.limita is not None:
+        s = replace(s, limita=min(a.limita, 0.30))
+    an = rp.analizeaza(pr, g, reguli, s)
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "limita": s.limita, "paralele": an.paralele,
+         "necesar": an.necesar, "ok": an.ok, "avertizari": an.avertizari,
+         "sensuri": [{"deschidere": x.deschidere + 1, "sens": x.sens, "necesar": x.necesar, "ok": x.ok,
+                      "motiv": x.motiv, "deficit": x.deficit, "rezerva_maxima": x.rezerva_max,
+                      "membri": [{"grinda": m.etaj, "sens": m.sens, "S": m.S, "k0": m.k0, "k": m.k,
+                                  "rol": "tinta" if m is x.tinta else "donator" if m in x.donatori else "fara_rezerva"}
+                                 for m in x.membri]} for x in an.sensuri]}
+    L = [rp.text(an)]
+    if not a.aplica:
+        return d, "\n".join(L), 0 if an.ok else 2
+    if not an.necesar or not an.ok:
+        return d, "\n".join(L + ["Nimic de aplicat." if not an.necesar else "Nu se aplică: nu acoperă deficitul."]), \
+            0 if not an.necesar else 2
+    rezultate = []
+    for x, stare in rp.aplica_si_rearmeaza(pr, an, reguli):
+        calculeaza_grinda(x, *_prag(pr))
+        ok = all((dd.rezultat or {}).get("ok") for dd in x.deschideri)
+        rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": stare, "ok": ok})
+        L.append(f"  {x.titlu} / {x.etaj}: re-armare {stare}, verificare {'ok' if ok else 'NU'}")
+    _salveaza(pr, a.fisier)
+    d["aplicat"] = rezultate
+    return d, "\n".join(L), 0 if all(r["ok"] for r in rezultate) else 2
+
+
+def cmd_rezolva(a) -> tuple[dict, str, int]:
+    from . import redistribuire_automata as ra
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    reguli, _ = reguli_pentru(a, pr)
+    pasi = tuple(p for p in ra.PASI if p not in (a.fara or []))
+    rez = ra.rezolva(pr, g, reguli, pasi)
+    if rez.ok:
+        _salveaza(pr, getattr(a, "iesire", None) or a.fisier)
+    d = {"grinda": {"id": g.id, "titlu": g.titlu, "etaj": g.etaj}, "ok": rez.ok, "folosite": rez.folosite,
+         "atinse": [f"{x.titlu}@{x.etaj}" for x in rez.atinse], "jurnal": rez.pasi}
+    return d, rez.text(), 0 if rez.ok else 2
+
+
+def cmd_diagrama(a) -> tuple[dict, str]:
+    """Schițele redistribuirilor aplicate unei grinzi: elevația verticală și diagrama reazem → câmp, ca SVG."""
+    from . import redistribuire_verticala as rv
+    from .redistribuire_camp import citeste
+    from .schite_redistribuire import randuri_proiect, svg_camp, svg_elevatie
+    pr = _incarca(a.fisier)
+    g = _grinda(pr, a.grinda)
+    baza = Path(a.iesire)
+    baza = baza.with_suffix("") if baza.suffix.lower() == ".svg" else baza
+    scrise = []
+    if any(rv.are_factori(d.intrari) for d in g.deschideri):
+        cale = baza.parent / f"{baza.name}_elevatie.svg"
+        cale.write_text(svg_elevatie(randuri_proiect(pr, g), f"Redistribuire pe verticală – {g.titlu}"),
+                        encoding="utf-8")
+        scrise.append(str(cale))
+    for d in g.deschideri:
+        if citeste(d.intrari):
+            cale = baza.parent / f"{baza.name}_D{d.index}_camp.svg"
+            cale.write_text(svg_camp(d.intrari, f"Redistribuire reazem → câmp – {g.titlu} D{d.index} · {d.eticheta}"),
+                            encoding="utf-8")
+            scrise.append(str(cale))
+    return {"fisiere": scrise}, ("\n".join(scrise) if scrise else
+                                 f"{g.titlu} / {g.etaj} nu are redistribuiri aplicate (verticală sau în câmp).")
+
+
+def cmd_redistribuire(a) -> tuple[dict, str]:
+    from .studiu_redistribuire import studiu
+
+    try:
+        date = json.loads(Path(a.fisier).read_text(encoding="utf-8-sig"))
+        rezultat = studiu(date, a.procent)
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise EroareCli(f"Diagrame de studiu invalide: {exc}") from exc
+    if bool(a.proiect) != bool(a.grinda):
+        raise EroareCli("Pentru verificarea secțiunilor, specifică atât --proiect, cât și --grinda.")
+    if a.proiect:
+        rezultat["verificari"] = _verifica_studiu(_grinda(_incarca(a.proiect), a.grinda), rezultat)
+    if a.iesire:
+        cale = Path(a.iesire)
+        cale.write_text(json.dumps(rezultat, ensure_ascii=False, indent=1, allow_nan=False), encoding="utf-8")
+        rezultat["fisier"] = str(cale)
+    return rezultat, (f"Studiu {a.procent:g}% pe {len(rezultat['cazuri'])} cazuri semnate. "
+                      "Verificarea nodurilor rămâne deschisă." + (f" Rezultate: {a.iesire}" if a.iesire else ""))
+
+
+def _verifica_studiu(g, rezultat):
+    from copy import deepcopy
+
+    indici = {str(d.index) for d in g.deschideri}
+    for c in rezultat["cazuri"]:
+        if {str(d["id"]) for d in c["deschideri"]} != indici:
+            raise EroareCli(f"{c['id']}: ID-urile deschiderilor trebuie să corespundă grinzii {g.titlu}.")
+    verificari = {}
+    for faza in ("initial", "studiu"):
+        grinda = deepcopy(g)
+        for d in grinda.deschideri:
+            for cheie in ("redistribuire_camp", "redistribuire_reazeme", "redistribuire_verticala"):
+                d.intrari.pop(cheie, None)
+            diagrame = [x[faza] for c in rezultat["cazuri"] for x in c["deschideri"] if str(x["id"]) == str(d.index)]
+            for zona, randuri in (("I", [r[0] for r in diagrame]),
+                                  ("camp", [x for r in diagrame for x in r[1:-1]]), ("J", [r[-1] for r in diagrame])):
+                ef = d.intrari["eforturi"][zona]
+                ef["M_max"] = max(0.0, max(x["M"] for x in randuri))
+                ef["M_min"] = min(0.0, min(x["M"] for x in randuri))
+        verificari[faza] = calculeaza_grinda(grinda, redistribuire=False)
+    return verificari
+
+
 def cmd_raport(a) -> tuple[dict, str]:
     import tempfile
     pr = _incarca(a.fisier)
-    if a.pachet:
-        if a.grinda:
-            raise EroareCli("Alege grinzile sau --pachet.")
-        if a.pachet not in pr.pachete:
-            raise EroareCli(f"Pachet necunoscut: {a.pachet}")
-        grinzi = [g for g in pr.grinzi if g.pachet == a.pachet]
-    else:
-        grinzi = _grinzi(pr, a.grinda)
+    if a.pachet and (a.grinda or a.etaj):
+        raise EroareCli("Alege grinzile, etajele sau --pachet.")
+    grinzi = _grinzi_din_pachet(pr, a.pachet) if a.pachet else _grinzi(pr, a.grinda, a.etaj)
     if not grinzi:
         raise EroareCli("Proiectul nu are grinzi.")
     for g in grinzi:
-        calculeaza_grinda(g)  # raportul folosește rezultatele (și schițele lor)
+        calculeaza_grinda(g, *_prag(pr))  # raportul folosește rezultatele (și schițele lor)
     iesire = Path(a.iesire)
     ext = iesire.suffix.lower()
     if ext not in (".html", ".htm", ".pdf"):
@@ -716,9 +1309,11 @@ def cmd_reguli_seteaza(a) -> tuple[dict, str]:
     setate = {}
     for k, v in _atribuiri(a.valori):
         setattr(r, k, _valoare_regula(r, k, v))
-        setate[k] = getattr(r, k) if not isinstance(getattr(r, k), list) else v
+        setate[k] = v
+    reguli = r.ca_dict()
+    Reguli.din_dict(reguli)
     if pr is not None:
-        pr.reguli_armare = r.ca_dict()
+        pr.reguli_armare = reguli
         _salveaza(pr, a.proiect)
         unde = a.proiect
     else:
@@ -730,7 +1325,12 @@ def cmd_reguli_seteaza(a) -> tuple[dict, str]:
 # ---------------------------------------------------------------- ETABS
 
 
-def _sap(a, pr: Proiect | None = None):
+def _sap():
+    from .etabs.conexiune import ataseaza
+    return ataseaza()
+
+
+def _sursa_etabs(a, pr: Proiect | None = None):
     from .etabs.conexiune import ataseaza
     if a.xml:
         from .etabs.xml import ModelXml
@@ -747,45 +1347,72 @@ def _sap(a, pr: Proiect | None = None):
             return ModelXml(a.xml, niveluri, combinatii)
         except (KeyError, ValueError) as exc:
             raise EroareCli(f"Date XML ETABS invalide în {a.xml}: {exc}") from exc
-    return ataseaza(a.pid) if a.pid is not None else ataseaza()
+    return ataseaza(a.pid) if a.pid is not None else _sap()
 
 
 def _setari(a, pr: Proiect | None = None):
+    from .etabs.citire import lista_combinatii
     from .etabs.furnizor import SetariEtabs
-    s = a.seism or (pr.combinatie_seismica if pr else "") or SetariEtabs.combinatie_seismica
-    g = a.grav or (pr.combinatie_gravitationala if pr else "") or SetariEtabs.combinatie_gravitationala
-    return SetariEtabs(s, g, camp_maxim=a.camp == "maxim")
+    seism = lista_combinatii(a.seism if a.seism is not None else pr.combinatie_seismica if pr else "")
+    grav = lista_combinatii(a.grav if a.grav is not None else pr.combinatie_gravitationala if pr else "")
+    if len(seism) != 1 or len(grav) != 1:
+        raise EroareCli("Alege o singură combinație ETABS pentru fiecare dintre --seism și --grav, "
+                        "sau folosește selecția salvată în proiect. Vezi `etabs model --json`.")
+    return SetariEtabs(seism[0], grav[0], camp_maxim=a.camp == "maxim")
+
+
+def _combinatii_schimbate(pr: Proiect, setari) -> bool:
+    from .etabs.citire import lista_combinatii
+    return (set(lista_combinatii(pr.combinatie_seismica)) !=
+            set(lista_combinatii(setari.combinatie_seismica))
+            or pr.combinatie_gravitationala.strip() != setari.combinatie_gravitationala)
 
 
 def _model_lanturi(sap, a, pr: Proiect | None = None):
-    from .etabs.lanturi import citeste_model_lanturi
-    ml = citeste_model_lanturi(sap)
+    from .etabs.lanturi import citeste_model_lanturi, toleranta
+    doar_stalpi_pereti = bool(getattr(a, "doar_stalpi_pereti", False)
+                             or (pr and pr.continuitate_doar_stalpi_pereti))
+    ml = citeste_model_lanturi(sap, toleranta(doar_stalpi_pereti=doar_stalpi_pereti))
     ign = a.ignorate if getattr(a, "ignorate", None) is not None else (pr.ignorate if pr else None)
     if ign is not None:
         ml.ignorate = [x for x in ign if x]
-    perete = getattr(a, "perete_max", None) or (pr.perete_max if pr else None)
-    if perete:
-        ml.schimba_perete_max(float(perete))
+    perete = getattr(a, "perete_max", None)
+    if perete is None and pr is not None:
+        perete = pr.perete_max
+    if perete is not None:
+        limita = _float(perete, "perete-max")
+        if limita < 0:
+            raise EroareCli("perete-max trebuie să fie ≥ 0 m")
+        ml.schimba_perete_max(limita)
     return ml
 
 
 def _lant_dict(ml, lant, din_regula: bool = False) -> dict:
+    from dataclasses import asdict
     from .etabs.lanturi import deschideri_de_calcul, descriere_reazem
     calc = deschideri_de_calcul(ml, lant)
     return {"id": lant.id, "titlu": ml.titlu(lant), "etaj": lant.story, "etichete": ml.etichete(lant),
             "ignorate": [ml.eticheta(m.frame) for m in lant.members if ml.ignorata(m.frame)],
             "lungime": round(lant.length, 3), "fortat": lant.forced, "din_regula": din_regula,
-            "deschideri": [{"index": s.index, "L": round(s.length, 3), "consola": s.cantilever,
+            "deschideri": [{"index": s.index, "L": round(s.length, 3), "L0": round(s.clear_length, 3),
+                            "consola": s.cantilever,
                             "bare": [ml.eticheta(b) for b in s.members]} for s in calc],
-            "reazeme": [descriere_reazem(s) for s in lant.supports], "avertizari": list(lant.warnings)}
+            "reazeme": [descriere_reazem(s) for s in lant.supports],
+            "reazeme_detalii": [asdict(s) for s in lant.supports], "avertizari": list(lant.warnings)}
 
 
 def cmd_etabs_model(a) -> tuple[dict, str]:
+    from .etabs import citire
     from .etabs.furnizor import citeste_model
-    sap = _sap(a)
+    sap = _sursa_etabs(a)
     m = citeste_model(sap)
-    d = {"fisier": m.fisier, "etaje": m.etaje, "combinatii": m.combinatii, "infasuratori": m.infasuratori}
+    d = {"fisier": m.fisier, "etaje": m.etaje, "combinatii": m.combinatii, "infasuratori": m.infasuratori,
+         "seismice": m.seismice}
+    if a.json:
+        d["detalii_combinatii"] = citire.detalii_combinatii(sap, m.combinatii)
     return d, (f"Model: {m.fisier}\n  etaje: {', '.join(m.etaje)}\n  înfășurători: {', '.join(m.infasuratori) or '—'}"
+               f"\n  combinații seismice (pentru --seism \"A; B; …\", înfășurătoare în program): "
+               f"{m.lista_seismica or '—'}"
                f"\n  combinații: {', '.join(m.combinatii)}")
 
 
@@ -793,8 +1420,8 @@ def cmd_etabs_grinda(a) -> tuple[dict, str] | int:
     from dataclasses import asdict
 
     from .etabs.furnizor import citeste_grinda
-    from .proiect import _json_sigur
-    d = citeste_grinda(_sap(a), a.eticheta, a.etaj, _setari(a))
+    setari = _setari(a)
+    d = citeste_grinda(_sursa_etabs(a), a.eticheta, a.etaj, setari)
     if a.json:
         return _json_sigur({**asdict(d), "L_ax": d.L, "L_liber": d.L_liber}), ""
     from .etabs.__main__ import afiseaza
@@ -804,7 +1431,7 @@ def cmd_etabs_grinda(a) -> tuple[dict, str] | int:
 def cmd_etabs_lanturi(a) -> tuple[dict, str]:
     from .etabs.lanturi import lanturi_etaj
     pr = _incarca(a.proiect) if a.proiect else None
-    ml = _model_lanturi(_sap(a, pr), a, pr)
+    ml = _model_lanturi(_sursa_etabs(a, pr), a, pr)
     etaje = ml.etaje_cu_grinzi() if a.etaj.lower() == "toate" else [a.etaj]
     if a.etaj.lower() != "toate" and a.etaj not in ml.etaje_cu_grinzi():
         raise EroareCli(f"Etajul „{a.etaj}” nu are grinzi. Etaje: {', '.join(ml.etaje_cu_grinzi())}")
@@ -843,7 +1470,7 @@ def _lant_ales(ml, etaj: str, etichete: list[str], fortat: bool):
 def cmd_etabs_schita(a) -> tuple[dict, str]:
     from .etabs.lanturi import lanturi_etaj
     pr = _incarca(a.proiect) if a.proiect else None
-    ml = _model_lanturi(_sap(a, pr), a, pr)
+    ml = _model_lanturi(_sursa_etabs(a, pr), a, pr)
     _qt_aplicatie()
     from .gui.schita import exporta_schita
     lanturi, _ = lanturi_etaj(ml, a.etaj, pr.reguli if pr else ())
@@ -856,9 +1483,18 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
     from .etabs.lanturi import grinda_din_lant, lanturi_etaj
     from .etabs.furnizor import citeste_model
     pr = _incarca(a.fisier)
-    sap = _sap(a, pr)
-    ml = _model_lanturi(sap, a, pr)
     setari = _setari(a, pr)
+    if any(g.sursa == "etabs" for g in pr.grinzi):
+        if _combinatii_schimbate(pr, setari):
+            raise EroareCli("Combinațiile diferă de cele ale grinzilor importate. Folosește `etabs reciteste` pe "
+                            "întregul proiect înainte de a importa alte grinzi.")
+        if a.perete_max is not None and a.perete_max != pr.perete_max:
+            raise EroareCli("Pentru o altă limită a peretelui traversat, creează un proiect nou și importă toate "
+                            "grinzile cu noua limită.")
+        if a.doar_stalpi_pereti and not pr.continuitate_doar_stalpi_pereti:
+            raise EroareCli("Pentru schimbarea regulii de continuitate, importă într-un proiect nou.")
+    sap = _sursa_etabs(a, pr)
+    ml = _model_lanturi(sap, a, pr)
     if a.toate:
         etaje = ml.etaje_cu_grinzi() if a.etaj.lower() == "toate" else [a.etaj]
         lanturi = [lant for etaj in etaje for lant in lanturi_etaj(ml, etaj, pr.reguli)[0]]
@@ -875,7 +1511,7 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
             sarite.append(ml.titlu(lant))
             continue
         g = grinda_din_lant(sap, ml, lant, setari, None)
-        calculeaza_grinda(g)
+        calculeaza_grinda(g, *_prag(pr))
         pr.grinzi.append(g)
         adaugate.append({"nr": len(pr.grinzi), "id": g.id, "titlu": g.titlu, "etaj": g.etaj,
                          "deschideri": len(g.deschideri), "avertizari": g.avertizari})
@@ -884,8 +1520,12 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
             if reale not in pr.reguli:
                 pr.reguli.append(reale)
     if adaugate:
-        pr.model_etabs = pr.model_etabs or citeste_model(sap).fisier
+        model = citeste_model(sap)
+        pr.model_etabs = pr.model_etabs or model.fisier
+        pr.etaje = list(model.etaje)
         pr.combinatie_seismica, pr.combinatie_gravitationala = setari.combinatie_seismica, setari.combinatie_gravitationala
+        pr.perete_max = ml.toleranta.wall_max_cross
+        pr.continuitate_doar_stalpi_pereti = ml.toleranta.columns_and_short_walls_only
         _salveaza(pr, a.fisier)
     L = [f"{len(adaugate)} grinzi adăugate în {a.fisier}"]
     L += [f"  {x['nr']}. {x['titlu']} / {x['etaj']}: {x['deschideri']} deschideri" +
@@ -897,19 +1537,47 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
 
 def cmd_etabs_reciteste(a) -> tuple[dict, str]:
     from .etabs.lanturi import reciteste_grinda
+    from .redistribuire_automata import anuleaza_pentru
     pr = _incarca(a.fisier)
-    sap = _sap(a, pr)
-    ml = _model_lanturi(sap, a, pr)
     setari = _setari(a, pr)
-    out = []
-    for g in _grinzi(pr, a.grinda):
-        if g.sursa != "etabs":
-            continue
+    grinzi = [g for g in _grinzi(pr, a.grinda) if g.sursa == "etabs"]
+    if not grinzi:
+        raise EroareCli("Selecția nu conține grinzi ETABS de recitit.")
+    combinatii_noi = _combinatii_schimbate(pr, setari)
+    mod_nou = a.doar_stalpi_pereti and not pr.continuitate_doar_stalpi_pereti
+    prag_nou = a.perete_max is not None and a.perete_max != pr.perete_max
+    if (combinatii_noi or prag_nou or mod_nou) and {g.id for g in grinzi} != {g.id for g in pr.grinzi if g.sursa == "etabs"}:
+        raise EroareCli("La schimbarea combinațiilor sau a pragului de traversare recitește toate grinzile ETABS, "
+                        "fără selecție de grinzi.")
+    sap = _sursa_etabs(a, pr)
+    ml = _model_lanturi(sap, a, pr)
+    schimbate = []
+    chei = ("eforturi", "statii", "b", "h", "L", "dc", "diagrama_V_G")
+
+    def semnatura(g):
+        return [(tuple(d.intrari.get(k) for k in chei), d.lumina(), d.separata_de_precedenta)
+                for d in g.deschideri]
+
+    for g in grinzi:
+        inainte = semnatura(g)
         reciteste_grinda(sap, ml, g, setari)
-        calculeaza_grinda(g)
-        out.append({"id": g.id, "titlu": g.titlu, "etaj": g.etaj})
+        if combinatii_noi or inainte != semnatura(g):
+            schimbate.append(g)
+    anulate = anuleaza_pentru(pr, schimbate)
+    pr.combinatie_seismica = setari.combinatie_seismica
+    pr.combinatie_gravitationala = setari.combinatie_gravitationala
+    if prag_nou:
+        pr.perete_max = ml.toleranta.wall_max_cross
+    if mod_nou:
+        pr.continuitate_doar_stalpi_pereti = True
+    for g in {g.id: g for g in [*grinzi, *anulate]}.values():
+        calculeaza_grinda(g, *_prag(pr))
     _salveaza(pr, a.fisier)
-    return {"recitite": out}, f"{len(out)} grinzi recitite din ETABS și recalculate."
+    out = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj,
+            "ok": all((d.rezultat or {}).get("ok") for d in g.deschideri)} for g in grinzi]
+    return {"recitite": out, "redistribuiri_anulate": [g.id for g in anulate]}, (
+        f"{len(out)} grinzi recitite din ETABS și recalculate. Redistribuiri șterse pe {len(anulate)} grinzi."
+    )
 
 
 # ---------------------------------------------------------------- argparse
@@ -918,9 +1586,8 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
 def parser() -> argparse.ArgumentParser:
     comun = argparse.ArgumentParser(add_help=False)
     comun.add_argument("--json", action="store_true", help="rezultatul ca JSON pe stdout")
-    p = argparse.ArgumentParser(prog="python -m beam_calculator", description=__doc__.splitlines()[0],
-                                formatter_class=argparse.RawDescriptionHelpFormatter,
-                                epilog="\n".join(__doc__.splitlines()[4:]))
+    p = ParserCli(prog="python -m beam_calculator", description=__doc__.splitlines()[0],
+                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog="\n".join(__doc__.splitlines()[4:]))
     sub = p.add_subparsers(dest="comanda", required=True, metavar="comanda")
 
     def cmd(parinte, nume, functie, ajutor):
@@ -947,6 +1614,23 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("niveluri", nargs="+")
     x.add_argument("--inlocuieste", action="store_true")
     x.add_argument("-o", "--iesire")
+    x = cmd(s, "antet", cmd_proiect_antet, "datele lucrării pentru raport: arată sau setează cheie=valoare "
+                                           "(lucrare, amplasament, beneficiar, proiectant, nr_proiect, faza, "
+                                           "sef_proiect, proiectat, verificat, data; valoare goală = șterge)")
+    x.add_argument("fisier")
+    x.add_argument("valori", nargs="*", metavar="cheie=valoare")
+    x = cmd(s, "importa", cmd_proiect_importa, "copiază grinzi din alt proiect (cu id-uri noi; rezultatele "
+                                               "se recalculează cu `calculeaza`)")
+    x.add_argument("fisier", help="proiectul în care se importă")
+    x.add_argument("sursa", help="proiectul din care se copiază")
+    x.add_argument("grinzi", nargs="*", help="grinzile sursei (număr, id, titlu, titlu@etaj); implicit toate")
+    x.add_argument("--dubluri", choices=("redenumeste", "sari", "inlocuieste"), default="redenumeste",
+                   help="grinzile care există deja (același lanț + etaj sau titlu + etaj); implicit redenumește")
+    x = cmd(s, "exporta", cmd_proiect_exporta, "salvează grinzi într-un proiect nou, cu aceleași setări")
+    x.add_argument("fisier")
+    x.add_argument("grinzi", nargs="*", help="implicit toate")
+    x.add_argument("-o", "--iesire", required=True, help="proiectul nou (*.grinzi)")
+    x.add_argument("--suprascrie", action="store_true")
 
     # grinda
     s = grupa("grinda", "grinzile proiectului (selectate după număr, id, titlu sau titlu@etaj)")
@@ -965,9 +1649,9 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("fisier")
     x.add_argument("grinda")
     x.add_argument("valori", nargs="+", metavar="cheie=valoare",
-                    help="materiale: beton fyk fyd gamma_Rd c_inf c_sup e; titlu etaj familie armare_continua; pe deschidere: "
-                        "b h L L_ax L_liber dc eticheta jos st dr (ex. jos='3Ø20 / 2Ø16') etrieri (ex. 8/100/2) "
-                        "etrieri.I etrieri.camp etrieri.J zona.I zona.J I.M_max I.M_min I.V_G camp.M_max J.M_min …")
+                    help="materiale: beton fyk fyd gamma_Rd c_inf c_sup e; titlu etaj familie armare_continua; "
+                         "b h L L0 dc eticheta jos st dr etrieri etrieri.I etrieri.camp etrieri.J zona.I zona.J "
+                        "I.M_max I.M_min I.V_G camp.M_max J.M_min …")
     x.add_argument("--deschidere", help="deschiderile la care se aplică (implicit toate)")
     x = cmd(s, "sterge", cmd_grinda_sterge, "scoate grinda din proiect")
     x.add_argument("fisier")
@@ -977,7 +1661,11 @@ def parser() -> argparse.ArgumentParser:
     x = cmd(sub, "calcul", cmd_calcul, "verifică grinzile cu armarea din proiect")
     x.add_argument("fisier")
     x.add_argument("grinda", nargs="*", help="implicit toate")
-    x.add_argument("--salveaza", action="store_true", help="scrie rezultatele în proiect")
+    x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje (ex. --etaj E3 E11)")
+    mod_calcul = x.add_mutually_exclusive_group()
+    mod_calcul.add_argument("--salveaza", action="store_true", help="scrie rezultatele în proiect")
+    mod_calcul.add_argument("--fara-redistribuiri", action="store_true",
+                           help="verifică armarea existentă pe eforturile brute, fără a scrie în proiect")
 
     # propune
     x = cmd(sub, "propune", cmd_propune, "propunerea automată a armării")
@@ -985,7 +1673,7 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("grinda", nargs="?")
     x.add_argument("--toate", action="store_true", help="toate grinzile, cu o singură salvare")
     x.add_argument("--pachet", help="grinzile unui pachet")
-    x.add_argument("--strict", action="store_true", help="refuză soluțiile care nu trec calculul sau necesită detaliere")
+    x.add_argument("--strict", action="store_true", help="refuză soluțiile care mai necesită detaliere")
     x.add_argument("--reguli", help="fișier de reguli (implicit: regulile proiectului sau cele implicite)")
     x.add_argument("--alternative", action="store_true", help="arată și alternativele")
     x.add_argument("--aplica", type=int, nargs="?", const=0, metavar="K",
@@ -999,11 +1687,119 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("--grinda", help="selectorul grinzii din proiect")
     x.add_argument("-o", "--iesire", help="scrie rezultatele studiului în JSON")
 
+    # propune și calculează tot
+    x = cmd(sub, "armeaza", cmd_armeaza, "propune și verifică armarea fără redistribuiri, cu opțiune explicită "
+                                         "pentru redistribuiri automate; salvează proiectul")
+    x.add_argument("fisier")
+    x.add_argument("grinda", nargs="*", help="implicit toate (sau cele de pe --etaj)")
+    x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje")
+    x.add_argument("--reguli", help="fișier de reguli (implicit: regulile proiectului sau cele implicite)")
+    x.add_argument("--fara", nargs="*", choices=["camp", "plan", "verticala"], help="redistribuirile care nu se încearcă")
+    mod_armare = x.add_mutually_exclusive_group()
+    mod_armare.add_argument("--cu-redistribuiri", action="store_true", help="activează și redistribuirile automate")
+    mod_armare.add_argument("--fara-redistribuiri", action="store_true", help="folosește eforturile brute (implicit)")
+    x.add_argument("--de-la-zero", action="store_true",
+                   help="șterge întâi redistribuirile grinzilor alese (δ, reazem → reazem, transferurile din seism "
+                        "în care sunt implicate)")
+    x.add_argument("--jurnal", action="store_true", help="și jurnalul redistribuirilor pe grinzi")
+    x.add_argument("--progres", action="store_true", help="progresul pe stderr")
+    x.add_argument("-o", "--iesire", help="salvează proiectul în alt fișier")
+
+    # redistribuiri alese manual
+    s = grupa("manual", "redistribuirile alese (ca săgețile trase în „Schiță interactivă”)")
+    x = cmd(s, "arata", cmd_manual_arata, "redistribuirile unei grinzi: reazem → reazem, δ reazem → câmp, din seism")
+    x.add_argument("fisier")
+    x.add_argument("grinda")
+    x = cmd(s, "reazem", cmd_manual_reazem, "reazemul CEDEAZA își trece deficitul la reazemul PREIA al aceleiași "
+                                            "grinzi (prag MRd/MEd ≥ 0.9, surplusul celui care preia); salvează")
+    x.add_argument("fisier")
+    x.add_argument("grinda")
+    x.add_argument("cedeaza", help="ex. D1:st")
+    x.add_argument("preia", nargs="?", help="ex. D3:dr")
+    x.add_argument("--sterge", action="store_true", help="șterge săgeata reazemului CEDEAZA")
+    x = cmd(s, "delta", cmd_manual_delta, "δ reazem → câmp ales pe un reazem (0 = elimină); salvează")
+    x.add_argument("fisier")
+    x.add_argument("grinda")
+    x.add_argument("reazem", help="ex. D1:dr")
+    x.add_argument("valoare", type=float, help="δ: fracțiune (0.08) sau procente (8)")
+    x.add_argument("--reguli", help="fișier de reguli (limitele)")
+    x = cmd(s, "transfer", cmd_manual_transfer, "transferul ales al momentului din seism de la un reazem la reazemele "
+                                                "altor grinzi (aliniate pe verticală sau paralele în plan); fără --spre "
+                                                "arată candidații")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda care cedează, ex. B77@E5")
+    x.add_argument("reazem", nargs="?", help="reazemul care cedează, ex. D1:st")
+    x.add_argument("--spre", nargs=2, action="append", metavar=("GRINDA", "REAZEM"),
+                   help="o grindă care preia și reazemul ei (repetabil), ex. --spre B77@E6 D1:st")
+    x.add_argument("--reducere", type=float, help="cât cedează (fracțiune sau %%; implicit cât e nevoie)")
+    x.add_argument("--lista", action="store_true", help="doar candidații")
+    x.add_argument("--anuleaza", action="store_true", help="șterge transferurile alese cu ținta GRINDA")
+    x.add_argument("--reguli", help="fișier de reguli (limitele)")
+
+    # schița armării
+    x = cmd(sub, "schita", cmd_schita, "schița armării ca în program (tabul „Schiță interactivă”), cu toate "
+                                       "redistribuirile; un fișier pe grindă (și vederile pe verticală / în plan)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", nargs="*", help="implicit toate (sau cele de pe --etaj)")
+    x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje")
+    x.add_argument("-o", "--iesire", required=True, help="directorul (subdirectoare pe etaje)")
+    x.add_argument("--format", choices=["png", "svg", "pdf"], default="png")
+    x.add_argument("--vederi", nargs="+", choices=["auto", "grinda", "verticala", "plan", "deschideri"],
+                   help="implicit auto: grinda + pe verticală / în plan unde are transferuri din seism")
+    x.add_argument("--tema", choices=["deschisa", "inchisa"], default="deschisa")
+    x.add_argument("--latime", type=int, default=2400, help="lățimea imaginii PNG [px]")
+    x.add_argument("--reguli", help="fișier de reguli")
+    x.add_argument("--recalculeaza", action="store_true", help="recalculează toate grinzile înainte")
+
+    # redistribuire pe verticală
+    x = cmd(sub, "vertical", cmd_vertical, "redistribuirea pe verticală a momentelor din seism (grinzile aliniate "
+                                           "de pe etajele vecine; NP 007/2025, 4.1.6)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda țintă (care nu se poate arma), ex. B37@E3")
+    x.add_argument("--etaje", type=int, help="câte etaje în jos și în sus (implicit din reguli: 2)")
+    x.add_argument("--limita", type=float, help="modificarea maximă (fracțiune, ex. 0.2; implicit din reguli: 0.10)")
+    x.add_argument("--permite", action="store_true",
+                   help="rulează chiar dacă opțiunea e dezactivată în reguli (doar pentru această comandă)")
+    x.add_argument("--aplica", action="store_true",
+                   help="scrie transferurile, re-armează grinzile atinse, recalculează și salvează")
+    x.add_argument("--anuleaza", action="store_true", help="șterge transferurile grinzii țintă și salvează")
+    x.add_argument("--cascada", dest="cascada", action="store_true", default=None,
+                   help="vecinii deficitari cedează și ei, fereastra se lărgește (implicit din reguli: da)")
+    x.add_argument("--fara-cascada", dest="cascada", action="store_false")
+    x.add_argument("--cascada-max", type=int, help="fereastra maximă a cascadei, în etaje (implicit din reguli: 6)")
+    x.add_argument("--schita", help="scrie elevația redistribuirii analizate (SVG)")
+
+    # redistribuire în plan
+    x = cmd(sub, "plan", cmd_plan, "redistribuirea în plan a momentelor din seism (grinzile paralele de pe etaj)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda țintă, ex. B37@E3")
+    x.add_argument("--limita", type=float, help="modificarea maximă (fracțiune; implicit din reguli: 0.05)")
+    x.add_argument("--permite", action="store_true", help="rulează chiar dacă opțiunea e dezactivată în reguli")
+    x.add_argument("--aplica", action="store_true",
+                   help="scrie transferurile, re-armează grinzile atinse, recalculează și salvează")
+    x.add_argument("--anuleaza", action="store_true", help="șterge transferurile în plan ale țintei și salvează")
+
+    # toate redistribuirile, în ordine
+    x = cmd(sub, "rezolva", cmd_rezolva, "redistribuirile în ordine pentru o grindă care nu se poate arma: reazemele "
+                                         "grinzii, reazem → câmp, în plan, pe verticală (combinate)")
+    x.add_argument("fisier")
+    x.add_argument("grinda", help="grinda țintă, ex. B37@E3")
+    x.add_argument("--fara", nargs="*", choices=["camp", "plan", "verticala"], help="pașii care nu se încearcă")
+    x.add_argument("-o", "--iesire", help="salvează proiectul în alt fișier")
+
+    # diagrama
+    x = cmd(sub, "diagrama", cmd_diagrama, "schițele redistribuirilor aplicate unei grinzi (SVG): elevația pe "
+                                           "verticală și diagrama reazem → câmp")
+    x.add_argument("fisier")
+    x.add_argument("grinda")
+    x.add_argument("-o", "--iesire", required=True, help="prefixul fișierelor (ex. schite/B37)")
+
     # raport
     x = cmd(sub, "raport", cmd_raport, "raportul de calcul (HTML sau PDF)")
     x.add_argument("fisier")
     x.add_argument("grinda", nargs="*", help="implicit toate")
     x.add_argument("-o", "--iesire", required=True, help="raport.html sau raport.pdf")
+    x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje")
     x.add_argument("--titlu")
     x.add_argument("--fara-schite", action="store_true")
     x.add_argument("--compact", action="store_true", help="rezumatul verificărilor și schițele, fără pașii de calcul")
@@ -1028,12 +1824,15 @@ def parser() -> argparse.ArgumentParser:
     # etabs
     s = grupa("etabs", "citire din ETABS-ul deschis")
     combinatii = argparse.ArgumentParser(add_help=False)
-    combinatii.add_argument("--seism", help="înfășurătoarea seismică (implicit a proiectului, apoi ENVE)")
-    combinatii.add_argument("--grav", help="combinația gravitațională (implicit a proiectului, apoi GS)")
+    combinatii.add_argument("--seism", help="o combinație etalon pentru M, de regulă o înfășurătoare ETABS")
+    combinatii.add_argument("--grav", help="o combinație gravitațională (ori selecția proiectului)")
     combinatii.add_argument("--camp", choices=("maxim", "mijloc"), default="maxim", help="stația de calcul în câmp")
     geom = argparse.ArgumentParser(add_help=False)
     geom.add_argument("--ignorate", nargs="*", help="șabloanele barelor ignorate (implicit ale proiectului / dummy*)")
-    geom.add_argument("--perete-max", type=float, help="peretele traversat maxim [m] (implicit 3.0)")
+    geom.add_argument("--perete-max", type=float,
+                      help="lungimea maximă [m] parcursă peste perete cu armare continuă (implicit 3.0)")
+    geom.add_argument("--doar-stalpi-pereti", action="store_true",
+                      help="continuitate doar peste stâlpi sau pereți strict sub lungimea dată cu --perete-max")
 
     def cmd_e(nume, functie, ajutor, *parinti):
         x = s.add_parser(nume, parents=[comun, *parinti], help=ajutor, description=ajutor)
@@ -1061,7 +1860,7 @@ def parser() -> argparse.ArgumentParser:
     x = cmd_e("importa", cmd_etabs_importa, "adaugă în proiect grinda (lanțul) din etichete, sau toate de pe etaj",
               combinatii, geom)
     x.add_argument("fisier")
-    x.add_argument("etaj", help="numele etajului sau toate, împreună cu --toate")
+    x.add_argument("etaj")
     x.add_argument("etichete", nargs="*", help="ex. B28 B48 (în orice ordine)")
     x.add_argument("--fortat", action="store_true", help="compune grinda chiar dacă barele nu sunt continue")
     x.add_argument("--toate", action="store_true", help="toate lanțurile etajului")
@@ -1078,15 +1877,16 @@ def main(argv: list[str] | None = None) -> int:
     for flux in (sys.stdout, sys.stderr):  # consola Windows redirecționată nu e UTF-8
         if hasattr(flux, "reconfigure"):
             flux.reconfigure(encoding="utf-8", errors="replace")
-    a = parser().parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    json_cerut = "--json" in argv[:argv.index("--")] if "--" in argv else "--json" in argv
     from .date_intrare import DateInvalide
     from .etabs.conexiune import EtabsError
-    from .proiect import _json_sigur
     try:
+        a = parser().parse_args(argv)
         rez = a.functie(a)
     except (EroareCli, EtabsError, DateInvalide, OSError) as e:
         mesaj = "; ".join(e.erori) if isinstance(e, DateInvalide) else str(e)
-        if a.json:
+        if json_cerut:
             print(json.dumps({"eroare": mesaj}, ensure_ascii=False))
         else:
             print(f"EROARE: {mesaj}", file=sys.stderr)

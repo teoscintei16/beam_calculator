@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from itertools import groupby
 
 from .geometry import end_on_beam_hits
 from .models import COLUMN, Frame, ModelData, Tolerances, warn
@@ -47,6 +48,7 @@ class Span:
     members: list[str]
     sections: list[str]
     section_change: bool
+    grup_continuu: int = 0        # deschiderile din lanțuri forțate pot aparține unor grupuri distincte
 
 
 @dataclass
@@ -88,7 +90,7 @@ def _away_dir(f: Frame, end: str):
     return d if end == "I" else tuple(-c for c in d)
 
 
-def _pair_at_nodes(model: ModelData, beams: list[str], tol: Tolerances):
+def _pair_at_nodes(model: ModelData, beams: list[str], tol: Tolerances, punti=frozenset()):
     incident: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for b in beams:
         f = model.frames[b]
@@ -113,7 +115,7 @@ def _pair_at_nodes(model: ModelData, beams: list[str], tol: Tolerances):
                 dot = sum(x * y for x, y in zip(da, db))
                 if dot <= cos_lim:
                     cands.append((dot, items[i], items[j]))
-        cands.sort(key=lambda c: c[0])
+        cands.sort(key=lambda c: (c[1][0] in punti or c[2][0] in punti, c[0]))
         used = set()
         for dot, x, y in cands:
             if x in used or y in used:
@@ -243,8 +245,82 @@ def _belt_on_wall(model: ModelData, belt: str, tol: Tolerances) -> bool:
     return cache[belt]
 
 
+def perete_traversabil(lungime: float, tol: Tolerances) -> bool:
+    if tol.columns_and_short_walls_only:
+        return lungime < tol.wall_max_cross - tol.eps
+    return lungime <= tol.wall_max_cross + tol.eps
+
+
+def motiv_punte(model: ModelData, nume: str, tol: Tolerances) -> str:
+    """O bară exclusă poate traversa numai o zonă de perete shell care o acoperă integral."""
+    f = model.frames[nume]
+    L = f.length
+    zone = [(a, b) for a, b in shell_intervals(model, f.start, f.end, tol)
+            if min(b, L) - max(a, 0) > tol.eps]
+    if not zone:
+        return f"{f.label} traversează {L:.2f} m fără perete"
+    integrale = [b - a for a, b in zone if a <= tol.wall_gap_tol and b >= L - tol.wall_gap_tol]
+    if not integrale:
+        return f"{f.label} nu este acoperită integral de perete"
+    lungime = max(L, *integrale)
+    if not perete_traversabil(lungime, tol):
+        return (f"{f.label} traversează un perete de {lungime:.2f} m, "
+                f"mai lung decât limita de {tol.wall_max_cross:.2f} m" if lungime > tol.wall_max_cross + tol.eps
+                else f"{f.label} traversează {lungime:.2f} m și atinge pragul exclusiv de {tol.wall_max_cross:.2f} m")
+    return ""
+
+
+def secvente_cu_punti(model: ModelData, grinzi: list[str], punti: list[str], tol: Tolerances):
+    """Secvențe de grinzi reale, legate doar de punți interioare cu perete confirmat."""
+    motive = {n: motiv_punte(model, n, tol) for n in punti}
+    reale = set(grinzi)
+    _, perechi_initiale = _pair_at_nodes(model, grinzi + punti, tol, set(punti))
+    initiale, _ = _build_member_chains(grinzi + punti, perechi_initiale)
+    avertizari = defaultdict(list)
+
+    def avertizeaza(grupuri, i, motiv):
+        inainte = grupuri[i - 1][1][-1][0] if i else None
+        dupa = grupuri[i + 1][1][0][0] if i < len(grupuri) - 1 else None
+        if inainte and dupa:
+            a, b = model.frames[inainte].label, model.frames[dupa].label
+            mesaj = f"{a}–{b} separate. {motiv}."
+        else:
+            mesaj = f"Bară exclusă la capătul lanțului. {motiv}."
+        for n in (inainte, dupa):
+            if n and mesaj not in avertizari[n]:
+                avertizari[n].append(mesaj)
+
+    for seq in initiale:
+        grupuri = [(k, list(v)) for k, v in groupby(seq, key=lambda x: x[0] in reale)]
+        for i, (real, grup) in enumerate(grupuri):
+            if not real and (motiv := next((motive[n] for n, _ in grup if motive[n]), "")):
+                avertizeaza(grupuri, i, motiv)
+
+    admise = [n for n in punti if not motive[n]]
+    _, perechi = _pair_at_nodes(model, grinzi + admise, tol, set(admise))
+    secvente, bucle = _build_member_chains(grinzi + admise, perechi)
+    rezultat = []
+    for seq in secvente:
+        grupuri = [(k, list(v)) for k, v in groupby(seq, key=lambda x: x[0] in reale)]
+        parte = []
+        for i, (real, grup) in enumerate(grupuri):
+            if real:
+                parte.extend(grup)
+            elif 0 < i < len(grupuri) - 1:
+                parcurs = sum(model.frames[n].length for n, _ in grup)
+                if perete_traversabil(parcurs, tol):
+                    parte.extend(grup)
+                else:
+                    avertizeaza(grupuri, i, f"Traversarea cumulată de {parcurs:.2f} m depășește pragul admis")
+                    rezultat.append(parte)
+                    parte = []
+        if parte:
+            rezultat.append(parte)
+    return rezultat, bucle, avertizari
+
+
 # ---------------------------------------------------------------- construire
-def build_all(model: ModelData, tol: Tolerances | None = None):
+def build_all(model: ModelData, tol: Tolerances | None = None, *, excluse: set[str] | None = None):
     """Intoarce (lanturi_grinzi, lanturi_centuri, portiuni_pe_perete)."""
     tol = tol or Tolerances()
     belts, _ = _build(model, tol, model.belt_names, "belt", walls=False)
@@ -254,7 +330,14 @@ def build_all(model: ModelData, tol: Tolerances | None = None):
         p0 = f0.end if c.members[0].reversed else f0.start
         p1 = f1.start if c.members[-1].reversed else f1.end
         model.belt_segments.append((p0, p1, [m.frame for m in c.members], c.id))
-    beams, on_wall = _build(model, tol, model.beam_names, "beam", walls=True)
+    if excluse is None:
+        beams, on_wall = _build(model, tol, model.beam_names, "beam", walls=True)
+    else:
+        # În calculul grinzilor numai shell-urile pot confirma o traversare sau un reazem pe perete.
+        model.belt_segments = []
+        reale = [n for n in model.beam_names if n not in excluse]
+        punti = [n for n in (*model.beam_names, *model.belt_names) if n in excluse]
+        beams, on_wall = _build(model, tol, reale, "beam", walls=True, punti=punti)
     return beams, belts, on_wall
 
 
@@ -262,9 +345,13 @@ def build_chains(model: ModelData, tol: Tolerances | None = None) -> list[Chain]
     return build_all(model, tol)[0]
 
 
-def _build(model, tol, names, kind, walls):
+def _build(model, tol, names, kind, walls, punti=None):
     incident, partner = _pair_at_nodes(model, names, tol)
-    seqs, loops = _build_member_chains(names, partner)
+    avertizari = {}
+    if punti:
+        seqs, loops, avertizari = secvente_cu_punti(model, names, punti, tol)
+    else:
+        seqs, loops = _build_member_chains(names, partner)
     for lp in loops:
         warn(model.warnings, "closed_loop", "Grinda continua inchisa (bucla)", [("frame", x) for x in lp])
 
@@ -274,7 +361,7 @@ def _build(model, tol, names, kind, walls):
             tee[p].append(g)
 
     belt_tee: dict[str, list[str]] = defaultdict(list)  # nod -> centuri pe al caror interior se termina o grinda
-    if kind == "beam" and model.belt_names:
+    if kind == "beam" and model.belt_names and punti is None:
         for _f, p, g in end_on_beam_hits(model, names, targets=model.belt_names):
             belt_tee[p].append(g)
 
@@ -290,7 +377,9 @@ def _build(model, tol, names, kind, walls):
         else:
             runs = [(seq, frozenset())]
         for run, forced in runs:
-            chains.append(_make_chain(model, run, incident, partner, tol, kind, walls, forced, tee, belt_tee))
+            for c in construieste_portiuni(model, run, incident, partner, tol, kind, walls, forced, tee, belt_tee):
+                c.warnings.extend(dict.fromkeys(w for m in c.members for w in avertizari.get(m.frame, ())))
+                chains.append(c)
 
     chains.sort(key=lambda c: (c.story, *_first_xyz(model, c)))
     for c in chains:        # id = numele unice ETABS ale barelor, in ordinea lantului (ex. "2080+2079+2078")
@@ -353,11 +442,12 @@ def _first_xyz(model, c: Chain):
 
 
 def _split_on_wall(model, seq, tol):
-    """Rupe lantul in portiunile de grinda aflate peste pereti lungi (> wall_min_length).
+    """Rupe lantul la portiunile peste pereti care depasesc pragul de traversare.
 
     Intoarce ([(secventa, noduri_taiate)], [OnWall]); nodurile taiate devin reazem de tip perete."""
     zones = _zones(model, seq, tol, check=True)
-    long = [z for z in zones if z.length > tol.wall_min_length + 1e-9]
+    limita = min(tol.wall_min_length, tol.wall_max_cross)
+    long = [z for z in zones if z.length > limita + 1e-9]
     if not long:
         return [(seq, frozenset())], []
     s = 0.0
@@ -390,7 +480,7 @@ def _split_on_wall(model, seq, tol):
 
     # un perete intre doua portiuni de grinda, nu mai lung decat wall_max_cross, e traversat (continuitate)
     cross = {k for k, (i, j, fl) in enumerate(segs)
-             if fl and 0 < k < len(segs) - 1 and zone_len(i, j) <= tol.wall_max_cross + 1e-9}
+             if fl and 0 < k < len(segs) - 1 and perete_traversabil(zone_len(i, j), tol)}
 
     runs, removed = [], []
     k = 0
@@ -415,6 +505,45 @@ def _split_on_wall(model, seq, tol):
         runs.append((part, frozenset(forced)))
         k = m + 1
     return runs, removed
+
+
+def construieste_portiuni(model, seq, incident, partner, tol, kind="beam", walls=True,
+                         forced=frozenset(), tee=None, belt_tee=None) -> list[Chain]:
+    lant = _make_chain(model, seq, incident, partner, tol, kind, walls, forced, tee, belt_tee)
+    if kind != "beam" or not tol.columns_and_short_walls_only:
+        return [lant]
+
+    def continua(i):
+        s = lant.supports[i]
+        tipuri = s.kind.split("+")
+        if s.kind in ("none", "free") or "column" in tipuri:
+            return True
+        if "wall" not in tipuri:
+            return False
+        lungime = s.offset_before + s.offset_after
+        if lungime <= tol.eps:
+            dx, dy = _unit_xy(_oriented_dir(model, seq[i]))
+            for n in s.elements:
+                w = model.walls.get(n)
+                if w:
+                    c = abs(dx * w.direction[1] - dy * w.direction[0])
+                    if c > tol.wall_parallel_sin:
+                        lungime = max(lungime, w.thickness / c)
+        return lungime > tol.eps and perete_traversabil(lungime, tol)
+
+    taieri = [i for i in range(1, len(seq)) if not continua(i)]
+    if not taieri:
+        return [lant]
+    noduri_taiate = {lant.nodes[i] for i in taieri}
+    out = []
+    limite = [0, *taieri, len(seq)]
+    for st, dr in zip(limite, limite[1:]):
+        parte = _make_chain(model, seq[st:dr], incident, partner, tol, kind, walls, forced, tee, belt_tee)
+        for r in parte.supports:
+            if r.node in noduri_taiate:
+                parte.warnings.append(f"Continuitate separată la nodul {r.node} ({r.kind}).")
+        out.append(parte)
+    return out
 
 
 def _make_chain(model, seq, incident, partner, tol, kind="beam", walls=True, forced=frozenset(), tee=None, belt_tee=None) -> Chain:
@@ -443,7 +572,7 @@ def _make_chain(model, seq, incident, partner, tol, kind="beam", walls=True, for
         zones = _zones(model, seq, tol, check=False)
 
     chain_beams = {b for b, _ in seq}
-    belt_set = set(model.belt_names)
+    belt_set = set(model.belt_names) if model.belt_segments else set()
     supports: list[Support] = []
     last = len(nodes) - 1
     for i, node in enumerate(nodes):

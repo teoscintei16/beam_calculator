@@ -3,30 +3,37 @@ deschiderilor) și câte un tab pentru fiecare deschidere (formular, schița arm
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from ..calcul import RezultatGrinda, calculeaza
 from ..date_intrare import DateInvalide
-from ..proiect import GrindaProiect, date_grinda, rezumat
-from .armare_schita import VedereDesen, exporta, scena_ansamblu, scena_deschidere
+from .. import redistribuire as red
+from ..proiect import GrindaProiect, abateri_reguli, date_deschidere, fata_vecina, rezumat
+from .armare_schita import VedereDesen, exporta, fete_rand1_continuu, scena_ansamblu, scena_deschidere
+from ..formatare import raport as fmt_raport
 from .panou_deschidere import PanouDeschidere, PanouMateriale
 from .rezultate import PanouRezultate
 from .tema import CULORI, tema
+from .schita_interactiva import SchitaInteractiva
+from .vedere_raport import VedereRaport
 
 SIMBOL = {None: "○", True: "✔", False: "✘"}
 COLOANE_ANSAMBLU = ("Deschiderea", "Bare", "L [m]", "b × h [mm]", "M_Rd/M_Ed st", "M_Rd/M_Ed câmp",
@@ -36,7 +43,7 @@ COLOANE_ANSAMBLU = ("Deschiderea", "Bare", "L [m]", "b × h [mm]", "M_Rd/M_Ed st
 class TabDeschidere(QWidget):
     """O deschidere: formularul în stânga; schița armării și rezultatele în dreapta."""
 
-    def __init__(self, parent=None):
+    def __init__(self, raport: VedereRaport | None = None, interactiv=None, parent=None):
         super().__init__(parent)
         self.formular = PanouDeschidere()
         self.btn_calcul = QPushButton("Calculează deschiderea  (F5)")
@@ -58,6 +65,12 @@ class TabDeschidere(QWidget):
         self.dreapta = QTabWidget()
         self.dreapta.addTab(self.desen, "Schița armării")
         self.dreapta.addTab(self.rezultate, "Rezultate")
+        self.interactiv = interactiv
+        if interactiv is not None:
+            self.dreapta.addTab(interactiv, "Schiță interactivă")
+        self.raport = raport
+        if raport is not None:
+            self.dreapta.addTab(raport, "Raport")
         imparte = QSplitter(Qt.Orientation.Horizontal)
         imparte.addWidget(scroll)
         imparte.addWidget(self.dreapta)
@@ -71,16 +84,33 @@ class TabGrinda(QWidget):
     modificat = Signal()
     cere_recitire = Signal(object)  # TabGrinda: recitește eforturile din ETABS
     cere_propunere = Signal(object)  # TabGrinda: propune armarea (motorul de propunere)
+    cere_verticala = Signal(object)  # TabGrinda: redistribuirea pe verticală (grinzile aliniate de pe alte etaje)
+    cere_plan = Signal(object)  # TabGrinda: redistribuirea în plan (grinzile paralele de pe etaj)
+    cere_automat = Signal(object)  # TabGrinda: toate redistribuirile, în ordine
     stare_schimbata = Signal()  # un calcul s-a terminat (lista proiectului își actualizează simbolurile)
+    # raportul HTML al grinzii (indici None) sau al unor deschideri; fereastra îl leagă de proiect
+    genereaza_raport = None
+    proiect = None  # () -> Proiect; fereastra îl leagă (redistribuirile alese manual, elevația)
+    redistribuire_aplicata = Signal(list)  # grinzile atinse de un transfer manual (fereastra le recalculează)
 
     def __init__(self, g: GrindaProiect, parent=None):
         super().__init__(parent)
         self.g = g
         self.rezultate: dict[int, RezultatGrinda] = {}  # index deschidere → ultimul calcul (în memorie)
+        # (pragul, activă) pentru redistribuirea pe reazemele comune; fereastra o leagă de regulile de armare
+        self.reguli_redistribuire = lambda: (red.PRAG_IMPLICIT, True)
+        self.grinzi_deschise = lambda: {self.g.id}
+        self.transferuri: list[red.Transfer] = []
         self._redesenare = QTimer(self)
         self._redesenare.setSingleShot(True)
         self._redesenare.setInterval(250)
         self._redesenare.timeout.connect(self.actualizeaza_desene)
+        # calculul automat: deschiderile modificate se recalculează la ~0.8 s după ultima modificare (fără F5)
+        self._de_calculat: set[int] = set()
+        self._calcul_automat = QTimer(self)
+        self._calcul_automat.setSingleShot(True)
+        self._calcul_automat.setInterval(800)
+        self._calcul_automat.timeout.connect(self.calculeaza_modificate)
 
         # antet
         self.lbl_titlu = QLabel()
@@ -90,17 +120,35 @@ class TabGrinda(QWidget):
         self.lbl_info.setWordWrap(True)
         self.btn_calcul_toate = QPushButton("Calculează toate deschiderile")
         self.btn_calcul_toate.setProperty("primar", True)
+        self.cb_automat = QCheckBox("Calcul automat")
+        self.cb_automat.setChecked(True)
+        self.cb_automat.setToolTip("Recalculează deschiderea la scurt timp după fiecare modificare (fără F5).")
         self.btn_recitire = QPushButton("Recitește din ETABS")
         self.btn_recitire.setToolTip("Recitește geometria, DC și eforturile; armarea și etrierii rămân.")
         self.btn_export = QPushButton("Exportă schița…")
         self.btn_propune = QPushButton("Propune armarea…")
         self.btn_propune.setToolTip("Generează armarea longitudinală după regulile de armare (Ctrl+R).")
+        self.btn_verticala = QPushButton("Redistribuire verticală…")
+        self.btn_verticala.setToolTip("Pentru o grindă care nu se poate arma: caută aceeași grindă pe etajele vecine "
+                                      "și mută acolo o parte din momentul din seism (opțiune din regulile de armare, "
+                                      "implicit dezactivată).")
+        self.btn_redistribuiri = QToolButton()
+        self.btn_redistribuiri.setText("Alte redistribuiri")
+        self.btn_redistribuiri.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_redistribuiri.setToolTip("Pentru o grindă care nu se poate arma: redistribuirea în plan (grinzile "
+                                          "paralele de pe etaj) sau toate redistribuirile, în ordine.")
+        meniu = QMenu(self.btn_redistribuiri)
+        meniu.addAction("Automat: reazem → câmp → în plan → pe verticală…", lambda: self.cere_automat.emit(self))
+        meniu.addAction("În plan (grinzile paralele de pe etaj)…", lambda: self.cere_plan.emit(self))
+        meniu.addAction("Pe verticală (aceeași grindă pe alte etaje)…", lambda: self.cere_verticala.emit(self))
+        self.btn_redistribuiri.setMenu(meniu)
         antet = QHBoxLayout()
         texte = QVBoxLayout()
         texte.addWidget(self.lbl_titlu)
         texte.addWidget(self.lbl_info)
         antet.addLayout(texte, 1)
-        for b in (self.btn_recitire, self.btn_export, self.btn_propune, self.btn_calcul_toate):
+        for b in (self.btn_recitire, self.btn_export, self.btn_propune, self.btn_verticala, self.btn_redistribuiri,
+                  self.cb_automat, self.btn_calcul_toate):
             antet.addWidget(b)
 
         self.materiale = PanouMateriale()
@@ -115,8 +163,14 @@ class TabGrinda(QWidget):
         self.tabel.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.tabel.horizontalHeader().setStretchLastSection(True)
         self.tabel.cellDoubleClicked.connect(lambda r, _: self.taburi.setCurrentIndex(r + 1))
+        self.raport_grinda = VedereRaport(lambda: self._raport(None), lambda: self._nume_fisier(-1))
+        self.sus_ansamblu = QTabWidget()
+        self.sus_ansamblu.addTab(self.desen_ansamblu, "Schița armării")
+        self.interactiv_grinda = SchitaInteractiva(self)
+        self.sus_ansamblu.addTab(self.interactiv_grinda, "Schiță interactivă")
+        self.sus_ansamblu.addTab(self.raport_grinda, "Raport")
         ansamblu = QSplitter(Qt.Orientation.Vertical)
-        ansamblu.addWidget(self.desen_ansamblu)
+        ansamblu.addWidget(self.sus_ansamblu)
         ansamblu.addWidget(self.tabel)
         ansamblu.setStretchFactor(0, 3)
         ansamblu.setStretchFactor(1, 1)
@@ -126,11 +180,15 @@ class TabGrinda(QWidget):
         self.taburi.addTab(ansamblu, "Ansamblu")
         self.deschideri: list[TabDeschidere] = []
         for i, d in enumerate(g.deschideri):
-            t = TabDeschidere()
+            t = TabDeschidere(VedereRaport(lambda i=i: self._raport({i}), lambda i=i: self._nume_fisier(i)),
+                              SchitaInteractiva(self, [i]))
             t.formular.seteaza(d, self._titlu_deschidere(d))
             t.formular.modificat.connect(lambda i=i: self._modificat_deschidere(i))
             t.formular.armare_schimbata.connect(lambda cheie, i=i: self._sincronizeaza_armare(i, cheie))
             t.btn_calcul.clicked.connect(lambda _=False, i=i: self.calculeaza_deschiderea(i))
+            t.desen.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            t.desen.customContextMenuRequested.connect(
+                lambda p, i=i: self.meniu_export(i, self.deschideri[i].desen.mapToGlobal(p)))
             self.deschideri.append(t)
             self.taburi.addTab(t, "")
 
@@ -145,8 +203,19 @@ class TabGrinda(QWidget):
         self.btn_calcul_toate.clicked.connect(self.calculeaza_toate)
         self.btn_recitire.clicked.connect(lambda: self.cere_recitire.emit(self))
         self.btn_recitire.setVisible(g.sursa == "etabs")
-        self.btn_export.clicked.connect(self._exporta)
+        self.btn_export.clicked.connect(lambda: self._exporta())
         self.btn_propune.clicked.connect(lambda: self.cere_propunere.emit(self))
+        self.btn_verticala.clicked.connect(lambda: self.cere_verticala.emit(self))
+        # click dreapta: pe tabul unei deschideri, pe schițe sau pe rândul din tabel → schița / raportul
+        bara = self.taburi.tabBar()
+        bara.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        bara.customContextMenuRequested.connect(lambda p: self.meniu_export(bara.tabAt(p) - 1, bara.mapToGlobal(p)))
+        self.desen_ansamblu.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.desen_ansamblu.customContextMenuRequested.connect(
+            lambda p: self.meniu_export(-1, self.desen_ansamblu.mapToGlobal(p)))
+        self.tabel.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabel.customContextMenuRequested.connect(
+            lambda p: self.meniu_export(self.tabel.rowAt(p.y()), self.tabel.viewport().mapToGlobal(p)))
         tema().schimbata.connect(self.actualizeaza_desene)
         self._actualizeaza_antet()
         self._actualizeaza_taburi()
@@ -175,6 +244,7 @@ class TabGrinda(QWidget):
         self._actualizeaza_antet()
         self._actualizeaza_taburi()
         self.actualizeaza_desene()
+        self._programeaza(range(len(self.deschideri)))
 
     def _modificat_deschidere(self, i: int) -> None:
         d = self.g.deschideri[i]
@@ -182,9 +252,61 @@ class TabGrinda(QWidget):
             d.rezultat = None
             self.rezultate.pop(i, None)
             self.deschideri[i].rezultate.goleste(vechi=True)
+            self.aplica_redistribuirea()  # vecina pierde redistribuirea cu deschiderea invalidată
             self._actualizeaza_taburi()
         self._redesenare.start()
+        self._programeaza([i])
+        self.interactiv_grinda.programeaza()
+        if self.deschideri[i].interactiv is not None:
+            self.deschideri[i].interactiv.programeaza()
         self.modificat.emit()
+
+    def deschidere_modificata(self, i: int) -> None:
+        """`intrari` deschiderii i s-au modificat direct (nu din formular): invalidare și calcul automat."""
+        self._modificat_deschidere(i)
+
+    def reincarca_deschiderea(self, i: int) -> None:
+        """Formularul deschiderii i se reface din `intrari` (ex. etrierii propuși), apoi calculul automat."""
+        d = self.g.deschideri[i]
+        self.deschideri[i].formular.seteaza(d, self._titlu_deschidere(d))
+        self._modificat_deschidere(i)
+
+    def recalculeaza(self, indici) -> None:
+        """Deschiderile modificate direct în `intrari` (schița interactivă): formularul se reface din ele, apoi
+        calculul imediat (fără să aștepte calculul automat), o singură reafișare la final."""
+        indici = sorted({i for i in indici if 0 <= i < len(self.deschideri)})
+        for i in indici:
+            d = self.g.deschideri[i]
+            self.deschideri[i].formular.seteaza(d, self._titlu_deschidere(d))
+            self._modificat_deschidere(i)
+        for i in indici:
+            self.calculeaza_deschiderea(i, arata=False, dupa=False)
+        self._dupa_calcul()
+
+    def dupa_redistribuire(self, atinse: list) -> None:
+        """Un transfer manual a modificat grinzi ale proiectului: fereastra le recalculează (și pe aceasta)."""
+        if self.receivers("2redistribuire_aplicata(QVariantList)") > 0:  # legat de fereastră
+            self.redistribuire_aplicata.emit(list(atinse))
+        else:
+            self.calculeaza_toate()
+
+    def _programeaza(self, indici) -> None:
+        """Calculul automat: deschiderile `indici` se recalculează după o pauză scurtă a editării."""
+        if not self.cb_automat.isChecked():
+            return
+        self._de_calculat.update(indici)
+        if self._de_calculat:
+            self._calcul_automat.start()
+
+    def calculeaza_modificate(self) -> None:
+        """Recalculează deschiderile modificate de la ultimul calcul automat (o singură reafișare la final)."""
+        indici, self._de_calculat = sorted(self._de_calculat), set()
+        indici = [i for i in indici if i < len(self.deschideri)]
+        if not indici:
+            return
+        for i in indici:
+            self.calculeaza_deschiderea(i, arata=False, dupa=False)
+        self._dupa_calcul()
 
     def _modificat_materiale(self) -> None:
         for i in range(len(self.deschideri)):
@@ -193,44 +315,67 @@ class TabGrinda(QWidget):
             self.modificat.emit()
 
     def _sincronizeaza_armare(self, i: int, cheie: str) -> None:
-        """Armătura comună pe reazemele interioare: „dr” al deschiderii i = „st” al deschiderii i+1."""
-        if not self.materiale.armare_continua:
+        """Păstrează armătura comună peste reazem, inclusiv în modul cu călăreți locali."""
+        vecina = fata_vecina(self.g, i, cheie)
+        if vecina is None:
             return
-        sursa = self.deschideri[i].formular
-        if cheie == "dr" and i + 1 < len(self.deschideri):
-            self.deschideri[i + 1].formular.seteaza_configuratie("st", sursa.configuratie("dr"))
-            self._modificat_deschidere(i + 1)
-        elif cheie == "st" and i > 0:
-            self.deschideri[i - 1].formular.seteaza_configuratie("dr", sursa.configuratie("st"))
-            self._modificat_deschidere(i - 1)
+        j, fata, doar_rand1 = vecina
+        if not (doar_rand1 or self.materiale.armare_continua):
+            return
+        cfg = self.deschideri[i].formular.configuratie(cheie)
+        dest = self.deschideri[j].formular
+        if doar_rand1:
+            cfg = cfg[:1] + dest.configuratie(fata)[1:]
+        dest.seteaza_configuratie(fata, cfg)
+        self._modificat_deschidere(j)
 
     # ------------------------------------------------------------ calcul
 
-    def calculeaza_deschiderea(self, i: int, arata: bool = True) -> bool | None:
-        """Calculează deschiderea i; întoarce True / False (verificări) sau None (date invalide)."""
+    def calculeaza_deschiderea(self, i: int, arata: bool = True, dupa: bool = True) -> bool | None:
+        """Calculează deschiderea i; întoarce True / False (verificări) sau None (date invalide).
+        `dupa=False`: fără redistribuirea pe reazeme și reafișare (le face apelantul o dată, la final)."""
+        self._de_calculat.discard(i)
         self.sincronizeaza()
         d, t = self.g.deschideri[i], self.deschideri[i]
         try:
-            r = calculeaza(date_grinda(d.intrari, self.g.materiale, f"{d.eticheta} / {self.g.etaj} – D{d.index}"))
+            r = calculeaza(date_deschidere(d, self.g.materiale, f"{d.eticheta} / {self.g.etaj} – D{d.index}"))
         except DateInvalide as e:
             d.rezultat = None
             self.rezultate.pop(i, None)
             t.rezultate.afiseaza_erori(e.erori)
             if arata:
                 t.dreapta.setCurrentWidget(t.rezultate)
-            self._dupa_calcul()
+            if dupa:
+                self._dupa_calcul()
             return None
         self.rezultate[i] = r
         d.rezultat = rezumat(r)
-        t.rezultate.afiseaza(r, (d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari])
         if arata:
             t.dreapta.setCurrentWidget(t.rezultate)
-        self._dupa_calcul()
-        return r.ok
+        if dupa:  # redistribuirea pe reazemele comune poate schimba starea deschiderii și a vecinelor
+            self._dupa_calcul()
+        return bool(d.rezultat.get("ok"))
 
-    def calculeaza_toate(self) -> None:
+    def _avertizari(self, i: int) -> list[str]:
+        d = self.g.deschideri[i]
+        return ((d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari]
+                + abateri_reguli(d.intrari))
+
+    def aplica_redistribuirea(self, fara_reazem_comun: bool = False) -> None:
+        """Marchează redistribuirea pe reazemele comune în rezultate și reafișează panourile calculate."""
+        try:
+            prag, activ = self.reguli_redistribuire()
+        except Exception:  # regulile proiectului nu se pot citi: pragul implicit
+            prag, activ = red.PRAG_IMPLICIT, True
+        self.transferuri = red.aplica(self.g, prag, activ and not fara_reazem_comun)
+        for i, r in self.rezultate.items():
+            if i < len(self.deschideri):
+                self.deschideri[i].rezultate.afiseaza(r, self._avertizari(i), self.g.deschideri[i].rezultat)
+
+    def calculeaza_toate(self, *, fara_reazem_comun: bool = False) -> None:
         for i in range(len(self.deschideri)):
-            self.calculeaza_deschiderea(i, arata=False)
+            self.calculeaza_deschiderea(i, arata=False, dupa=False)
+        self._dupa_calcul(fara_reazem_comun)
         self.taburi.setCurrentIndex(0)
 
     def calculeaza_curent(self) -> None:
@@ -241,10 +386,23 @@ class TabGrinda(QWidget):
         else:
             self.calculeaza_deschiderea(i)
 
-    def _dupa_calcul(self) -> None:
+    def _dupa_calcul(self, fara_reazem_comun: bool = False) -> None:
+        self.aplica_redistribuirea(fara_reazem_comun)
         self._actualizeaza_taburi()
         self.actualizeaza_desene()
+        self._rapoarte_invechite()
         self.stare_schimbata.emit()
+
+    def _rapoarte_invechite(self) -> None:
+        """Rapoartele se regenerează la următoarea afișare (cel vizibil, imediat)."""
+        self.interactiv_grinda.programeaza()
+        for t in self.deschideri:
+            if t.interactiv is not None:
+                t.interactiv.programeaza()
+        self.raport_grinda.marcheaza_invechit()
+        for t in self.deschideri:
+            if t.raport is not None:
+                t.raport.marcheaza_invechit()
 
     # ------------------------------------------------------------ afișare
 
@@ -281,11 +439,14 @@ class TabGrinda(QWidget):
 
             def raport(k):
                 v = sec.get(k, {}).get("raport")
-                return "—" if v is None and not sec else ("∞" if v is None else f"{v:.2f}")
+                red = (sec.get(k) or {}).get("redistribuire") or {}
+                if v is not None and red.get("ok"):
+                    return f"{fmt_raport(v)} → {fmt_raport(red['raport_final'])} ⇄"
+                return "—" if v is None and not sec else ("∞" if v is None else fmt_raport(v))
 
             v = "—"
             if r:
-                v = f"{r['V_Rd_s'] / r['V_etr']:.2f}" if r.get("V_etr") else "∞"
+                v = fmt_raport(r['V_Rd_s'] / r['V_etr']) if r.get("V_etr") else "∞"
             x = d.intrari
             valori = (f"D{d.index}", d.eticheta, f"{x['L']:.3f}", f"{x['b']:.0f} × {x['h']:.0f}",
                       raport("st"), raport("jos"), raport("dr"), v,
@@ -304,14 +465,56 @@ class TabGrinda(QWidget):
         c = tema().c
         titlu = self.g.titlu + (f" · etaj {self.g.etaj}" if self.g.etaj else "")
         self.desen_ansamblu.seteaza(scena_ansamblu(self.g, c, titlu), pastreaza_vederea=True)
-        for t, d in zip(self.deschideri, self.g.deschideri):
-            t.desen.seteaza(scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat),
+        for i, (t, d) in enumerate(zip(self.deschideri, self.g.deschideri)):
+            t.desen.seteaza(scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat,
+                                            rand1_continuu=fete_rand1_continuu(self.g, i)),
                             pastreaza_vederea=True)
 
-    def _exporta(self) -> None:
-        i = self.taburi.currentIndex() - 1
-        nume = self.g.titlu.replace(" ", "").replace("+", "_") + (f"_D{i + 1}" if i >= 0 else "")
-        cale, _ = QFileDialog.getSaveFileName(self, "Exportă schița armării", f"armare_{nume}.pdf",
+    def _nume_fisier(self, i: int) -> str:
+        return ("".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in self.g.titlu.replace("+", "_"))
+                + (f"_{self.g.etaj}" if self.g.etaj else "") + (f"_D{i + 1}" if i >= 0 else ""))
+
+    def _raport(self, deschideri: set[int] | None):
+        """Raportul HTML (fișier) al grinzii sau al deschiderilor date; None dacă nu e legat de un proiect."""
+        if self.genereaza_raport is None:
+            return None
+        self.sincronizeaza()
+        return self.genereaza_raport(self.g, deschideri)
+
+    def meniu_export(self, i: int, poz: QPoint, executa: bool = True) -> QMenu:
+        """Meniul contextual: schița sau raportul, pe toată grinda sau doar pe deschiderea i (i < 0: grinda)."""
+        m = QMenu(self)
+        if 0 <= i < len(self.deschideri):
+            d = self.g.deschideri[i]
+            m.addSection(f"Deschiderea D{d.index} · {d.eticheta}")
+            m.addAction("Exportă schița deschiderii…", lambda: self._exporta(i))
+            m.addAction("Exportă raportul deschiderii…", lambda: self.exporta_raport(i))
+            m.addAction("Arată raportul deschiderii", lambda: self._arata_raport(i))
+        m.addSection(f"Grinda {self.g.titlu}")
+        m.addAction("Exportă schița grinzii…", lambda: self._exporta(-1))
+        m.addAction("Exportă raportul grinzii…", lambda: self.exporta_raport(-1))
+        m.addAction("Arată raportul grinzii", lambda: self._arata_raport(-1))
+        if executa:
+            m.exec(poz)
+        return m
+
+    def _arata_raport(self, i: int) -> None:
+        if i < 0:
+            self.taburi.setCurrentIndex(0)
+            self.sus_ansamblu.setCurrentWidget(self.raport_grinda)
+        else:
+            self.taburi.setCurrentIndex(i + 1)
+            self.deschideri[i].dreapta.setCurrentWidget(self.deschideri[i].raport)
+
+    def exporta_raport(self, i: int, destinatie: str | None = None) -> None:
+        """Raportul grinzii (i < 0) sau al deschiderii i, în PDF sau HTML."""
+        v = self.raport_grinda if i < 0 else self.deschideri[i].raport
+        v.exporta(destinatie)
+
+    def _exporta(self, i: int | None = None) -> None:
+        if i is None or isinstance(i, bool):  # butonul „Exportă schița…”: vederea curentă
+            i = self.taburi.currentIndex() - 1
+        cale, _ = QFileDialog.getSaveFileName(self, "Exportă schița armării", f"armare_{self._nume_fisier(i)}.pdf",
                                               "PDF (*.pdf);;Imagine PNG (*.png);;Desen SVG (*.svg)")
         if cale:
             self.exporta(cale, i)
@@ -325,5 +528,6 @@ class TabGrinda(QWidget):
             scena = scena_ansamblu(self.g, c, titlu)
         else:
             d = self.g.deschideri[i]
-            scena = scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat)
+            scena = scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat,
+                                     rand1_continuu=fete_rand1_continuu(self.g, i))
         exporta(scena, cale, fundal=c["desen_fundal"])

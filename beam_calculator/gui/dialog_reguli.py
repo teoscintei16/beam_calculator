@@ -42,7 +42,8 @@ from .widgeturi import LOCALE
 
 COLOANE_PROFIL = (("nume", "Nume"), ("max_randuri", "Rânduri max"), ("max_diametru", "Φ max"),
                   ("max_bare_rand1", "Bare rând 1"), ("max_bare_rand2", "Bare rând 2"),
-                  ("max_bare_rand3", "Bare rând 3"), ("permite_mix", "Rând mixt"), ("descriere", "Descriere"))
+                  ("max_bare_rand3", "Bare rând 3"), ("permite_mix", "Rând mixt"), ("rezerva", "Rezervă"),
+                  ("descriere", "Descriere"))
 
 
 def _numere(text: str) -> list[float]:
@@ -60,9 +61,9 @@ class _Editor:
     def __init__(self, f, valoare):
         self.f, m = f, f.metadata
         self.tip = m.get("tip")
-        if self.tip == "lista_numere":
+        if self.tip in ("lista_numere", "lista_ordonata"):
             self.w = QLineEdit(", ".join(f"{x:g}" for x in valoare))
-            self.w.setPlaceholderText("ex. 14, 16, 18, 20, 22, 25, 28")
+            self.w.setPlaceholderText("ex. 100, 150, 200" if self.tip == "lista_ordonata" else "ex. 14, 16, 18, 20")
         elif self.tip == "tabel_latime":
             self.w = QLineEdit(", ".join(f"{b:g}:{n}" for b, n in valoare))
             self.w.setPlaceholderText("b max [mm] : bare, ex. 250:3, 350:4, 500:5, 100000:6")
@@ -70,6 +71,8 @@ class _Editor:
             self.w = QComboBox()
             self.w.addItems(m["variante"])
             self.w.setCurrentText(str(valoare))
+        elif isinstance(valoare, str):
+            self.w = QLineEdit(valoare)
         elif isinstance(valoare, bool):
             self.w = QCheckBox()
             self.w.setChecked(valoare)
@@ -81,7 +84,7 @@ class _Editor:
             self.w = QDoubleSpinBox()
             self.w.setLocale(LOCALE)
             pas = float(m.get("pas", 1))
-            self.w.setDecimals(2 if pas < 1 else 1)
+            self.w.setDecimals(len(str(pas).rstrip("0").partition(".")[2]) if pas < 1 else 1)
             self.w.setSingleStep(pas)
             self.w.setRange(float(m.get("min", 0)), float(m.get("max", 10 ** 6)))
             self.w.setValue(float(valoare))
@@ -89,7 +92,7 @@ class _Editor:
             self.w.setToolTip(m["ajutor"])
 
     def seteaza(self, v) -> None:
-        if self.tip == "lista_numere":
+        if self.tip in ("lista_numere", "lista_ordonata"):
             self.w.setText(", ".join(f"{x:g}" for x in v))
         elif self.tip == "tabel_latime":
             self.w.setText(", ".join(f"{b:g}:{n}" for b, n in v))
@@ -97,15 +100,17 @@ class _Editor:
             self.w.setCurrentText(str(v))
         elif isinstance(self.w, QCheckBox):
             self.w.setChecked(bool(v))
+        elif isinstance(self.w, QLineEdit):
+            self.w.setText(str(v))
         else:
             self.w.setValue(int(v) if isinstance(self.w, QSpinBox) else float(v))
 
     def valoare(self):
-        if self.tip == "lista_numere":
-            v = sorted(set(_numere(self.w.text())))
+        if self.tip in ("lista_numere", "lista_ordonata"):
+            v = _numere(self.w.text())
             if not v:
                 raise ValueError(f"{self.f.metadata['eticheta']}: lista e goală")
-            return v
+            return sorted(set(v)) if self.tip == "lista_numere" else v
         if self.tip == "tabel_latime":
             out = []
             for p in self.w.text().split(","):
@@ -117,6 +122,8 @@ class _Editor:
             return self.w.currentText()
         if isinstance(self.w, QCheckBox):
             return self.w.isChecked()
+        if isinstance(self.w, QLineEdit):
+            return self.w.text().strip()
         return self.w.value()
 
 
@@ -221,7 +228,8 @@ class DialogReguli(QDialog):
         hh = self.profile.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setStretchLastSection(True)
-        info = QLabel("Motorul încearcă profilele în ordine și se oprește la primul care dă soluții (vezi Căutare). "
+        info = QLabel("Motorul compară soluțiile profilelor obișnuite (sau se oprește la primul cu soluții, vezi "
+                      "Căutare); profilele „Rezervă” se încearcă doar dacă celelalte nu dau nimic. "
                       "„Bare rând 1”: auto = după lățime (tabul Rânduri), un număr, sau gol = doar geometria. "
                       "„Bare rând 2/3” = 0 interzice rândul.")
         info.setWordWrap(True)
@@ -246,7 +254,7 @@ class DialogReguli(QDialog):
         t.insertRow(r)
         for j, (cheie, _) in enumerate(COLOANE_PROFIL):
             v = getattr(p, cheie)
-            if cheie == "permite_mix":
+            if cheie in ("permite_mix", "rezerva"):
                 it = QTableWidgetItem()
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(Qt.CheckState.Checked if v else Qt.CheckState.Unchecked)
@@ -270,7 +278,7 @@ class DialogReguli(QDialog):
             v = {}
             for j, (cheie, _) in enumerate(COLOANE_PROFIL):
                 it = t.item(r, j)
-                if cheie == "permite_mix":
+                if cheie in ("permite_mix", "rezerva"):
                     v[cheie] = it.checkState() == Qt.CheckState.Checked
                     continue
                 text = it.text().strip() if it else ""
@@ -313,6 +321,7 @@ class DialogReguli(QDialog):
         r.profile = self._profile()
         r.criterii_simpla = self.tab_simpla.criterii()
         r.criterii_continua = self.tab_continua.criterii()
+        r.valideaza_pasi_etrieri()
         return r
 
     def _ok(self) -> None:

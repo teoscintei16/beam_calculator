@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import armare as arm
-from ..date_intrare import C_MIN, E_IMPLICIT, ClasaDuctilitate
+from ..date_intrare import C_MIN, E_IMPLICIT, ClasaDuctilitate, SetEtrieri, etrieri_din_liste
 from ..materiale import CLASE_BETON
 from ..proiect import CAPETE, EFORTURI, DeschidereProiect, configuratie, seteaza_configuratie
 from . import widgeturi as w
@@ -161,8 +161,16 @@ class PanouDeschidere(QWidget):
         for i, (text, camp) in enumerate((("b", self.b), ("h", self.h), ("L", self.L), ("DC", self.cb_dc))):
             l.addWidget(QLabel(text), 0, 2 * i)
             l.addWidget(camp, 0, 2 * i + 1)
+        self.L0 = w.numar(0, 100, 3, "m", 0)
+        self.L0.setSpecialValueText("auto")
+        self.L0.setToolTip("Lumina (între fețele reazemelor), pentru forța tăietoare din capacitate (P100-1: l_cl) și "
+                           "avertizarea de grindă scurtă. „auto” (0): la grinzile din ETABS L minus zonele rigide ale "
+                           "reazemelor, la cele introduse manual L.")
+        l.addWidget(QLabel("L₀"), 1, 0)
+        l.addWidget(self.L0, 1, 1)
         self.lbl_L = _estompat("")
-        l.addWidget(self.lbl_L, 1, 0, 1, 8)
+        l.addWidget(self.lbl_L, 1, 2, 1, 6)
+        self.L0.valueChanged.connect(self._schimbat)
         self._campuri = {"b": self.b, "h": self.h, "L": self.L, "dc": self.cb_dc}
         return g
 
@@ -257,7 +265,7 @@ class PanouDeschidere(QWidget):
     def _grup_etrieri(self) -> QGroupBox:
         g = QGroupBox("Etrieri (seturi suprapuse)")
         self._strat_etrieri = QGridLayout()
-        for j, text in enumerate(("Ø_w", "pas s [mm]", "ramuri")):
+        for j, text in enumerate(("Ø_w", "pas reazem [mm]", "ramuri", "pas câmp [mm]")):
             self._strat_etrieri.addWidget(_antet(text), 0, 1 + j)
         self.etrieri: list[tuple] = []
         butoane = QHBoxLayout()
@@ -272,13 +280,27 @@ class PanouDeschidere(QWidget):
         l = QVBoxLayout(g)
         l.addLayout(self._strat_etrieri)
         l.addLayout(butoane)
+        incl = QHBoxLayout()
+        incl.addWidget(QLabel("Bare înclinate, pe fiecare direcție (±45°):"))
+        self.incl_n = w.intreg(0, 12, 0)
+        self.incl_n.setSpecialValueText("—")
+        self.incl_d = w.diametru(valoare=16)
+        for c in (self.incl_n, self.incl_d):
+            incl.addWidget(c)
+            _semnal(c).connect(self._schimbat)
+        incl.addStretch()
+        l.addLayout(incl)
         self.adauga_etrier(8, 100, 2)
         return g
 
     def adauga_etrier(self, diametru: float = 8, pas: float = 150, ramuri: int = 2) -> None:
         i = len(self.etrieri) + 1
-        campuri = (QLabel(f"setul {i}"), w.diametru(valoare=int(diametru)), w.numar(1, 1000, 0, "", pas),
-                   w.intreg(1, 12, int(ramuri)))
+        nr = w.intreg(2, max(2, ramuri), ramuri)
+        nr.setToolTip("Două ramuri pe set. Adaugă un set pentru încă două ramuri.")
+        camp = w.numar(0, 1000, 2, "", 0)
+        camp.setSpecialValueText("Ca la reazem")
+        campuri = (QLabel(f"setul {i}"), w.diametru(valoare=diametru), w.numar(1, 1000, 2, "", pas),
+                   nr, camp)
         for j, camp in enumerate(campuri):
             self._strat_etrieri.addWidget(camp, i, j)
             if j:
@@ -327,6 +349,10 @@ class PanouDeschidere(QWidget):
                 camp.setValue(float(v))
                 camp.blockSignals(False)
                 w.marcheaza(camp, surse.get(cheie))
+            self.L0.setValue(float(x.get("L0") or 0))
+            incl = x.get("inclinate") or [0, 16]
+            self.incl_n.setValue(int(incl[0]))
+            w.seteaza_diametru(self.incl_d, float(incl[1]))
             self.cb_dc.blockSignals(True)
             w.seteaza_combo(self.cb_dc, x.get("dc") or "")
             self.cb_dc.blockSignals(False)
@@ -336,14 +362,17 @@ class PanouDeschidere(QWidget):
                 self.statii[c].setText("—" if s is None else f"{s:.3f}")
             for cheie in self.armare:
                 self.seteaza_configuratie(cheie, configuratie(x, cheie))
-            while len(self.etrieri) > len(x["etrieri"]) and len(self.etrieri) > 1:
+            etrieri = etrieri_din_liste(x["etrieri"])
+            while len(self.etrieri) > len(etrieri) and len(self.etrieri) > 1:
                 self.sterge_etrier()
-            while len(self.etrieri) < len(x["etrieri"]):
+            while len(self.etrieri) < len(etrieri):
                 self.adauga_etrier()
-            for (_, dw, s, n), (dv, sv, nv) in zip(self.etrieri, x["etrieri"]):
-                w.seteaza_combo(dw, int(dv))
-                s.setValue(float(sv))
-                n.setValue(int(nv))
+            for (_, dw, s, n, c), e in zip(self.etrieri, etrieri):
+                w.seteaza_diametru(dw, e.diametru)
+                s.setValue(e.pas)
+                n.setMaximum(max(2, e.ramuri))
+                n.setValue(e.ramuri)
+                c.setValue(e.pas_camp or 0)
             self._info(d)
         finally:
             self._incarcare = False
@@ -351,37 +380,39 @@ class PanouDeschidere(QWidget):
     def _info(self, d: DeschidereProiect) -> None:
         e = d.etabs
         parti = []
-        if e and "surse_pachet" not in e:
+        if e:
             parti.append(f"obiect ETABS {escape(str(e.get('nume', '')))} · secțiunea {escape(str(e.get('sectiune', '')))}")
         parti.append(f"reazeme: {escape(d.reazem_st.get('tip', '?'))} → {escape(d.reazem_dr.get('tip', '?'))}")
         self.lbl_info.setText(" · ".join(parti))
-        if e and "surse_pachet" not in e:
+        lumina = f"lumina folosită L₀ = {d.lumina():.3f} m" + (" (impusă)" if d.intrari.get("L0") else "")
+        if e:
             zi, zj = e.get("zona_rigida_i", 0) or 0, e.get("zona_rigida_j", 0) or 0
-            lumina = (e.get("L") or 0) - zi - zj
             self.lbl_L.setText(f"L între reazeme (axă la axă); zone rigide ETABS: început {zi:.3f} m, sfârșit {zj:.3f} m"
-                               + (f" → lumina {lumina:.3f} m" if zi or zj else ""))
+                               f"; reazeme {d.reazem_st.get('zona', 0) or 0:.3f} / {d.reazem_dr.get('zona', 0) or 0:.3f} m"
+                               f" → {lumina}")
             self.lbl_camp.setText(_html_detaliu_camp(e))
             self.lbl_avertizari.setText("\n".join(f"⚠ {a}" for a in e.get("avertizari", [])))
         else:
-            self.lbl_L.setText("înfășurătoare pe nivelurile pachetului" if e else "introducere manuală")
+            self.lbl_L.setText(f"introducere manuală; {lumina}")
             self.lbl_camp.setText("")
             self.lbl_avertizari.setText("")
 
     def scrie_in(self, d: DeschidereProiect) -> None:
         x = d.intrari
-        if abs(self.L.value() - float(x["L"])) > 0.0005:
-            x.pop("L_ax", None)
-            x.pop("L_liber", None)
-            x.pop("zone_rigide", None)
         x["b"], x["h"], x["L"] = self.b.value(), self.h.value(), self.L.value()
         x["dc"] = self.cb_dc.currentData() or ""
+        x["L0"] = self.L0.value() or None
+        x["inclinate"] = [self.incl_n.value(), self.incl_d.currentData()] if self.incl_n.value() else None
         for c in CAPETE:
             for e in EFORTURI:
                 x["eforturi"][c][e] = self._campuri[f"{c}.{e}"].value()
         x["surse"] = {k: camp.toolTip() for k, camp in self._campuri.items() if w.din_etabs(camp)}
         for k in self.armare:
             seteaza_configuratie(x, k, self.configuratie(k))
-        x["etrieri"] = [[d_.currentData(), s.value(), n.value()] for _, d_, s, n in self.etrieri]
+        x["etrieri"] = [
+            SetEtrieri(d_.currentData(), s.value(), n.value(), c.value() or None).ca_lista()
+            for _, d_, s, n, c in self.etrieri
+        ]
 
     def armare_lista(self, cheie: str) -> list:
         n1, d1, n2, d2, r = self.armare[cheie]
@@ -393,9 +424,9 @@ class PanouDeschidere(QWidget):
             c.blockSignals(True)
         n1, d1, n2, d2, r = campuri
         n1.setValue(int(valori[0]))
-        w.seteaza_combo(d1, int(valori[1]))
+        w.seteaza_diametru(d1, float(valori[1]))
         n2.setValue(int(valori[2]))
-        w.seteaza_combo(d2, int(valori[3]))
+        w.seteaza_diametru(d2, float(valori[3]))
         r.setValue(int(valori[4]))
         for c in campuri:
             c.blockSignals(False)

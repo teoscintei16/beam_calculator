@@ -30,6 +30,7 @@ class Sectiune:
     fcd: float
     fyd: float
     rho_min: float
+    Ow_rho: float | None = None  # Φ etrier pentru verificarea ρmin (cel mai mic posibil: d cel mai mare)
 
     def d(self, cfg: arm.Configuratie) -> float:
         return arm.inaltime_utila(cfg, self.h, self.c, self.Ow, self.e)
@@ -44,7 +45,9 @@ class Sectiune:
         return M if z > 0 else 0.0
 
     def ok_rho(self, cfg: arm.Configuratie) -> bool:
-        return arm.arie(cfg) >= self.rho_min * self.b * self.d(cfg) - 1e-9
+        Ow = self.Ow if self.Ow_rho is None else self.Ow_rho
+        d = arm.inaltime_utila(cfg, self.h, self.c, Ow, self.e)
+        return arm.arie(cfg) >= self.rho_min * self.b * d - 1e-9
 
     def As_min(self) -> float:
         """Aria minimă orientativă (cu d pentru un rând de Ø20), pentru mesaje."""
@@ -122,10 +125,22 @@ class Varianta:
     M_Rd: float  # kNm, cel mai mic dintre părți
     ok_rho: bool
     detalii: tuple = field(default=(), compare=False)  # (deschidere, fața, d, M_Rd) pe fiecare parte
+    # reazem comun cu redistribuire între fețe: ΣMRd / ΣMEd și ΣMRd − ΣMEd (None = fără redistribuire)
+    raport_comun: float | None = field(default=None, compare=False)
+    surplus_comun: float | None = field(default=None, compare=False)
 
     @property
     def raport(self) -> float:
+        """MRd / MEd pe fața cea mai solicitată; pe un reazem comun cu o față redistribuită, ΣMRd / ΣMEd (≥ 1
+        dacă redistribuirea se justifică, altfel raportul feței slabe, sub prag)."""
+        if self.raport_comun is not None:
+            return self.raport_comun
         return self.M_Rd / self.M_Ed if self.M_Ed > 0 else math.inf
+
+    @property
+    def surplus(self) -> float:
+        """MRd − MEd (pentru bilanțul redistribuirii între reazeme)."""
+        return self.surplus_comun if self.surplus_comun is not None else self.M_Rd - self.M_Ed
 
     @property
     def text(self) -> str:
@@ -136,7 +151,29 @@ def evalueaza(ent: Entitate, cfg: arm.Configuratie, reguli: Reguli) -> Varianta:
     detalii = []
     for p in ent.parti:
         detalii.append((p.deschidere, p.fata, p.sectiune.d(cfg), p.sectiune.M_Rd(cfg, reguli)))
+    raport_comun = surplus_comun = None
+    if ent.tip == "reazem" and reguli.redistribuire_reazem_comun:
+        # pe fiecare zonă (un reazem fizic): fețele lui din deschideri diferite; la simetrie forțată o entitate
+        # are mai multe zone (reazeme în oglindă), iar redistribuirea nu trece de la un reazem la altul
+        rapoarte, surplusuri, folosita, k = [], [], False, 0
+        for z in ent.zone:
+            fete = [(p.M_Ed, x[3], p.deschidere) for p, x in zip(z.parti, detalii[k:k + len(z.parti)]) if p.M_Ed > 0]
+            k += len(z.parti)
+            if not fete:
+                continue
+            qmin = min(R / E for E, R, _ in fete)
+            sE, sR = sum(f[0] for f in fete), sum(f[1] for f in fete)
+            if qmin < 1 and len({f[2] for f in fete}) >= 2:
+                folosita = True
+                # fața slabă (≥ prag) e acoperită de surplusul feței vecine; sub prag rămâne raportul ei (respins)
+                rapoarte.append(sR / sE if qmin >= reguli.raport_minim_redistribuire - 1e-9 else qmin)
+            else:
+                rapoarte.append(qmin)
+            surplusuri.append(sR - sE if len({f[2] for f in fete}) >= 2 else min(R - E for E, R, _ in fete))
+        if folosita:
+            raport_comun, surplus_comun = min(rapoarte), min(surplusuri)
     return Varianta(
         cfg=cfg, As=arm.arie(cfg), M_Ed=ent.M_Ed, M_Rd=min(x[3] for x in detalii),
         ok_rho=all(p.sectiune.ok_rho(cfg) for p in ent.parti), detalii=tuple(detalii),
+        raport_comun=raport_comun, surplus_comun=surplus_comun,
     )

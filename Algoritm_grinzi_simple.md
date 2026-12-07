@@ -5,7 +5,7 @@
 | **Versiune** | 1.1 – 03.12.2026 (din dosarul de lucru v2.3; termenii explicați la fiecare formulă) |
 | **Origine** | Logica foii `B4` din `Calcul_grinzi.xlsx`, corectată și completată cu deciziile de proiectare din 03.12.2026 |
 | **Domeniu** | Grinzi simple (necuplate), dimensionate la capete pentru eforturile din gruparea seismică, cu forța tăietoare din capacitate |
-| **Stare normativă** | Armarea minimă după EN 1998-1 / EN 1992-1-1; avertizarea „grindă de cuplare” după CR 2-1-1.1/2022. **Nu a fost încă comparat cu P100-1.** |
+| **Stare normativă** | Armarea minimă după EN 1998-1 / EN 1992-1-1; avertizarea „grindă de cuplare” după CR 2-1-1.1/2022. **Verificat cu P100-1 de utilizator (04.12.2026).** |
 | **Unități** | mm, N/mm², kN, kNm, m (doar pentru $L$). Separator zecimal „.” |
 
 ---
@@ -82,6 +82,8 @@ unde:
 - $M_{max,câmp}$ – momentul $M_3$ maxim din înfășurătoarea seismică (ENVE) în câmp, kNm.
 
 Armarea inferioară se verifică la cel mai mare moment pozitiv de pe grindă: la grinzile guvernate de încărcările gravitaționale acesta este în câmp, la cele guvernate de diagrama seismică poate fi pe reazem. *(Completare 03.12.2026: inițial $M_{Ed,jos}$ lua doar capetele.)*
+
+**Redistribuirea pe verticală** (opțională, NP 007/2025, 4.1.6; modulul `redistribuire_verticala.py`): dacă grinda are transferuri cu grinzile aliniate de pe etajele vecine, momentele de capăt se înmulțesc înainte de pasul 1 cu factorii sensului lor: $M_{max,0}$ și $M_{min,L}$ cu $k_J$ (sensul cu moment negativ la dreapta), $M_{min,0}$ și $M_{max,L}$ cu $k_I$ (sensul cu moment negativ la stânga), $1 - p \le k \le 1 + p$, cu $p$ limita din reguli (implicit 10 %, cel mult 30 %). Momentul din câmp rămâne neschimbat. Calculul semnalează factorii într-un mesaj, iar raportul într-o notă la pasul 1.
 
 ### Pasul 2 – Înălțimea utilă
 
@@ -199,7 +201,7 @@ unde:
 |---|---|---|
 | 7.1 | $M_{Rd,k} \ge M_{Ed,k}$, pentru fiecare secțiune | OK / NU |
 | 7.2 | $\rho_k = \dfrac{A_{s,k}}{b\,d_k} \ge \rho_{min}$, pentru fiecare secțiune | OK / NU |
-| 7.3 | $A_{s,jos} > 0.5\,\max(A_{s,st},\ A_{s,dr})$ | OK / „completare” |
+| 7.3 | $A_{s,jos} \ge (0.5 - 0.02)\,\max(A_{s,st},\ A_{s,dr})$ | OK / „completare” |
 
 unde:
 
@@ -211,11 +213,12 @@ unde:
 - $d_k$ – înălțimea utilă a secțiunii $k$, mm;
 - $\rho_{min}$ – coeficientul minim de armare (pasul 3);
 - $A_{s,jos}$ – aria armăturii inferioare, mm²;
-- $A_{s,st}$, $A_{s,dr}$ – aria armăturii superioare la capătul stâng / drept, mm².
+- $A_{s,st}$, $A_{s,dr}$ – aria armăturii superioare la capătul stâng / drept, mm²;
+- 0.5 – armătura de jos trebuie să fie cel puțin jumătate din cea mai mare armătură de sus de pe reazeme; 0.02 – toleranța admisă (decizie 04.12.2026: 0.48 e încă acceptat).
 
 ### Pasul 8 – Forțe tăietoare din capacitate
 
-$$V_{M,dr} = \gamma_{Rd}\,\frac{M_{Rd,dr} + M_{Rd,jos}}{L}, \qquad V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L} \quad (\text{kN})$$
+$$V_{M,dr} = \gamma_{Rd}\,\frac{M_{Rd,dr} + M_{Rd,jos}}{L_0}, \qquad V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L_0} \quad (\text{kN})$$
 
 unde:
 
@@ -224,7 +227,7 @@ unde:
 - $\gamma_{Rd}$ – factorul de suprarezistență (introdus de utilizator);
 - $M_{Rd,dr}$, $M_{Rd,st}$ – momentele capabile la capătul drept / stâng (armătura superioară), kNm;
 - $M_{Rd,jos}$ – momentul capabil al armăturii inferioare, kNm;
-- $L$ – lungimea grinzii, m.
+- $L_0$ – lumina grinzii (distanța liberă între fețele reazemelor, P100-1: $l_{cl}$), m. Implicit: la grinzile citite din ETABS $L_0 = L - z_{st} - z_{dr}$ (zonele rigide ale reazemelor: jumătatea stâlpului, porțiunea de perete), altfel $L_0 = L$; se poate impune în formular (decizie 04.12.2026; inițial se folosea $L$ ax la ax).
 
 ### Pasul 9 – Forțe tăietoare la capete, pentru cele două sensuri ale acțiunii seismice
 
@@ -244,12 +247,14 @@ Semnele sunt alese astfel încât rapoartele $\zeta$ de la pasul 10 să fie nega
 
 ### Pasul 10 – Necesitatea armăturilor înclinate
 
-$$\zeta_A = \frac{V_{A,2}}{V_{A,1}}, \qquad \zeta_B = \frac{V_{B,1}}{V_{B,2}}$$
+$$\zeta_i = \frac{V_{Ed,min,i}}{V_{Ed,max,i}}, \qquad V_{Ed,max,i} = \text{forța cu valoarea absolută mai mare dintre } V_{i,1},\ V_{i,2}, \qquad V_{Ed,min,i} = \text{cealaltă}$$
 
 unde:
 
-- $\zeta_A$, $\zeta_B$ – raportul dintre forța tăietoare minimă și cea maximă la capătul A / B (măsoară inversarea sensului forței tăietoare);
+- $\zeta_A$, $\zeta_B$ – raportul **algebric** dintre forța tăietoare minimă și cea maximă în secțiunea de capăt A / B, pentru cele două sensuri ale acțiunii seismice (P 100-1/2013, 5.3.4.1.1 (5), rel. 5.17); $-1 \le \zeta \le 1$, negativ când forța tăietoare își schimbă semnul;
 - $V_{A,1}$, $V_{A,2}$, $V_{B,1}$, $V_{B,2}$ – forțele tăietoare la capete (pasul 9), kN.
+
+*(Corectură 04.12.2026: inițial $\zeta_A = V_{A,2}/V_{A,1}$ și $\zeta_B = V_{B,1}/V_{B,2}$ în ordine fixă, ceea ce putea da $\zeta < -1$ – ex. −1.17 în loc de −0.855 –, acoperitor dar diferit de definiție.)*
 
 La capătul $i \in \{A, B\}$ sunt necesare armături înclinate dacă:
 
@@ -320,7 +325,7 @@ unde:
 
 ### Pasul 14 – Avertizare „posibilă grindă de cuplare”
 
-Este un semnal, nu o verificare care pică. Apare dacă **oricare** dintre condiții e îndeplinită:
+Este un semnal, nu o verificare care pică. **Avertizarea apare doar din condiția 1 (geometrică – grinzi scurte)**; condiția 2 se calculează și se afișează informativ (decizie 04.12.2026: forțele mari se rezolvă cu armăturile înclinate / în X, pașii 10 și 13).
 
 **Condiția 1 – dimensiuni** (definiția grinzii de cuplare, CR 2-1-1.1/2022, 1.3):
 
@@ -328,7 +333,7 @@ $$\frac{L}{h} \le 3.0$$
 
 unde:
 
-- $L$ – lungimea grinzii, mm (aceeași valoare ca la pasul 8, transformată în mm);
+- $L_0$ – lumina grinzii, mm (aceeași valoare ca la pasul 8, transformată în mm); relația se scrie $L_0 / h \le 3.0$;
 - $h$ – înălțimea secțiunii grinzii, mm.
 
 **Condiția 2 – eforturi** (forța tăietoare depășește capacitatea la compresiune diagonală a unei grinzi de cuplare armate ortogonal, CR 2-1-1.1/2022, rel. (5.15), (5.16)):
@@ -389,14 +394,15 @@ FOR k IN {jos, st, dr}:
     MRd[k]  = As[k]*fyd*(d[k] - lambda*x/2)/1e6
     CHECK MRd[k] >= MEd[k]
     CHECK As[k]/(b*d[k]) >= rho_min
-CHECK As[jos] > 0.5*max(As[st], As[dr])
+CHECK As[jos] >= (0.5 - 0.02)*max(As[st], As[dr])
 d_min = min(d[jos], d[st], d[dr])
 
-VM_dr = gRd*(MRd[dr] + MRd[jos])/L
-VM_st = gRd*(MRd[st] + MRd[jos])/L
+VM_dr = gRd*(MRd[dr] + MRd[jos])/L0     # L0 = lumina
+VM_st = gRd*(MRd[st] + MRd[jos])/L0
 VA1 =  |VG0| + VM_dr ;   VB1 = -(|VGL| - VM_dr)
 VA2 =  |VG0| - VM_st ;   VB2 = -(|VGL| + VM_st)
-zA = VA2/VA1 ;  zB = VB1/VB2
+zeta(V1, V2) = mic/mare, cu mare = forța cu |V| mai mare, mic = cealaltă     # P100-1/2013 rel. 5.17
+zA = zeta(VA1, VA2) ;  zB = zeta(VB1, VB2)
 inclA = zA < -0.5 AND max(|VA1|,|VA2|) > (2+zA)*b*d_min*fctd/1e3
 inclB = zB < -0.5 AND max(|VB1|,|VB2|) > (2+zB)*b*d_min*fctd/1e3
 Vmax = max(|VA1|, |VB1|, |VA2|, |VB2|)
@@ -406,7 +412,8 @@ CHECK VRds >= Vetr
 Asw_s_nec = Vetr*1e5/(0.9*d_min*fyd)    # mm2/100 mm (orientativ)
 IF inclA OR inclB:  Asi_nec = (Vmax/2)*1e3/(2*fyd*sin(45°))
 k_cpl = 1.0 if DC == DCH else 1.5
-IF (L*1000/h <= 3.0) OR (max(VA1,VB1,VA2,VB2) > k_cpl*b*d_min*fctd/1e3):
+INFO max(VA1,VB1,VA2,VB2) > k_cpl*b*d_min*fctd/1e3      # condiția 2, doar informativ
+IF L0*1000/h <= 3.0:
     AVERTIZARE "posibilă grindă de cuplare"
 IF e nu a fost introdus: MESAJ "e = 25 mm (implicit)"
 ```
@@ -455,4 +462,4 @@ Este grinda **E8** din `Calcul_grinzi.xlsx`, foaia `B4`.
 - **EN 1998-1:2004**, 5.4.3.1.2(5)P, ec. (5.12) – armarea minimă a grinzilor în DCM/DCH. Text consultat din surse secundare; de confirmat pe SR EN 1998-1 și anexa națională.
 - **EN 1992-1-1:2004**, 9.2.1.1(1), ec. (9.1N) – armarea minimă în DCL. De confirmat pe SR EN 1992-1-1 și anexa națională.
 - **CR 2-1-1.1/2022**, 1.3 (definiția grinzii de cuplare), rel. (5.15), (5.16). Din conversia transmisă de utilizator (marcată „verificat_ai”, fără verificare umană).
-- **`Calcul_grinzi.xlsx`, foaia `B4`** – logica de calcul inițială. Restul pașilor (capacitatea, forța tăietoare din capacitate, criteriul $\zeta$, etrierii) reproduc fișierul sursă, cu corecțiile hotărâte. **Nu au fost comparați cu P100-1.**
+- **`Calcul_grinzi.xlsx`, foaia `B4`** – logica de calcul inițială. Restul pașilor (capacitatea, forța tăietoare din capacitate, criteriul $\zeta$, etrierii) reproduc fișierul sursă, cu corecțiile hotărâte. Verificați cu P100-1 de utilizator (04.12.2026).

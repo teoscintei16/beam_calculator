@@ -39,7 +39,8 @@ class Eforturi:
     M_min_L: float  # kNm, ENVE, capăt drept
     V_G_0: float  # kN, GS, capăt stâng
     V_G_L: float  # kN, GS, capăt drept
-    M_max_camp: float  # kNm, ENVE, câmp (stația cea mai apropiată de L/2)
+    M_max_camp: float  # kNm, maxim în interiorul deschiderii, din combinația aleasă
+    V_G_statii: tuple[tuple[float, float], ...] = ()  # poziția relativă și |V_G| [kN]
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,32 @@ class SetEtrieri:
     diametru: float  # Øw, mm
     pas: float  # s, mm
     ramuri: int = 2  # nr
+    pas_camp: float | None = None  # s separată în câmp; None = același pas în deschidere
+
+    @classmethod
+    def din_lista(cls, lista) -> "SetEtrieri":
+        d, s, n, *camp = lista
+        return cls(float(d), float(s), int(n), float(camp[0]) if camp and camp[0] is not None else None)
+
+    def ca_lista(self) -> list:
+        return [self.diametru, self.pas, self.ramuri] + ([self.pas_camp] if self.pas_camp is not None else [])
+
+
+def etrieri_din_liste(liste) -> tuple[SetEtrieri, ...]:
+    """Compatibilitate cu seturile vechi cu un număr par de ramuri, la aceeași arie pe pas."""
+    out = []
+    for lista in liste:
+        s = SetEtrieri.din_lista(lista)
+        if s.ramuri > 2 and s.ramuri % 2 == 0:
+            out.extend([SetEtrieri(s.diametru, s.pas, 2, s.pas_camp)] * (s.ramuri // 2))
+        else:
+            out.append(s)
+    return tuple(out)
+
+
+def lungime_zona_reazem(dc: str, h: float, lumina: float) -> float:
+    """Lungimea [m] a unei zone de reazem, limitată la jumătate din lumină."""
+    return min(lumina / 2, h / 1000 * (1.5 if dc == "DCH" else 1.0))
 
 
 @dataclass(frozen=True)
@@ -98,13 +125,27 @@ class DateGrinda:
     c_sup: float = C_MIN  # mm
     e: float | None = None  # mm; None → E_IMPLICIT, semnalat
     nume: str = ""
+    L0: float | None = None  # m, lumina (între fețele reazemelor); None → L
+    inclinate: tuple[int, float] | None = None  # barele înclinate puse: (n pe direcție, Ø mm)
+    # redistribuirea pe verticală, deja aplicată în `eforturi`: (k_J, k_I) – sensul „J” = M+ la capătul 0 și M− la
+    # L, sensul „I” = M− la 0 și M+ la L; None = fără (vezi beam_calculator.redistribuire_verticala)
+    factori_verticala: tuple[float, float] | None = None
+    # redistribuirea reazem → câmp, deja aplicată în `eforturi`: (δ_I, δ_J, ΔM_câmp kNm); None = fără
+    # (vezi beam_calculator.redistribuire_camp)
+    redistribuire_camp: tuple[float, float, float] | None = None
     etrieri_zone: dict[str, tuple[SetEtrieri, ...]] = field(default_factory=dict)
-    lungimi_zone: tuple[float, float] | None = None  # m, la I și J; câmpul este restul luminii
+    lungimi_zone: tuple[float, float] | None = None
 
     def seturi_etrieri(self) -> tuple[SetEtrieri, ...]:
-        if self.etrieri_zone:
-            return tuple(s for zona in ("I", "camp", "J") for s in self.etrieri_zone.get(zona, self.etrieri))
-        return self.etrieri
+        return self.etrieri + tuple(s for seturi in self.etrieri_zone.values() for s in seturi)
+
+    def etrieri_in_zona(self, zona: str) -> tuple[SetEtrieri, ...]:
+        return self.etrieri_zone.get(zona, self.etrieri)
+
+    @property
+    def L_lumina(self) -> float:
+        """Lumina folosită la forța tăietoare din capacitate și la avertizarea de cuplare (m)."""
+        return self.L0 if self.L0 is not None else self.L
 
     def armare(self, sectiune: str) -> ArmareSectiune:
         return {"jos": self.armare_jos, "st": self.armare_st, "dr": self.armare_dr}[sectiune]
@@ -121,6 +162,10 @@ def valideaza(date: DateGrinda) -> None:
     pozitiv(date.b, "b")
     pozitiv(date.h, "h")
     pozitiv(date.L, "L")
+    if date.L0 is not None and not 0 < date.L0 <= date.L + 1e-9:
+        erori.append(f"lumina L0 trebuie să fie în (0, L] (are {date.L0}, L = {date.L})")
+    if date.inclinate is not None and (int(date.inclinate[0]) < 0 or float(date.inclinate[1]) < 0):
+        erori.append(f"barele înclinate trebuie să aibă n ≥ 0 și Ø ≥ 0 (are {date.inclinate})")
     pozitiv(date.gamma_Rd, "γRd")
     pozitiv(date.otel.fyk, "fyk")
     pozitiv(date.otel.fyd, "fyd")
@@ -155,23 +200,41 @@ def valideaza(date: DateGrinda) -> None:
         if a.randuri == 2 and a.n1 * a.d1 <= 0:
             erori.append(f"armare {k}: la 2 rânduri, rândul exterior (grupa 1) trebuie să existe")
 
-    if date.etrieri_zone:
-        if not date.lungimi_zone or not all(v > 0 for v in date.lungimi_zone) or sum(date.lungimi_zone) >= date.L:
-            erori.append("lungimile zonelor I/J trebuie să fie pozitive, iar suma lor sub L_liber")
-        if set(date.etrieri_zone) - {"I", "camp", "J"}:
-            erori.append("zonele de etrieri admise sunt I, camp și J")
-        for zona in ("I", "camp", "J"):
-            if not date.etrieri_zone.get(zona, date.etrieri):
-                erori.append(f"zona {zona}: trebuie cel puțin un set de etrieri")
-    if not date.seturi_etrieri():
+    if not date.etrieri:
         erori.append("trebuie cel puțin un set de etrieri")
+    if date.etrieri_zone:
+        if not date.lungimi_zone or not all(v > 0 for v in date.lungimi_zone) or sum(date.lungimi_zone) >= date.L_lumina:
+            erori.append("etrieri: lungimile zonelor I/J trebuie să fie pozitive, iar suma lor sub lumina deschiderii")
+        if set(date.etrieri_zone) - {"I", "camp", "J"} or any(not s for s in date.etrieri_zone.values()):
+            erori.append("etrieri: fiecare zonă explicită I, camp sau J are nevoie de cel puțin un set")
     for j, s in enumerate(date.seturi_etrieri(), start=1):
         if not s.diametru > 0:
             erori.append(f"etrieri setul {j}: diametrul trebuie să fie > 0")
         if not s.pas > 0:
             erori.append(f"etrieri setul {j}: pasul trebuie să fie > 0")
-        if not s.ramuri >= 1:
-            erori.append(f"etrieri setul {j}: numărul de ramuri trebuie să fie ≥ 1")
+        if s.ramuri != 2:
+            erori.append(f"etrieri setul {j}: un set are două ramuri; refă configurația transversală")
+        if s.pas_camp is not None and not s.pas_camp > 0:
+            erori.append(f"etrieri setul {j}: pasul în câmp trebuie să fie > 0")
+
+    if date.etrieri and date.b > 0 and not any(m.startswith(("etrieri ", "armare ")) for m in erori):
+        diam_etrier = max(s.diametru for s in date.seturi_etrieri())
+        for k in ("jos", "st", "dr"):
+            for i, rand in enumerate(date.armare(k).configuratie(), start=1):
+                liber = max(20.0, _arm.diametru_max_rand(rand))
+                latime = 2 * (C_MIN + diam_etrier) + sum(n * d for n, d in rand) + (_arm.bare_rand(rand) - 1) * liber
+                if latime > date.b + 1e-9:
+                    erori.append(f"armare {k}: rândul {i} cere cel puțin {latime:g} mm, b = {date.b:g} mm")
+
+    if (date.etrieri and not any(m.startswith("etrieri ") for m in erori)
+            and date.clasa_ductilitate is ClasaDuctilitate.DCH
+            and date.L_lumina > 3 * date.h / 1000):
+        intensitate_reazem = max(sum(s.ramuri * s.diametru ** 2 / s.pas for s in date.etrieri_in_zona(zona))
+                                 for zona in ("I", "J"))
+        intensitate_camp = sum(s.ramuri * s.diametru ** 2 / (s.pas_camp or s.pas)
+                              for s in date.etrieri_in_zona("camp"))
+        if intensitate_camp + 1e-9 < 0.5 * intensitate_reazem:
+            erori.append("etrieri: pentru DCH, în câmp este necesar cel puțin jumătate din Asw/s de la reazem")
 
     if erori:
         raise DateInvalide(erori)
