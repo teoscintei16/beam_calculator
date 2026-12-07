@@ -109,4 +109,7 @@ def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float) -> list[arm.C
             for r3 in superioare[3]:
                 if compatibil(r3, r1):
                     out.append((r1, r2, r3))
+    if profil.modele_randuri:
+        admise = {tuple(model) for model in profil.modele_randuri}
+        out = [cfg for cfg in out if tuple(arm.bare_rand(r) for r in cfg) in admise]
     return out

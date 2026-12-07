@@ -98,6 +98,13 @@ class DateGrinda:
     c_sup: float = C_MIN  # mm
     e: float | None = None  # mm; None → E_IMPLICIT, semnalat
     nume: str = ""
+    etrieri_zone: dict[str, tuple[SetEtrieri, ...]] = field(default_factory=dict)
+    lungimi_zone: tuple[float, float] | None = None  # m, la I și J; câmpul este restul luminii
+
+    def seturi_etrieri(self) -> tuple[SetEtrieri, ...]:
+        if self.etrieri_zone:
+            return tuple(s for zona in ("I", "camp", "J") for s in self.etrieri_zone.get(zona, self.etrieri))
+        return self.etrieri
 
     def armare(self, sectiune: str) -> ArmareSectiune:
         return {"jos": self.armare_jos, "st": self.armare_st, "dr": self.armare_dr}[sectiune]
@@ -148,9 +155,17 @@ def valideaza(date: DateGrinda) -> None:
         if a.randuri == 2 and a.n1 * a.d1 <= 0:
             erori.append(f"armare {k}: la 2 rânduri, rândul exterior (grupa 1) trebuie să existe")
 
-    if not date.etrieri:
+    if date.etrieri_zone:
+        if not date.lungimi_zone or not all(v > 0 for v in date.lungimi_zone) or sum(date.lungimi_zone) >= date.L:
+            erori.append("lungimile zonelor I/J trebuie să fie pozitive, iar suma lor sub L_liber")
+        if set(date.etrieri_zone) - {"I", "camp", "J"}:
+            erori.append("zonele de etrieri admise sunt I, camp și J")
+        for zona in ("I", "camp", "J"):
+            if not date.etrieri_zone.get(zona, date.etrieri):
+                erori.append(f"zona {zona}: trebuie cel puțin un set de etrieri")
+    if not date.seturi_etrieri():
         erori.append("trebuie cel puțin un set de etrieri")
-    for j, s in enumerate(date.etrieri, start=1):
+    for j, s in enumerate(date.seturi_etrieri(), start=1):
         if not s.diametru > 0:
             erori.append(f"etrieri setul {j}: diametrul trebuie să fie > 0")
         if not s.pas > 0:

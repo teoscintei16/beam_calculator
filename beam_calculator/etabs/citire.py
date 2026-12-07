@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .conexiune import EtabsError, ok
+from .xml import ModelXml
 
 # enumerări ETABS
 ORIENTARE_GRINDA = 2  # eFrameDesignOrientation.Beam
@@ -55,9 +56,15 @@ class RandEfort:
     M3: float  # kNm
     element: str = ""  # elementul de analiză (obiectul e împărțit la grinzile secundare)
     statie_element: float = 0.0  # m, de la începutul elementului
+    obiect: str = ""
 
 
 def nume_din_eticheta(sap, eticheta: str, etaj: str) -> str:
+    if isinstance(sap, ModelXml):
+        for et, nume in sap.etichete_grinzi(etaj):
+            if et == eticheta:
+                return nume
+        raise EtabsError(f"Nu există grinda „{eticheta}” la etajul „{etaj}” în XML.")
     try:
         return ok(sap.FrameObj.GetNameFromLabel(eticheta, etaj), "GetNameFromLabel")[0]
     except EtabsError:
@@ -65,6 +72,9 @@ def nume_din_eticheta(sap, eticheta: str, etaj: str) -> str:
 
 
 def obiect_frame(sap, nume: str) -> ObiectFrame:
+    if isinstance(sap, ModelXml):
+        tip, _, s, i, j = sap.geometrie(nume)
+        return ObiectFrame(nume, s, i, j, ORIENTARE_GRINDA if tip == "Beam" else 0)
     sectiune = ok(sap.FrameObj.GetSection(nume), f"GetSection({nume})")[0]
     p1, p2 = ok(sap.FrameObj.GetPoints(nume, "", ""), f"GetPoints({nume})")[:2]
     c1 = tuple(ok(sap.PointObj.GetCoordCartesian(p1, 0, 0, 0), f"GetCoordCartesian({p1})")[:3])
@@ -74,6 +84,11 @@ def obiect_frame(sap, nume: str) -> ObiectFrame:
 
 
 def sectiune_dreptunghiulara(sap, sectiune: str) -> SectiuneDreptunghiulara:
+    if isinstance(sap, ModelXml):
+        if sectiune not in sap.sectiuni:
+            raise EtabsError(f"XML: secțiunea „{sectiune}” nu apare în tabelul secțiunilor dreptunghiulare.")
+        s = sap.sectiuni[sectiune]
+        return SectiuneDreptunghiulara(sectiune, s["Material"], float(s["Width"]) * sap.l, float(s["Depth"]) * sap.l)
     tip = ok(sap.PropFrame.GetTypeOAPI(sectiune), f"GetTypeOAPI({sectiune})")[0]
     if int(tip) != SECTIUNE_DREPTUNGHIULARA:
         raise EtabsError(
@@ -87,6 +102,11 @@ def sectiune_dreptunghiulara(sap, sectiune: str) -> SectiuneDreptunghiulara:
 
 def zone_rigide(sap, nume: str) -> tuple[float, float]:
     """Lungimile zonelor rigide (end offset) la I și J, m – automate sau impuse."""
+    if isinstance(sap, ModelXml):
+        if nume not in sap.offseturi:
+            raise EtabsError(f"XML: lipsesc zonele de capăt pentru obiectul {nume}. Exportă End Length Offsets.")
+        r = sap.offseturi[nume]
+        return float(r["Offset I"]) * sap.l, float(r["Offset J"]) * sap.l
     v = ok(sap.FrameObj.GetEndLengthOffset(nume), f"GetEndLengthOffset({nume})")
     # [AutoOffset, Length1, Length2, RZ]
     return float(v[1]), float(v[2])
@@ -95,6 +115,8 @@ def zone_rigide(sap, nume: str) -> tuple[float, float]:
 def clasa_ductilitate_ec2(sap, nume: str) -> tuple[str | None, str]:
     """(DC sau None, explicație). DC se citește doar dacă codul de proiectare este EC2-2004
     și grinda are tipul de cadru setat explicit (DCH / DCM / DCL)."""
+    if isinstance(sap, ModelXml):
+        return None, "tipul de cadru EC2 nu este citit din exportul XML"
     try:
         cod = ok(sap.DesignConcrete.GetCode(), "DesignConcrete.GetCode")[0]
     except EtabsError:
@@ -117,11 +139,13 @@ def clasa_ductilitate_ec2(sap, nume: str) -> tuple[str | None, str]:
 
 def etaje(sap) -> list[str]:
     """Etajele, în ordinea din ETABS (de sus în jos)."""
-    return list(ok(sap.Story.GetNameList(), "Story.GetNameList")[1])
+    return sap.etaje() if isinstance(sap, ModelXml) else list(ok(sap.Story.GetNameList(), "Story.GetNameList")[1])
 
 
 def etichete_grinzi(sap, etaj: str) -> list[tuple[str, str]]:
     """(etichetă, nume) pentru obiectele frame de pe `etaj` care sunt grinzi."""
+    if isinstance(sap, ModelXml):
+        return sap.etichete_grinzi(etaj)
     _, nume, etichete, etaje_ = ok(sap.FrameObj.GetLabelNameList(), "FrameObj.GetLabelNameList")[:4]
     return [
         (e, n) for n, e, s in zip(nume, etichete, etaje_)
@@ -130,10 +154,14 @@ def etichete_grinzi(sap, etaj: str) -> list[tuple[str, str]]:
 
 
 def combinatii(sap) -> list[str]:
+    if isinstance(sap, ModelXml):
+        return list(sap.cazuri)
     return list(ok(sap.RespCombo.GetNameList(), "RespCombo.GetNameList")[1])
 
 
 def tip_combinatie(sap, nume: str) -> int:
+    if isinstance(sap, ModelXml):
+        return COMBINATIE_INFASURATOARE if sap.cazuri.get(nume, "").lower() == "envelope" else 0
     return int(ok(sap.RespCombo.GetTypeCombo(nume), f"GetTypeCombo({nume})")[0])
 
 
@@ -169,6 +197,8 @@ def selectie_iesire(sap, combinatie: str):
 
 def eforturi_frame(sap, nume: str, combinatie: str) -> list[RandEfort]:
     """Eforturile V2 și M3 pe stațiile obiectului `nume`, pentru o combinație."""
+    if isinstance(sap, ModelXml):
+        return sap.eforturi_frame(nume, combinatie)
     with selectie_iesire(sap, combinatie):
         r = ok(
             sap.Results.FrameForce(nume, OBIECT, 0, [], [], [], [], [], [], [], [], [], [], [], [], []),
@@ -183,6 +213,6 @@ def eforturi_frame(sap, nume: str, combinatie: str) -> list[RandEfort]:
         )
     return [
         RandEfort(float(obj_sta[i]), str(caz[i]), str(tip_pas[i] or ""), float(V2[i]), float(M3[i]),
-                  str(elm[i]), float(elm_sta[i]))
+                  str(elm[i]), float(elm_sta[i]), nume)
         for i in range(n)
     ]

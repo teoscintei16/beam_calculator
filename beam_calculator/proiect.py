@@ -19,6 +19,7 @@ import uuid
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from . import armare as _arm
 from .calcul import RezultatGrinda
@@ -89,10 +90,13 @@ class GrindaProiect:
     deschideri: list[DeschidereProiect] = field(default_factory=list)
     avertizari: list[str] = field(default_factory=list)  # ale lanțului
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    pachet: str = ""
+    surse_pachet: list[str] = field(default_factory=list)
+    familie: str = ""  # identificator opțional comun schemelor aceleiași grinzi
 
     @property
     def lungime(self) -> float:
-        return sum(d.intrari["L"] for d in self.deschideri)
+        return sum(float(d.intrari.get("L_ax", d.intrari["L"])) for d in self.deschideri)
 
 
 @dataclass
@@ -106,6 +110,7 @@ class Proiect:
     grinzi: list[GrindaProiect] = field(default_factory=list)
     note: str = ""
     reguli_armare: dict = field(default_factory=dict)  # regulile motorului de propunere; gol = implicite
+    pachete: dict[str, list[str]] = field(default_factory=dict)
 
     def grinda(self, id_: str) -> GrindaProiect | None:
         return next((g for g in self.grinzi if g.id == id_), None)
@@ -136,9 +141,17 @@ class Proiect:
         cale = Path(cale)
         if not cale.suffix:
             cale = cale.with_suffix(EXTENSIE)
-        tmp = cale.with_name(cale.name + ".tmp")
-        tmp.write_text(json.dumps(self.ca_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(cale)  # scriere atomică: un fișier vechi nu se strică dacă salvarea e întreruptă
+        continut = json.dumps(self.ca_dict(), ensure_ascii=False, indent=1, allow_nan=False)
+        tmp = None
+        try:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", prefix=cale.name + ".", suffix=".tmp",
+                                    dir=cale.parent, delete=False) as flux:
+                tmp = Path(flux.name)
+                flux.write(continut)
+            tmp.replace(cale)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
         return cale
 
     @classmethod
@@ -186,6 +199,8 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
     except ValueError as e:
         raise DateInvalide([str(e)]) from e
     armare = {k: ArmareSectiune.din_configuratie(configuratie(intrari, k)) for k in SECTIUNI}
+    zone = intrari.get("etrieri_zone") or {}
+    lungimi = intrari.get("lungimi_zone") or {}
     return DateGrinda(
         nume=nume,
         eforturi=Eforturi(
@@ -194,7 +209,7 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
             V_G_0=ef["I"]["V_G"], V_G_L=ef["J"]["V_G"],
             M_max_camp=ef["camp"]["M_max"],
         ),
-        b=float(intrari["b"]), h=float(intrari["h"]), L=float(intrari["L"]),
+        b=float(intrari["b"]), h=float(intrari["h"]), L=lungime_libera(intrari),
         beton=beton,
         otel=Otel(fyk=float(materiale["fyk"]), fyd=float(materiale["fyd"])),
         clasa_ductilitate=ClasaDuctilitate(intrari["dc"]),
@@ -203,6 +218,9 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "") -> DateGrinda:
         etrieri=tuple(SetEtrieri(float(d), float(s), int(n)) for d, s, n in intrari["etrieri"]),
         c_inf=float(materiale["c_inf"]), c_sup=float(materiale["c_sup"]),
         e=None if materiale.get("e") is None else float(materiale["e"]),
+        etrieri_zone={z: tuple(SetEtrieri(float(d), float(s), int(n)) for d, s, n in seturi)
+                      for z, seturi in zone.items()},
+        lungimi_zone=(float(lungimi.get("I", 0)), float(lungimi.get("J", 0))) if zone else None,
     )
 
 
@@ -226,8 +244,13 @@ def intrari_din_etabs(d, intrari: dict | None = None) -> dict:
     x = deepcopy(intrari) if intrari else intrari_implicite()
     surse = {}
     x["b"], x["h"], x["L"] = d.b, d.h, d.L
+    x["L_ax"] = d.L
+    x["L_liber"] = d.L - d.zona_rigida_i - d.zona_rigida_j
+    x["zone_rigide"] = [d.zona_rigida_i, d.zona_rigida_j]
     surse["b"] = surse["h"] = d.surse.get("b, h", "ETABS")
     surse["L"] = d.surse.get("L", "ETABS")
+    surse["L_ax"] = surse["L"]
+    surse["L_liber"] = "L_ax minus zonele rigide ETABS la I și J"
     for c, s in (("I", d.capat_i), ("camp", d.camp), ("J", d.capat_j)):
         x["statii"][c] = s.statie
         for e in EFORTURI:
@@ -240,6 +263,15 @@ def intrari_din_etabs(d, intrari: dict | None = None) -> dict:
         x["dc"] = ""
     x["surse"] = surse
     return x
+
+
+def lungime_libera(intrari: dict) -> float:
+    L = float(intrari.get("L_liber", intrari["L"]))
+    if "L_ax" in intrari:
+        ax = float(intrari["L_ax"])
+        if not math.isfinite(ax) or ax <= 0 or L > ax + 1e-6:
+            raise DateInvalide(["L_ax trebuie să fie pozitivă și cel puțin egală cu L_liber"])
+    return L
 
 
 def date_etabs_ca_dict(d) -> dict:
@@ -256,6 +288,7 @@ def rezumat(r: RezultatGrinda) -> dict:
                      for k, s in r.sectiuni.items()},
         "ok_completare": r.ok_completare,
         "V_etr": f.V_etr, "V_Rd_s": f.V_Rd_s, "ok_etrieri": f.ok_etrieri,
+        "etrieri_zone": {z: asdict(v) | {"raport": v.raport, "ok": v.ok} for z, v in f.zone.items()},
         "Asw_s_nec": f.Asw_s_nec, "inclinate": f.inclinate_necesare,
         "cuplare": r.cuplare.activa,
         "e": r.e,

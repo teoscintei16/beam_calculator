@@ -219,6 +219,19 @@ def _pas_7(r: RezultatGrinda) -> str:
     return "".join(h)
 
 
+def _tabel_etrieri(r: RezultatGrinda) -> str:
+    if not r.forte_taietoare.zone:
+        return ""
+    d = r.date
+    h = ["<table><tr><th>Zona</th><th>L [m]</th><th>Etrieri Ø/pas [mm]</th>"
+         "<th>V<sub>etr</sub> [kN]</th><th>V<sub>Rd,s</sub> [kN]</th><th>Stare</th></tr>"]
+    for z, v in r.forte_taietoare.zone.items():
+        seturi = " + ".join(f"{e.diametru:g}/{e.pas:g} ({e.ramuri} ram.)" for e in d.etrieri_zone.get(z, d.etrieri))
+        h.append(f"<tr><td>{z}</td><td>{v.lungime:.3f}</td><td>{seturi}</td>"
+                 f"<td>{v.V_etr:.2f}</td><td>{v.V_Rd_s:.2f}</td><td>{_ok(v.ok)}</td></tr>")
+    return "".join(h) + "</table><p>În câmp s-a folosit maximul cererilor calculate la capete.</p>"
+
+
 def _pas_8_14(r: RezultatGrinda) -> str:
     d = r.date
     f = r.forte_taietoare
@@ -253,18 +266,22 @@ def _pas_8_14(r: RezultatGrinda) -> str:
     h.append("<h3>Pasul 11 – Forța tăietoare pentru etrieri</h3>")
     h.append(eq(r"V_{max} = \max\left(\left|V_{A,1}\right|,\ \left|V_{B,1}\right|,\ \left|V_{A,2}\right|,\ \left|V_{B,2}\right|\right)",
                 num(f.V_max), u="kN"))
-    if f.inclinate_necesare:
+    if f.zone:
+        h.append("<h3>Pasul 12 - Verificarea etrierilor pe zone</h3>")
+        h.append(_tabel_etrieri(r))
+    elif f.inclinate_necesare:
         h.append(eq(r"V_{etr} = \frac{V_{max}}{2}", rf"\frac{{{num(f.V_max)}}}{{2}}", num(f.V_etr), u="kN",
                     nota="jumătate preiau armăturile înclinate"))
     else:
         h.append(eq(r"V_{etr} = V_{max}", num(f.V_etr), u="kN"))
-    h.append("<h3>Pasul 12 – Verificarea etrierilor</h3>")
-    termeni = " + ".join(rf"\frac{{{e.ramuri} \cdot \pi \cdot {e.diametru:g}^2/4}}{{{e.pas:g}}}" for e in d.etrieri)
-    h.append(eq(r"V_{Rd,s} = \sum_j \frac{n_{r,j}\,\pi\,\O_{w,j}^2/4}{s_j} \cdot 0.9\,d_{min}\,f_{yd} \cdot 10^{-3}",
-                rf"\left({termeni}\right) \cdot 0.9 \cdot {num(f.d_min, 1)} \cdot {fyd:g} \cdot 10^{{-3}}", num(f.V_Rd_s),
-                u="kN"))
-    h.append(rel(rf"V_{{Rd,s}} = {num(f.V_Rd_s)}", r"\geq" if f.ok_etrieri else "<",
-                 rf"V_{{etr}} = {num(f.V_etr)}\ \mathrm{{kN}}", f.ok_etrieri))
+    if not f.zone:
+        h.append("<h3>Pasul 12 - Verificarea etrierilor</h3>")
+        termeni = " + ".join(rf"\frac{{{e.ramuri} \cdot \pi \cdot {e.diametru:g}^2/4}}{{{e.pas:g}}}" for e in d.etrieri)
+        h.append(eq(r"V_{Rd,s} = \sum_j \frac{n_{r,j}\,\pi\,\O_{w,j}^2/4}{s_j} \cdot 0.9\,d_{min}\,f_{yd} \cdot 10^{-3}",
+                    rf"\left({termeni}\right) \cdot 0.9 \cdot {num(f.d_min, 1)} \cdot {fyd:g} \cdot 10^{{-3}}", num(f.V_Rd_s),
+                    u="kN"))
+        h.append(rel(rf"V_{{Rd,s}} = {num(f.V_Rd_s)}", r"\geq" if f.ok_etrieri else "<",
+                     rf"V_{{etr}} = {num(f.V_etr)}\ \mathrm{{kN}}", f.ok_etrieri))
     h.append(eq(r"\left(\frac{A_{sw}}{s}\right)_{nec} = \frac{V_{etr} \cdot 10^5}{0.9\,d_{min}\,f_{yd}}",
                 rf"\frac{{{num(f.V_etr)} \cdot 10^5}}{{0.9 \cdot {num(f.d_min, 1)} \cdot {fyd:g}}}", num(f.Asw_s_nec, 1),
                 u="mm^2/100\\ mm", nota="orientativ, pentru toate ramurile"))
@@ -294,14 +311,25 @@ def _ok(v: bool) -> str:
     return '<span class="ok">✔ OK</span>' if v else '<span class="nu">✘ NU</span>'
 
 
-def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = None) -> str:
+def _schita(svg: str) -> str:
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f'<div class="schita"><img src="data:image/svg+xml;base64,{b64}" alt="schița armării"></div>'
+
+
+def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = None, *, compact: bool = False) -> str:
     h = [f"<h3 style='margin-top:6px'>{_e(titlu)}</h3>" if titlu else "", _date_intrare(r)]
     if schita_svg:
-        b64 = base64.b64encode(schita_svg.encode("utf-8")).decode("ascii")
-        h.append(f'<div class="schita"><img src="data:image/svg+xml;base64,{b64}" alt="schița armării"></div>')
+        h.append(_schita(schita_svg))
     for m in r.mesaje:
         h.append(f'<div class="mesaj">{_e(m)}</div>')
-    h += [_pas_1(r), _pas_2(r), _pas_3_6(r), _pas_7(r), _pas_8_14(r)]
+    if compact:
+        h.append(_tabel_etrieri(r))
+        if r.forte_taietoare.inclinate_necesare:
+            h.append('<p class="atentie">Armături înclinate necesare.</p>')
+        if r.cuplare.activa:
+            h.append('<p class="atentie">Posibilă grindă de cuplare.</p>')
+    else:
+        h += [_pas_1(r), _pas_2(r), _pas_3_6(r), _pas_7(r), _pas_8_14(r)]
     stare = ('<span class="ok">✔ Toate verificările sunt îndeplinite.</span>' if r.ok
              else '<span class="nu">✘ Există verificări neîndeplinite.</span>')
     h.append(f"<p><b>Concluzie:</b> {stare}</p>")
@@ -311,7 +339,7 @@ def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = No
 # ---------------------------------------------------------------- grinda și proiectul
 
 
-def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False) -> str:
+def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False, *, compact: bool = False) -> str:
     """Secțiunea unei grinzi: materialele, rezumatul pe deschideri, apoi fiecare deschidere."""
     titlu = g.titlu + (f" · etaj {g.etaj}" if g.etaj else "")
     m = g.materiale
@@ -359,10 +387,13 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
         d = g.deschideri[i]
         h.append('<div class="deschidere">')
         h.append(f"<h2>{_e(titlu)} – deschiderea {d.index} · {_e(d.eticheta)}</h2>")
+        svg = (schite or {}).get((g.id, i))
         if r is None:
             h.append("".join(f'<div class="eroare">{_e(e)}</div>' for e in err))
+            if svg:
+                h.append(_schita(svg))
         else:
-            h.append(raport_deschidere(r, "", (schite or {}).get((g.id, i))))
+            h.append(raport_deschidere(r, "", svg, compact=compact))
         h.append("</div>")
     h.append("</section>")
     return "".join(h)
@@ -377,14 +408,14 @@ def document(corp: str, titlu: str, subtitlu: str = "") -> str:
 
 
 def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, schite: dict | None = None,
-                   titlu: str = "Raport de calcul – grinzi din beton armat") -> str:
+                   titlu: str = "Raport de calcul – grinzi din beton armat", *, compact: bool = False) -> str:
     grinzi = proiect.grinzi if grinzi is None else grinzi
     sub = []
     if proiect.model_etabs:
         sub.append(f"model {proiect.model_etabs}")
     if proiect.combinatie_seismica:
         sub.append(f"ENVE: {proiect.combinatie_seismica}, GS: {proiect.combinatie_gravitationala}")
-    corp = "".join(raport_grinda(g, schite, prima=(k == 0)) for k, g in enumerate(grinzi))
+    corp = "".join(raport_grinda(g, schite, prima=(k == 0), compact=compact) for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"
     return document(corp, titlu, " · ".join(sub))

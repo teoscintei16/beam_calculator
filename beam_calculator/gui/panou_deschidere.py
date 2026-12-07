@@ -351,11 +351,11 @@ class PanouDeschidere(QWidget):
     def _info(self, d: DeschidereProiect) -> None:
         e = d.etabs
         parti = []
-        if e:
+        if e and "surse_pachet" not in e:
             parti.append(f"obiect ETABS {escape(str(e.get('nume', '')))} · secțiunea {escape(str(e.get('sectiune', '')))}")
         parti.append(f"reazeme: {escape(d.reazem_st.get('tip', '?'))} → {escape(d.reazem_dr.get('tip', '?'))}")
         self.lbl_info.setText(" · ".join(parti))
-        if e:
+        if e and "surse_pachet" not in e:
             zi, zj = e.get("zona_rigida_i", 0) or 0, e.get("zona_rigida_j", 0) or 0
             lumina = (e.get("L") or 0) - zi - zj
             self.lbl_L.setText(f"L între reazeme (axă la axă); zone rigide ETABS: început {zi:.3f} m, sfârșit {zj:.3f} m"
@@ -363,12 +363,16 @@ class PanouDeschidere(QWidget):
             self.lbl_camp.setText(_html_detaliu_camp(e))
             self.lbl_avertizari.setText("\n".join(f"⚠ {a}" for a in e.get("avertizari", [])))
         else:
-            self.lbl_L.setText("introducere manuală")
+            self.lbl_L.setText("înfășurătoare pe nivelurile pachetului" if e else "introducere manuală")
             self.lbl_camp.setText("")
             self.lbl_avertizari.setText("")
 
     def scrie_in(self, d: DeschidereProiect) -> None:
         x = d.intrari
+        if abs(self.L.value() - float(x["L"])) > 0.0005:
+            x.pop("L_ax", None)
+            x.pop("L_liber", None)
+            x.pop("zone_rigide", None)
         x["b"], x["h"], x["L"] = self.b.value(), self.h.value(), self.L.value()
         x["dc"] = self.cb_dc.currentData() or ""
         for c in CAPETE:

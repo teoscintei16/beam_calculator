@@ -35,6 +35,7 @@ TOLERANTA_STATIE = 1e-6  # m
 class SetariEtabs:
     combinatie_seismica: str = "ENVE"  # înfășurătoarea seismică (M3 max / min)
     combinatie_gravitationala: str = "GS"  # gravitațională din gruparea seismică (V2)
+    camp_maxim: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,11 @@ class DateEtabs:
     camp: EforturiStatie  # stația cea mai apropiată de L/2 (M_max intră în M_Ed,jos)
     surse: dict[str, str] = field(default_factory=dict)
     avertizari: list[str] = field(default_factory=list)
+    extreme: dict[str, citire.RandEfort] = field(default_factory=dict)
+
+    @property
+    def L_liber(self) -> float:
+        return self.L - self.zona_rigida_i - self.zona_rigida_j
 
     @property
     def eforturi(self) -> Eforturi:
@@ -162,7 +168,8 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         randuri_seism = citire.eforturi_frame(sap, nume, setari.combinatie_seismica)
         randuri_grav = citire.eforturi_frame(sap, nume, setari.combinatie_gravitationala)
 
-    capat_i, capat_j, camp = _eforturi_statii(randuri_seism, randuri_grav, obiect.lungime, avertizari)
+    capat_i, capat_j, camp = _eforturi_statii(randuri_seism, randuri_grav, obiect.lungime, avertizari,
+                                            camp_maxim=setari.camp_maxim)
     surse["eforturi"] = (
         f"ETABS: M3 din „{setari.combinatie_seismica}”, V2 din „{setari.combinatie_gravitationala}”, "
         f"stațiile {capat_i.statie:.3f} m și {capat_j.statie:.3f} m"
@@ -180,7 +187,7 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         zona_rigida_i=zona_i, zona_rigida_j=zona_j,
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
-        surse=surse, avertizari=avertizari,
+        surse=surse, avertizari=avertizari, extreme=extreme_statii(randuri_seism, randuri_grav),
     )
 
 
@@ -205,16 +212,32 @@ def _grupeaza(randuri: list[citire.RandEfort]) -> dict[float, list[citire.RandEf
     return statii
 
 
+def extreme_statii(seism: list[citire.RandEfort], grav: list[citire.RandEfort]) -> dict[str, citire.RandEfort]:
+    return {"M_max": max(seism, key=lambda r: r.M3), "M_min": min(seism, key=lambda r: r.M3),
+            "V_G_abs": max(grav, key=lambda r: abs(r.V2))}
+
+
 def _eforturi_statii(
     seism: list[citire.RandEfort],
     grav: list[citire.RandEfort],
     lungime: float,
     avertizari: list[str],
+    *,
+    camp_maxim: bool = False,
 ) -> tuple[EforturiStatie, EforturiStatie, EforturiStatie]:
     """Capetele = prima și ultima stație; câmpul = stația cea mai apropiată de L/2."""
     s_seism, s_grav = _grupeaza(seism), _grupeaza(grav)
     statii = sorted(s_seism)
-    mijloc = min(statii, key=lambda s: abs(s - lungime / 2))
+    if not statii:
+        raise EtabsError("Combinația seismică nu are stații pentru această deschidere.")
+    if camp_maxim:
+        interior = statii[1:-1]
+        if not interior:
+            avertizari.append("Lipsesc stațiile interioare; câmpul nu a putut fi evaluat independent de capete.")
+        mijloc = max(interior or statii,
+                     key=lambda s: (max(r.M3 for r in s_seism[s]), -abs(s - lungime / 2)))
+    else:
+        mijloc = min(statii, key=lambda s: abs(s - lungime / 2))
     rezultat = []
     for s in (statii[0], statii[-1], mijloc):
         m3 = [r.M3 for r in s_seism[s]]
@@ -260,7 +283,7 @@ def date_grinda(etabs: DateEtabs, manual: DateManuale) -> DateGrinda:
         nume=f"{etabs.eticheta} / {etabs.etaj}",
         eforturi=etabs.eforturi,
         b=etabs.b, h=etabs.h,
-        L=manual.L if manual.L is not None else etabs.L,
+        L=manual.L if manual.L is not None else etabs.L_liber,
         beton=beton,
         clasa_ductilitate=dc,
         gamma_Rd=manual.gamma_Rd,

@@ -100,7 +100,8 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
             if ex_:
                 erori += [f"{et[i]}: {m}" for m in ex_]
                 continue
-        Ow = max((float(s[0]) for s in x.get("etrieri") or []), default=8.0)
+        seturi = (x.get("etrieri") or []) + [s for seturi in (x.get("etrieri_zone") or {}).values() for s in seturi]
+        Ow = max((float(s[0]) for s in seturi), default=8.0)
         e = E_IMPLICIT if dg.e is None else dg.e
         rho = rho_minim(dg)
         f = dict(fcd=dg.beton.fcd, fyd=dg.otel.fyd, rho_min=rho)
@@ -464,12 +465,18 @@ def verifica(grinda: GrindaProiect, solutie: Solutie) -> list[dict]:
         if not r.ok_completare:
             prob.append("câmp: As ≤ 50 % din armătura reazemelor (7.3)")
         if not r.forte_taietoare.ok_etrieri:
-            prob.append(f"etrierii nu mai sunt suficienți: VRd,s = {r.forte_taietoare.V_Rd_s:.1f} < "
-                        f"Vetr = {r.forte_taietoare.V_etr:.1f} kN (forța tăietoare crește cu MRd)")
+            f = r.forte_taietoare
+            if f.zone:
+                prob.extend(f"etrieri {z}: VRd,s = {v.V_Rd_s:.1f} < Vetr = {v.V_etr:.1f} kN"
+                            for z, v in f.zone.items() if not v.ok)
+            else:
+                prob.append(f"etrierii nu mai sunt suficienți: VRd,s = {f.V_Rd_s:.1f} < "
+                            f"Vetr = {f.V_etr:.1f} kN (forța tăietoare crește cu MRd)")
         av = []
         if r.forte_taietoare.inclinate_necesare:
             av.append("sunt necesare bare înclinate")
         if r.cuplare.activa:
             av.append("avertizare: grindă de cuplare")
-        out.append({"eticheta": et, "ok": r.ok, "probleme": prob, "avertizari": av})
+        out.append({"eticheta": et, "ok": r.ok, "probleme": prob, "avertizari": av,
+                    "inclinate": r.forte_taietoare.inclinate_necesare, "cuplare": r.cuplare.activa})
     return out

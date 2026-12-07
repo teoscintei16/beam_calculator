@@ -37,14 +37,31 @@ class _G:
 
     def __init__(self, d: DeschidereProiect, materiale: dict):
         x = d.intrari
-        self.b, self.h, self.L = float(x["b"]), float(x["h"]), float(x["L"]) * 1000
+        self.b, self.h, self.L = float(x["b"]), float(x["h"]), float(x.get("L_ax", x["L"])) * 1000
         self.arm = {k: configuratie(x, k) for k in SECTIUNI}  # rânduri de grupe (n, Ø)
         self.etrieri = [tuple(e) for e in x["etrieri"]]
-        self.Ow = max((float(e[0]) for e in self.etrieri), default=8.0)
+        self.etrieri_zone = x.get("etrieri_zone") or {}
+        self.lungimi_zone = x.get("lungimi_zone") or {}
+        self.Ow = max((float(e[0]) for seturi in [self.etrieri, *self.etrieri_zone.values()] for e in seturi), default=8.0)
         self.c_inf, self.c_sup = float(materiale.get("c_inf", 25)), float(materiale.get("c_sup", 25))
         self.e = float(materiale["e"]) if materiale.get("e") is not None else E_IMPLICIT
         self.st_in, self.st_out = _reazem_mm(d.reazem_st)  # spre deschidere / dincolo de nod
         self.dr_in, self.dr_out = _reazem_mm(d.reazem_dr)
+        if "L_liber" in x:
+            libera = float(x["L_liber"]) * 1000
+            if "L_ax" not in x:
+                self.L = libera + self.st_in + self.dr_in
+            else:
+                rigid = self.L - libera
+                if rigid < -0.001 or libera <= 0:
+                    raise ValueError("Lungimi incompatibile pentru schiță")
+                st, dr = x.get("zone_rigide") or [
+                    float(r.get("zona") or 0) if r.get("tip") != "liber" else 0
+                    for r in (d.reazem_st, d.reazem_dr)]
+                if st + dr <= 0 and rigid > 0.001:
+                    raise ValueError("L_ax și L_liber diferă, dar lipsesc zonele reazemelor")
+                self.st_in = max(rigid, 0) * st / (st + dr) if st + dr else 0
+                self.dr_in = max(rigid, 0) - self.st_in
         self.tip_st, self.tip_dr = d.reazem_st.get("tip", "stâlp"), d.reazem_dr.get("tip", "stâlp")
         self.L0 = max(self.L - self.st_in - self.dr_in, 0.0)
 
@@ -182,14 +199,29 @@ def _bare_sus(D: _Desen, g: _G, cheie: str, x_fata: float, ancorare: float, spre
 
 
 def _etrieri(D: _Desen, g: _G, x1: float, x2: float) -> None:
-    if not g.etrieri:
-        return
-    s = max(float(g.etrieri[0][1]), 30.0)
     y1, y2 = g.c_sup, g.h - g.c_inf
-    x = x1 + 50
-    while x <= x2 - 50 + 1e-6:
-        D.linie(x, y1, x, y2, "etrier", max(g.Ow, 6), z=2)
-        x += s
+    for zona, st, dr in _segmente_etrieri(g, x1, x2):
+        for diametru, pas, _ in g.etrieri_zone.get(zona, g.etrieri):
+            pas = float(pas)
+            if pas <= 0:
+                raise ValueError(f"Pas invalid în zona {zona}")
+            margine = min(50, pas / 2, (dr - st) / 2)
+            x = st + margine
+            while x <= dr - margine + 1e-6:
+                D.linie(x, y1, x, y2, "etrier", max(float(diametru), 6), z=2)
+                x += pas
+            if x - pas < dr - margine - 1e-6:
+                D.linie(dr - margine, y1, dr - margine, y2, "etrier", max(float(diametru), 6), z=2)
+
+
+def _segmente_etrieri(g: _G, st: float, dr: float):
+    if not g.etrieri_zone:
+        return [("camp", st, dr)]
+    i = st + float(g.lungimi_zone.get("I", 0)) * 1000
+    j = dr - float(g.lungimi_zone.get("J", 0)) * 1000
+    if not st < i < j < dr:
+        raise ValueError("Lungimile zonelor I/J sunt incompatibile cu lumina deschiderii")
+    return [("I", st, i), ("camp", i, j), ("J", j, dr)]
 
 
 def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale: dict, c: dict,
@@ -212,7 +244,12 @@ def deseneaza_deschidere(scena: QGraphicsScene, d: DeschidereProiect, materiale:
     D.text(f"st: {text_armare(g.arm['st'])}", f_st + 60, -170, "armatura", TEXT, "stanga", True)
     D.text(f"dr: {text_armare(g.arm['dr'])}", f_dr - 60, -170, "armatura", TEXT, "dreapta", True)
     D.text(f"jos: {text_armare(g.arm['jos'])}", (f_st + f_dr) / 2, g.h + 430, "armatura", TEXT, "centru", True)
-    D.text(f"etrieri: {text_etrieri(g.etrieri)}", (f_st + f_dr) / 2, g.h + 590, "etrier", TEXT_MIC, "centru")
+    if g.etrieri_zone:
+        for zona, st, dr in _segmente_etrieri(g, f_st, f_dr):
+            D.text(f"{zona}: {text_etrieri(g.etrieri_zone.get(zona, g.etrieri))}",
+                   (st + dr) / 2, g.h + 590, "etrier", TEXT_MIC, "centru")
+    else:
+        D.text(f"etrieri: {text_etrieri(g.etrieri)}", (f_st + f_dr) / 2, g.h + 590, "etrier", TEXT_MIC, "centru")
 
     # cote
     y_cota = g.h + JOS_REAZEM + 200

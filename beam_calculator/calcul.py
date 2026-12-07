@@ -55,6 +55,21 @@ class RezultatSectiune:
 
 
 @dataclass(frozen=True)
+class RezultatZonaEtrieri:
+    lungime: float  # m
+    V_etr: float  # kN
+    V_Rd_s: float  # kN
+
+    @property
+    def raport(self) -> float:
+        return self.V_Rd_s / self.V_etr if self.V_etr else math.inf
+
+    @property
+    def ok(self) -> bool:
+        return self.V_Rd_s >= self.V_etr
+
+
+@dataclass(frozen=True)
 class RezultatForteTaietoare:
     d_min: float  # mm
     V_M_dr: float  # kN
@@ -74,6 +89,7 @@ class RezultatForteTaietoare:
     V_Rd_s: float  # kN
     Asw_s_nec: float  # mm²/100 mm, orientativ
     Asi_nec: float | None  # mm² pe fiecare direcție; None dacă nu sunt necesare
+    zone: dict[str, RezultatZonaEtrieri] = field(default_factory=dict)
 
     @property
     def inclinate_necesare(self) -> bool:
@@ -82,11 +98,13 @@ class RezultatForteTaietoare:
     @property
     def raport_V(self) -> float:
         """V_Rd,s / V_etr (inf dacă V_etr = 0)."""
+        if self.zone:
+            return min(v.raport for v in self.zone.values())
         return self.V_Rd_s / self.V_etr if self.V_etr > 0 else math.inf
 
     @property
     def ok_etrieri(self) -> bool:
-        return self.V_Rd_s >= self.V_etr
+        return all(v.ok for v in self.zone.values()) if self.zone else self.V_Rd_s >= self.V_etr
 
 
 @dataclass(frozen=True)
@@ -170,7 +188,7 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     fcd, fctd = date.beton.fcd, date.beton.fctd
     fyd = date.otel.fyd
 
-    Ow_max = max(s.diametru for s in date.etrieri)
+    Ow_max = max(s.diametru for s in date.seturi_etrieri())
     rho_min = rho_minim(date)
     M_Ed = momente_de_calcul(date)
 
@@ -256,9 +274,20 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
 
     # pasul 12
     z = 0.9 * d_min
-    V_Rd_s = sum(
-        arie_bare(et.ramuri, et.diametru) / et.pas for et in date.etrieri
-    ) * z * fyd * 1e-3
+    def capacitate(seturi):
+        return sum(arie_bare(et.ramuri, et.diametru) / et.pas for et in seturi) * z * fyd * 1e-3
+
+    V_Rd_s = capacitate(date.etrieri)
+    zone = {}
+    if date.etrieri_zone:
+        li, lj = date.lungimi_zone
+        # În câmp nu avem diagrama de forță tăietoare la capacitate: folosim cererea integrală maximă.
+        for k, lungime, cerere in (("I", li, max(abs(V_A1), abs(V_A2)) / (2 if incl_A else 1)),
+                                   ("camp", L - li - lj, V_max),
+                                   ("J", lj, max(abs(V_B1), abs(V_B2)) / (2 if incl_B else 1))):
+            zone[k] = RezultatZonaEtrieri(lungime, cerere, capacitate(date.etrieri_zone.get(k, date.etrieri)))
+        critic = min(zone.values(), key=lambda v: v.raport)
+        V_etr, V_Rd_s = critic.V_etr, critic.V_Rd_s
     Asw_s_nec = V_etr * 1e5 / (z * fyd)
 
     # pasul 13
@@ -269,7 +298,7 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
         V_A1=V_A1, V_B1=V_B1, V_A2=V_A2, V_B2=V_B2,
         zeta_A=zeta_A, zeta_B=zeta_B, V_lim_A=V_lim_A, V_lim_B=V_lim_B,
         inclinate_A=incl_A, inclinate_B=incl_B,
-        V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec,
+        V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec, zone=zone,
     )
 
 

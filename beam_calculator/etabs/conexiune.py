@@ -30,15 +30,29 @@ def ok(rezultat, ce: str = ""):
     return []
 
 
-def ataseaza():
+def ataseaza(pid: int | None = None):
     """Întoarce `SapModel` al instanței ETABS deja pornite."""
     import comtypes.client  # import local: restul pachetului merge și fără comtypes
 
     try:
-        obiect = comtypes.client.GetActiveObject(PROG_ID)
-    except OSError as e:
-        raise EtabsError("Nu am găsit o instanță ETABS pornită.") from e
-    return obiect.SapModel
+        if pid is None:
+            obiect = comtypes.client.GetActiveObject(PROG_ID)
+        else:
+            if pid <= 0:
+                raise EtabsError("--pid trebuie să fie pozitiv.")
+            helper = comtypes.client.CreateObject("ETABSv1.Helper")
+            obiect = helper.GetObjectProcess(PROG_ID, pid)
+            if obiect is None:
+                raise EtabsError(f"ETABS nu a expus modelul pentru PID {pid}. Verifică sesiunea Windows și PID-ul.")
+        return obiect.SapModel
+    except (OSError, AttributeError) as e:
+        tinta = f"PID {pid}" if pid is not None else "instanța activă"
+        hresult = getattr(e, "hresult", getattr(e, "winerror", None))
+        if hresult is None and e.args and isinstance(e.args[0], int):
+            hresult = e.args[0]
+        detaliu = f"HRESULT 0x{hresult & 0xFFFFFFFF:08X}, {e}" if hresult is not None else str(e)
+        raise EtabsError(f"Conectarea ETABS ({tinta}) a eșuat: {detaliu}. "
+                         "Verifică sesiunea Windows, versiunea API sau folosește un export --xml.") from e
 
 
 @contextmanager
@@ -47,6 +61,11 @@ def unitati(sap, cod: int = KN_M_C):
 
     Unitățile API sunt independente de cele afișate în interfața ETABS.
     """
+    from .xml import ModelXml
+
+    if isinstance(sap, ModelXml):
+        yield
+        return
     anterioare = sap.GetPresentUnits()
     ok(sap.SetPresentUnits(cod), "SetPresentUnits")
     try:

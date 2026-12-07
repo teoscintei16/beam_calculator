@@ -38,7 +38,7 @@ from .continuitate.continuity import (
 )
 from .continuitate.geometry import end_on_beam_hits
 from .continuitate.models import ModelData, Tolerances
-from .furnizor import DateEtabs, SetariEtabs, _eforturi_statii, _verifica_combinatii
+from .furnizor import DateEtabs, SetariEtabs, _eforturi_statii, _verifica_combinatii, extreme_statii
 from ..date_intrare import ClasaDuctilitate
 
 TOLERANTA_ZONA = 0.01  # m, diferență semnalată între zona rigidă ETABS și cea din detecție
@@ -122,7 +122,14 @@ class ModelLanturi:
 
 
 def citeste_model_lanturi(sap, tol: Tolerances | None = None) -> ModelLanturi:
+    from .xml import ModelXml
+
     tol = tol or toleranta()
+    if isinstance(sap, ModelXml):
+        try:
+            return ModelLanturi(sap.model_geometric(tol), str(sap.cale), tol)
+        except (KeyError, ValueError) as exc:
+            raise EtabsError(f"Geometria din exportul {sap.cale} este incompletă sau invalidă: {exc}") from exc
     sesiune = EtabsSession(sap)
     return ModelLanturi(_read(sesiune, tol), str(sap.GetModelFilename()), tol)
 
@@ -438,7 +445,7 @@ def citeste_deschidere(
             seism += in_deschidere(citire.eforturi_frame(sap, m.frame, setari.combinatie_seismica), m, d.s0)
             grav += in_deschidere(citire.eforturi_frame(sap, m.frame, setari.combinatie_gravitationala), m, d.s0)
 
-    capat_i, capat_j, camp = _eforturi_statii(seism, grav, d.length, avertizari)
+    capat_i, capat_j, camp = _eforturi_statii(seism, grav, d.length, avertizari, camp_maxim=setari.camp_maxim)
     surse["eforturi"] = (
         f"ETABS: M3 din „{setari.combinatie_seismica}”, V2 din „{setari.combinatie_gravitationala}”, "
         f"stațiile {capat_i.statie:.3f} m și {capat_j.statie:.3f} m ale deschiderii"
@@ -468,7 +475,7 @@ def citeste_deschidere(
         zona_rigida_i=zi, zona_rigida_j=zj,
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
-        surse=surse, avertizari=avertizari,
+        surse=surse, avertizari=avertizari, extreme=extreme_statii(seism, grav),
     )
 
 
@@ -544,6 +551,7 @@ class _DateDinDict:
     def __init__(self, d: dict):
         from types import SimpleNamespace as NS
         self.b, self.h, self.L = d["b"], d["h"], d["L"]
+        self.zona_rigida_i, self.zona_rigida_j = d.get("zona_rigida_i", 0), d.get("zona_rigida_j", 0)
         self.surse = d.get("surse", {})
         self.capat_i, self.capat_j, self.camp = (NS(**{k: v for k, v in d[c].items() if k in ("statie", "M_max", "M_min", "V_G")})
                                                  for c in ("capat_i", "capat_j", "camp"))

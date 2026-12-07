@@ -106,3 +106,80 @@ python -m beam_calculator grinda seteaza turn.grinzi "B28 + B48" beton=C30/37 "e
 python -m beam_calculator propune turn.grinzi "B28 + B48" --aplica --json
 python -m beam_calculator raport  turn.grinzi -o raport.pdf
 ```
+# Flux CLI pentru pachete și verificări
+
+```powershell
+grinzi-cli etabs model --pid 1234 --json
+grinzi-cli etabs importa proiect.grinzi E1 B21 --xml tabele.xml --seism "906.ENVE TOT" --grav "900.GS"
+grinzi-cli proiect pachet proiect.grinzi P-E2 P E1 E2
+grinzi-cli propune proiect.grinzi --pachet P-E2 --strict --aplica -o verificat.grinzi --json
+grinzi-cli raport verificat.grinzi --pachet P-E2 --compact -o P-E2.html --json
+```
+
+PID-ul este al procesului ETABS din sesiunea curentă. Pentru XML exportă tabelele `Program Control`,
+`Story Definitions`, conectivitatea punctelor, grinzilor, stâlpilor și pereților, proprietățile și atribuirea
+secțiunilor, offseturile de capăt, combinațiile și `Element Forces - Beams`. Include tabelele pentru
+articulații, axe locale, inserții și reazeme dacă modelul folosește acele atribuiri. Sunt acceptate N sau kN
+și mm sau m. Pentru un etaj se păstrează în memorie numai eforturile combinațiilor cerute pe acel etaj.
+Tipul de cadru EC2 trebuie introdus manual la importul XML. Folosește `--camp mijloc` pentru selecția
+stației apropiate de mijloc. Câmpul implicit al CLI folosește cel mai mare M3 dintre stațiile interioare disponibile.
+
+`proiect pachet` păstrează sursele din fiecare etaj. Implicit, grinzile se identifică prin primul
+tronson sau prin titlu la grinzile manuale. Setează `familie=...` pe grinzile sursă dacă identificatorul
+comun trebuie dat explicit. Schimbările de schemă produc variante. Secțiunile, geometria,
+materialele și configurația de etrieri trebuie să coincidă în cadrul unei variante. Pachetul se regenerează
+cu `--inlocuieste` după schimbarea grinzilor sursă. `grinda arata --json` expune proveniența detaliată.
+
+`propune --aplica K` verifică varianta K. Modul `--strict` tratează cerințele de detaliere pentru
+armături înclinate și posibilele grinzi de cuplare ca blocaje la salvare. Codul 1 indică date sau comenzi
+invalide. Codul 2 indică o propunere insuficientă ori o verificare respinsă. Un lot se salvează
+numai când toate propunerile din selecție au codul 0.
+
+Într-un profil JSON, `"modele_randuri": [[4, 2], [3, 3]]` permite aceste două configurații,
+supuse limitelor de diametru și spațiere ale profilului. Permite, de exemplu, `max_bare_rand2: 3`
+pentru 3+3. Configurează profilele pe ordinea în care trebuie încercate.
+
+```powershell
+grinzi-cli grinda seteaza proiect.grinzi B21@E1 L_ax=5.400 L_liber=5.000 zona.I=1.0 zona.J=1.0 "etrieri.I=8/100/2; 8/100/2" etrieri.camp=8/150/2 etrieri.J=8/100/2
+```
+
+Lungimile sunt în m și pașii etrierilor în mm. Zonele fără set explicit folosesc seturile din
+`etrieri`. În câmp, verificarea folosește cea mai mare cerere calculată la capete, deoarece
+nucleul de calcul nu furnizează o diagramă de tăiere la capacitate în această zonă. Modelul
+de armare pe zone verifică rezistența la tăiere. Detalierea, lungimile zonelor și limitele de pas
+trebuie verificate în condițiile proiectului. În `.grinzi` vechi, calculul păstrează semnificația
+existentă a lui `L` până la introducerea explicită a lungimilor.
+
+## Studiu de redistribuire
+
+```powershell
+grinzi-cli redistribuire diagrame.json --procent 10 --proiect proiect.grinzi --grinda B21@E1 -o studiu.json
+```
+
+```json
+{
+  "semn_dM_dx": -1,
+  "cazuri": [{
+    "id": "Caz static 1",
+    "tip": "static_liniar",
+    "deschideri": [{
+      "id": "1",
+      "nod_I": "N1",
+      "nod_J": "N2",
+      "redistribuie_I": true,
+      "statii": [
+        {"x": 0.0, "M": -120, "V": -80},
+        {"x": 2.5, "M": 60, "V": 0},
+        {"x": 5.0, "M": -90, "V": 75}
+      ]
+    }]
+  }]
+}
+```
+
+Introdu fiecare caz static semnat separat, cu aceleași deschideri pentru verificarea pe proiect.
+`x` este în m, `M` în kNm și `V` în kN. `semn_dM_dx` declară convenția datelor
+(`V = dM/dx` pentru 1 și `V = -dM/dx` pentru −1). Numai capetele selectate explicit și cu
+moment negativ primesc o corecție. Verificarea opțională introduce momentele din diagrame
+într-o copie din memorie a grinzii și păstrează `V_G` din proiect pentru calculul la capacitate.
+Corecțiile la noduri sunt disponibile pentru analiza ansamblului.

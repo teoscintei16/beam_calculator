@@ -38,6 +38,12 @@ class Profil:
     max_bare_rand3: int = 0
     permite_mix: bool = False
     descriere: str = ""
+    modele_randuri: list[list[int]] = field(default_factory=list)
+
+    def __post_init__(self):
+        if any(not model or len(model) > 3 or any(type(n) is not int or n < 1 for n in model)
+               for model in self.modele_randuri):
+            raise ValueError(f"{self.nume}: modele_randuri trebuie să conțină liste cu 1–3 numere pozitive de bare")
 
     def limita_rand1(self, b: float, reguli: "Reguli") -> int | None:
         v = str(self.max_bare_rand1).strip().lower()
