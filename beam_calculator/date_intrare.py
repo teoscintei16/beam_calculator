@@ -88,6 +88,9 @@ class SetEtrieri:
         return [self.diametru, self.pas, self.ramuri] + ([self.pas_camp] if self.pas_camp is not None else [])
 
 
+FORTA_TAIETOARE = {"capete": "pe capete (statică)", "maxima": "maximă, la ambele capete"}
+
+
 def etrieri_din_liste(liste) -> tuple[SetEtrieri, ...]:
     """Compatibilitate cu seturile vechi cu un număr par de ramuri, la aceeași arie pe pas."""
     out = []
@@ -135,6 +138,9 @@ class DateGrinda:
     redistribuire_camp: tuple[float, float, float] | None = None
     etrieri_zone: dict[str, tuple[SetEtrieri, ...]] = field(default_factory=dict)
     lungimi_zone: tuple[float, float] | None = None
+    # forța tăietoare pe capete: "capete" – fiecare capăt cu forța lui (statică, pasul 9); "maxima" – forța maximă
+    # și barele înclinate ale capătului celui mai solicitat, la ambele capete (armare identică)
+    forta_taietoare: str = "capete"
 
     def seturi_etrieri(self) -> tuple[SetEtrieri, ...]:
         return self.etrieri + tuple(s for seturi in self.etrieri_zone.values() for s in seturi)
@@ -167,6 +173,8 @@ def valideaza(date: DateGrinda) -> None:
     if date.inclinate is not None and (int(date.inclinate[0]) < 0 or float(date.inclinate[1]) < 0):
         erori.append(f"barele înclinate trebuie să aibă n ≥ 0 și Ø ≥ 0 (are {date.inclinate})")
     pozitiv(date.gamma_Rd, "γRd")
+    if date.forta_taietoare not in FORTA_TAIETOARE:
+        erori.append(f"forța tăietoare: „{date.forta_taietoare}” (variante: {', '.join(FORTA_TAIETOARE)})")
     pozitiv(date.otel.fyk, "fyk")
     pozitiv(date.otel.fyd, "fyd")
     if date.c_inf < 0:

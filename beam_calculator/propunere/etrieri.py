@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from copy import deepcopy
 from dataclasses import dataclass, field
-from itertools import combinations_with_replacement
 
 from .. import armare as arm
 from ..calcul import calculeaza
@@ -84,38 +83,52 @@ def propune_inclinate(Asi_nec: float, reguli: Reguli) -> tuple[int, float] | Non
     return None
 
 
-def _seturi(reguli: Reguli, bare1: int, diam_min: float) -> list[tuple[float, ...]]:
-    diametre = sorted({float(d) for d in reguli.etrieri_diametre if d >= diam_min})
-    limita = reguli.etrieri_seturi_max
+def pasi_reazem(s_max: float, reguli: Reguli) -> list[float]:
+    """Pașii încercați la reazem, de la cel mai rar la cel mai des: s_max rotunjit în jos la treaptă, apoi din treaptă
+    în treaptă până la pasul cel mai des. Dacă s_max e sub pasul cel mai des (ex. 7·Φ12 = 84 mm), doar s_max rotunjit."""
+    treapta = float(reguli.etrieri_pas_treapta)
+    sus = math.floor(s_max / treapta + 1e-9) * treapta
+    pasi = [sus - k * treapta for k in range(int((sus - reguli.etrieri_pas_cel_mai_des) / treapta + 1e-9) + 1)]
+    return pasi or ([sus] if sus > 0 else [])
+
+
+def ordinea_etrierilor(reguli: Reguli, bare1: int, diam_min: float, s_max: float) -> list[tuple[tuple[float, ...], float]]:
+    """Configurațiile în ordinea încercării: (diametrele seturilor, pasul la reazem). Un set = două ramuri.
+
+    Primul set: Φ mic la toți pașii (de la cel mai rar), apoi Φ următor la toți pașii … Când nici Φ maxim la pasul
+    cel mai des nu ajunge, se adaugă un set, iar de la Φ mic, cu pasul primului set; la fel pentru seturile următoare."""
+    diametre = sorted({float(d) for d in reguli.etrieri_diametre if d >= diam_min - 1e-9})
+    pasi = pasi_reazem(s_max, reguli)
+    if not diametre or not pasi:
+        return []
+    seturi_max = int(reguli.etrieri_seturi_max)
     if reguli.etrieri_ramuri_max_bare:
-        limita = min(limita, bare1 // 2)
-    seturi = [v for n in range(1, limita + 1) for v in combinations_with_replacement(diametre, n)]
-    if reguli.etrieri_ordine == "diametru":
-        seturi.sort(key=lambda v: (max(v), len(v), v))
-    return seturi
+        seturi_max = min(seturi_max, max(1, bare1 // 2))  # fiecare ramură prinde o bară din rândul 1
+    out = [((d,), s) for d in diametre for s in pasi]
+    baza, s = (diametre[-1],), pasi[-1]
+    for _ in range(2, seturi_max + 1):
+        out += [(baza + (d,), s) for d in diametre]
+        baza = baza + (diametre[-1],)
+    return out
+
+
+def pasi_camp(s: float, s_camp_max: float, reguli: Reguli) -> list[float]:
+    """Pașii încercați în câmp: factor × pasul la reazem (≤ 0.75·d), rotunjit în jos la treaptă, apoi tot mai deși,
+    până la pasul de la reazem."""
+    treapta = float(reguli.etrieri_pas_treapta)
+    sus = max(s, math.floor(min(reguli.etrieri_camp_factor * s, s_camp_max) / treapta + 1e-9) * treapta)
+    out = [sus - k * treapta for k in range(int((sus - s) / treapta + 1e-9) + 1)]
+    return out if out and abs(out[-1] - s) < 1e-9 else out + [s]
 
 
 def propune_deschidere(intrari: dict, materiale: dict, eticheta: str, reguli: Reguli, i: int = 0,
                        L0: float | None = None, *, impuse: list[list] | None = None) -> EtrieriDeschidere:
-    """Diminuează pasul ori adaugă seturi cu două ramuri până când toate zonele sunt verificate."""
+    """Prima configurație din `ordinea_etrierilor` care preia forța la reazeme, cu pasul din câmp cel mai rar care
+    preia forța din câmp (vezi `pasi_camp`)."""
     s_max, expl = pas_maxim(intrari, reguli)
     configuratii = [configuratie(intrari, k) for k in ("jos", "st", "dr")]
     bare1 = min((arm.bare_rand(cfg[0]) for cfg in configuratii if cfg), default=2)
     diam_min = reguli.etrieri_raport_dbL * max(arm.diametru_max(cfg) for cfg in configuratii)
-    candidate = _seturi(reguli, bare1, diam_min)
-    if impuse is not None:
-        etrieri = etrieri_din_liste(impuse)
-        if tuple(sorted(s.diametru for s in etrieri)) not in candidate:
-            return EtrieriDeschidere(i, eticheta, False, motiv="configurația uniformă nu încape în regulile deschiderii")
-    perechi = sorted(zip(reguli.etrieri_pasuri_reazem, reguli.etrieri_pasuri_camp), reverse=True)
-    preferat = min(reguli.etrieri_pasuri_reazem)
-    treapta = reguli.etrieri_pas_treapta
-    prima_rezerva = min(math.floor(s_max / treapta), math.ceil(preferat / treapta) - 1)
-    ultima_rezerva = math.ceil(reguli.etrieri_pas_minim / treapta)
-    rezerva = ([(k * treapta, k * treapta) for k in range(prima_rezerva, ultima_rezerva - 1, -1)]
-               if reguli.etrieri_permite_rezerva else [])
-
-    probe = {}
 
     def verifica(liste: list[list], limita_respectata: bool) -> EtrieriDeschidere:
         r = calculeaza(date_grinda({**intrari, "etrieri": liste}, materiale, eticheta, L0))
@@ -135,39 +148,45 @@ def propune_deschidere(intrari: dict, materiale: dict, eticheta: str, reguli: Re
         return e
 
     if impuse is not None:
+        etrieri = etrieri_din_liste(impuse)
+        admise = {float(d) for d in reguli.etrieri_diametre if d >= diam_min - 1e-9}
+        if any(s.diametru not in admise for s in etrieri) or len(etrieri) > max(
+                1, min(reguli.etrieri_seturi_max, bare1 // 2 if reguli.etrieri_ramuri_max_bare else 99)):
+            return EtrieriDeschidere(i, eticheta, False, motiv="configurația uniformă nu încape în regulile deschiderii")
         return verifica(impuse, all(s.pas <= s_max + 1e-9 for s in etrieri))
 
-    for optiuni in (perechi, rezerva):
-        for diametre in candidate:
-            diametru = max(diametre)
-            if diametru not in probe:
-                x = {**intrari, "etrieri": [[diametru, 100, 2, 100]]}
-                try:
-                    probe[diametru] = calculeaza(date_grinda(x, materiale, eticheta, L0)).forte_taietoare
-                except DateInvalide:
-                    probe[diametru] = None
-            f = probe[diametru]
-            if f is None:
+    ordine = ordinea_etrierilor(reguli, bare1, diam_min, s_max)
+    if not ordine:
+        return EtrieriDeschidere(i, eticheta, False, s_max=s_max,
+                                 motiv=f"niciun diametru de etrier admis sau pas posibil; pas maxim {expl}")
+    s_camp_max = None
+    for diametre, s in ordine:
+        liste = [SetEtrieri(d, s, 2, s).ca_lista() for d in diametre]  # pasul din câmp, explicit
+        try:
+            e = verifica(liste, True)
+        except DateInvalide:
+            continue
+        if e.Asi_nec is not None and e.inclinate is None:
+            return e  # barele înclinate necesare nu încap: niciun etrier nu rezolvă (motivul e completat)
+        if any(e.zone[z]["V_Rd_s"] + 1e-9 < e.zone[z]["V_etr"] for z in ("st", "dr")):
+            continue
+        if "camp" not in e.zone:
+            return e  # fără zonă de câmp (zonele de reazem acoperă lumina)
+        if s_camp_max is None:
+            d_min = calculeaza(date_grinda({**intrari, "etrieri": liste}, materiale, eticheta, L0)).forte_taietoare.d_min
+            s_camp_max = 0.75 * d_min  # SR EN 1992-1-1, 9.2.2 (6)
+        for c in pasi_camp(s, s_camp_max, reguli):
+            try:
+                ec = verifica([SetEtrieri(d, s, 2, c).ca_lista() for d in diametre], True)
+            except DateInvalide:
                 continue
-            if f.Asi_nec is not None and propune_inclinate(f.Asi_nec, reguli) is None:
-                continue
-            rezistenta_100 = f.etrieri_zone["st"]["V_Rd_s"] * sum((d / diametru) ** 2 for d in diametre)
-            V_reazem = max(f.etrieri_zone[cap]["V_etr"] for cap in ("st", "dr"))
-            V_camp = f.etrieri_zone.get("camp", {}).get("V_etr", 0.0)
-            for s, c in optiuni:
-                if (not reguli.etrieri_pas_minim <= s <= s_max + 1e-9
-                        or ("camp" in f.etrieri_zone and intrari["dc"] == "DCH" and c > 2 * s)
-                        or rezistenta_100 * 100 / s < V_reazem - 1e-6
-                        or rezistenta_100 * 100 / c < V_camp - 1e-6):
-                    continue
-                liste = [SetEtrieri(d, s, 2, c).ca_lista() for d in diametre]
-                e = verifica(liste, True)
-                if e.ok:
-                    if optiuni is rezerva:
-                        e.motiv += f"; pas de rezervă {s:g} mm"
-                    return e
+            if ec.ok:
+                if c < pasi_camp(s, s_camp_max, reguli)[0]:
+                    ec.motiv += f"; în câmp pas {c:g} mm (pasul {reguli.etrieri_camp_factor:g} × reazem nu ajunge)"
+                return ec
     return EtrieriDeschidere(i, eticheta, False, s_max=s_max,
-                             motiv=f"nicio configurație cu seturi de două ramuri nu ajunge; pas maxim {expl}")
+                             motiv=f"nici {' + '.join(f'Φ{d:g}' for d in ordine[-1][0])}/{ordine[-1][1]:g} "
+                                   f"({2 * len(ordine[-1][0])} ramuri) nu ajunge; pas maxim {expl}")
 
 
 def _cu_inclinate(e: EtrieriDeschidere, f, reguli: Reguli) -> None:

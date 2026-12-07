@@ -228,7 +228,7 @@ class TabGrinda(QWidget):
 
     def sincronizeaza(self) -> GrindaProiect:
         """Scrie formularele în `self.g` și îl întoarce."""
-        self.g.materiale = self.materiale.materiale()
+        self.g.materiale = self.materiale.materiale(self.g.materiale)
         self.g.armare_continua = self.materiale.armare_continua
         for t, d in zip(self.deschideri, self.g.deschideri):
             t.formular.scrie_in(d)

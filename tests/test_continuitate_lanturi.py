@@ -108,7 +108,8 @@ class ContinuityTests(unittest.TestCase):
         kinds = sorted(x.kind for x in sec.supports)
         self.assertEqual(kinds, ["beam", "column"])
 
-    def test_wall_perpendicular_no_offset_fixed_end(self):
+    def test_wall_perpendicular_offset_to_face_fixed_end(self):
+        """Corectat 07.12.2026: lumina e până la fața peretelui perpendicular (t/2), nu până la axul lui."""
         b = Builder()
         b.column(0, 0)
         b.beam((0, 0, 3), (6, 0, 3))
@@ -118,7 +119,43 @@ class ContinuityTests(unittest.TestCase):
         c = build_chains(md)[0]
         self.assertEqual(c.supports[1].kind, "wall")
         self.assertTrue(c.supports[1].fixed_end)
-        self.assertEqual(c.supports[1].offset_before, 0.0)       # fara offset la perete
+        self.assertAlmostEqual(c.supports[1].offset_before, 0.15)  # jumătate din grosime, spre deschidere
+        self.assertAlmostEqual(c.supports[1].offset_after, 0.15)
+        self.assertAlmostEqual(c.spans[0].clear_length, 6 - 0.3 - 0.15)  # stâlp 0.6/2 la început
+
+    def test_wall_oblique_offset_is_thickness_over_sine(self):
+        b = Builder()
+        b.column(0, 0)
+        b.beam((0, 0, 3), (6, 0, 3))
+        md = b.finish()
+        end = md.frames["2"].p2
+        u = math.radians(60)  # peretele face 60° cu grinda
+        b.wall("W1", (6 - 2 * math.cos(u), -2 * math.sin(u), 0), (6 + 2 * math.cos(u), 2 * math.sin(u), 3),
+               thickness=0.3, point_names=[end])
+        c = build_chains(md)[0]
+        self.assertAlmostEqual(c.supports[1].offset_before, 0.15 / math.sin(u))
+
+    def test_wall_touched_off_axis_measures_to_the_near_face(self):
+        """Nodul grinzii la 5 cm de axul peretelui (fără nod comun): porțiunea din perete e 0.15 − 0.05 spre
+        deschidere."""
+        b = Builder()
+        b.column(0, 0)
+        b.beam((0, 0, 3), (6, 0, 3))
+        md = b.finish()
+        b.wall("W1", (6.05, -2, 0), (6.05, 2, 3), thickness=0.3)
+        c = build_chains(md)[0]
+        self.assertIn("wall", c.supports[1].kind)
+        self.assertAlmostEqual(c.supports[1].offset_before, 0.10)
+        self.assertAlmostEqual(c.supports[1].offset_after, 0.20)
+
+    def test_wall_parallel_to_beam_is_not_a_transverse_wall(self):
+        from beam_calculator.etabs.continuitate.continuity import perete_transversal
+        w = WallInfo("W", 0.3, (1.0, 0.0), [(0, 0, 0), (4, 0, 0), (4, 0, 3), (0, 0, 3)], [], 0, 3)
+        tol = Tolerances()
+        self.assertIsNone(perete_transversal(w, (2.0, 0.0, 3.0), (1.0, 0.0), tol))   # în planul peretelui
+        self.assertEqual(perete_transversal(w, (2.0, 0.0, 3.0), (0.0, 1.0), tol), (0.15, 0.15))
+        self.assertIsNone(perete_transversal(w, (2.0, 0.5, 3.0), (0.0, 1.0), tol))   # nodul nu e în perete
+        self.assertIsNone(perete_transversal(WallInfo("W", 0.0, (1.0, 0.0), w.points), (2, 0, 3), (0, 1), tol))
 
     def test_cantilever_and_free_end(self):
         b = Builder()

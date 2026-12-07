@@ -1,0 +1,32 @@
+{
+  "format": "beam_calculator.proiect",
+  "versiune": 1,
+  "note": "Trei niveluri fictive. La E2 grinda din aceeași familie are două deschideri.",
+  "etaje": ["E2", "E1", "P"],
+  "grinzi": [
+    {
+      "id": "f00000000003",
+      "titlu": "G-P", "etaj": "P", "familie": "G-P",
+      "deschideri": [{"index": 1, "eticheta": "B-F3", "intrari": {
+        "b": 400.0, "h": 600.0, "L": 5.8, "L0": 5.4, "dc": "DCM",
+        "eforturi": {"I": {"M_min": -115.0, "V_G": 63.0}, "camp": {"M_max": 88.0}, "J": {"M_min": -105.0}}
+      }}]
+    },
+    {
+      "id": "f00000000004",
+      "titlu": "G-P", "etaj": "E1", "familie": "G-P",
+      "deschideri": [{"index": 1, "eticheta": "B-F3", "intrari": {
+        "b": 400.0, "h": 600.0, "L": 5.8, "L0": 5.4, "dc": "DCM",
+        "eforturi": {"I": {"M_min": -150.0, "V_G": 52.0}, "camp": {"M_max": 112.0}, "J": {"M_min": -108.0}}
+      }}]
+    },
+    {
+      "id": "f00000000005",
+      "titlu": "G-P", "etaj": "E2", "familie": "G-P",
+      "deschideri": [
+        {"index": 1, "eticheta": "B-F3", "intrari": {"L": 4.8, "L0": 4.4, "dc": "DCM"}},
+        {"index": 2, "eticheta": "B-F4", "intrari": {"L": 5.2, "L0": 4.8, "dc": "DCM"}}
+      ]
+    }
+  ]
+}

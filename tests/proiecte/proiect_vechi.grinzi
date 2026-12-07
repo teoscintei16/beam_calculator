@@ -1,0 +1,18 @@
+{
+  "format": "beam_calculator.proiect",
+  "versiune": 1,
+  "note": "Fișier fictiv cu denumirile istorice ale lungimilor și un set vechi cu patru ramuri.",
+  "grinzi": [
+    {
+      "id": "f00000000006",
+      "titlu": "G-V",
+      "etaj": "P",
+      "materiale": {"beton": "C25/30"},
+      "deschideri": [{"index": 1, "eticheta": "D1", "intrari": {
+        "b": 350.0, "h": 550.0, "L": 5.0, "L_ax": 5.2, "L_liber": 4.8, "dc": "DCL",
+        "etrieri": [[8, 120, 4, 180]],
+        "eforturi": {"I": {"M_min": -80.0}, "J": {"M_min": -76.0}, "camp": {"M_max": 60.0}}
+      }}]
+    }
+  ]
+}

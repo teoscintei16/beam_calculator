@@ -227,14 +227,20 @@ unde:
 - $\gamma_{Rd}$ – factorul de suprarezistență (introdus de utilizator);
 - $M_{Rd,dr}$, $M_{Rd,st}$ – momentele capabile la capătul drept / stâng (armătura superioară), kNm;
 - $M_{Rd,jos}$ – momentul capabil al armăturii inferioare, kNm;
-- $L_0$ – lumina grinzii (distanța liberă între fețele reazemelor, P100-1: $l_{cl}$), m. Implicit: la grinzile citite din ETABS $L_0 = L - z_{st} - z_{dr}$ (zonele rigide ale reazemelor: jumătatea stâlpului, porțiunea de perete), altfel $L_0 = L$; se poate impune în formular (decizie 04.12.2026; inițial se folosea $L$ ax la ax).
+- $L_0$ – lumina grinzii (distanța liberă între fețele reazemelor, P100-1: $l_{cl}$), m. Implicit: la grinzile citite din ETABS $L_0 = L - z_{st} - z_{dr}$ (zonele rigide ale reazemelor: jumătatea stâlpului, porțiunea de perete), altfel $L_0 = L$; se poate impune în formular (decizie 04.12.2026; inițial se folosea $L$ ax la ax). La un perete traversat de grindă (perpendicular sau oblic) porțiunea e până la fața peretelui: $t / (2 \sin\alpha)$ pentru nodul pe axul peretelui, $\alpha$ = unghiul dintre grindă și perete (decizie 07.12.2026; înainte, la pereții perpendiculari lumina mergea până la axul peretelui).
 
 ### Pasul 9 – Forțe tăietoare la capete, pentru cele două sensuri ale acțiunii seismice
 
 | | Capăt A (stânga) | Capăt B (dreapta) |
 |---|---|---|
-| Sens 1 | $V_{A,1} = \left|V_G(0)\right| + V_{M,dr}$ | $V_{B,1} = -\left(\left|V_G(L)\right| - V_{M,dr}\right)$ |
-| Sens 2 | $V_{A,2} = \left|V_G(0)\right| - V_{M,st}$ | $V_{B,2} = -\left(\left|V_G(L)\right| + V_{M,st}\right)$ |
+| Sens 1 | $V_{A,1} = \left|V_G(0)\right| + V_{M,st}$ | $V_{B,1} = -\left(\left|V_G(L)\right| - V_{M,st}\right)$ |
+| Sens 2 | $V_{A,2} = \left|V_G(0)\right| - V_{M,dr}$ | $V_{B,2} = -\left(\left|V_G(L)\right| + V_{M,dr}\right)$ |
+
+În sensul 1 se plastifică armătura de sus la A și cea de jos la B, iar în sensul 2 armătura de sus la B și cea de jos la A (statică, $V = dM/dx$): forța maximă la un capăt vine din momentul capabil de sus **al aceluiași capăt**.
+
+*(Corectură 07.12.2026: inițial sensul 1 folosea $V_{M,dr}$ și sensul 2 $V_{M,st}$, adică la capătul A momentul capabil de sus al capătului B – neacoperitor la capătul armat mai puternic sus.)*
+
+**Opțiunea „forța tăietoare maximă la ambele capete”** (materialele grinzii, `forta_taietoare = maxima`; implicit `capete`): după pașii 9–10, ambele capete se dimensionează cu $V_{max}$ (pasul 11), iar dacă un capăt cere armături înclinate, se pun la amândouă – armare transversală identică la capete.
 
 unde:
 
@@ -399,8 +405,8 @@ d_min = min(d[jos], d[st], d[dr])
 
 VM_dr = gRd*(MRd[dr] + MRd[jos])/L0     # L0 = lumina
 VM_st = gRd*(MRd[st] + MRd[jos])/L0
-VA1 =  |VG0| + VM_dr ;   VB1 = -(|VGL| - VM_dr)
-VA2 =  |VG0| - VM_st ;   VB2 = -(|VGL| + VM_st)
+VA1 =  |VG0| + VM_st ;   VB1 = -(|VGL| - VM_st)     # sus la A + jos la B (statică, corectură 07.12.2026)
+VA2 =  |VG0| - VM_dr ;   VB2 = -(|VGL| + VM_dr)     # sus la B + jos la A
 zeta(V1, V2) = mic/mare, cu mare = forța cu |V| mai mare, mic = cealaltă     # P100-1/2013 rel. 5.17
 zA = zeta(VA1, VA2) ;  zB = zeta(VB1, VB2)
 inclA = zA < -0.5 AND max(|VA1|,|VA2|) > (2+zA)*b*d_min*fctd/1e3
@@ -448,12 +454,12 @@ Este grinda **E8** din `Calcul_grinzi.xlsx`, foaia `B4`.
 
 - 7.3: $A_{s,jos}$ = 1885.0 > 0.5 · 2365.6 = 1182.8 → **OK**.
 - $d_{min}$ = 604.5 mm; $V_{M,dr}$ = 227.6 kN; $V_{M,st}$ = 249.0 kN.
-- Forțe la capete: $V_{A,1}$ = 328.1, $V_{B,1}$ = 194.3, $V_{A,2}$ = −148.5, $V_{B,2}$ = −282.3 kN.
-- $\zeta_A$ = −0.452 (nu e < −0.5).
-- $\zeta_B$ = −0.688, dar $\max|V_B|$ = 282.3 < (2 − 0.688) · 400 · 604.5 · 1.467 / 1000 = 465.3 kN → **fără armături înclinate**.
-- $V_{etr} = V_{max}$ = 328.1 kN; $V_{Rd,s}$ = 396.5 kN → raport 1.208 → **OK**.
-- $(A_{sw}/s)_{nec}$ = 138.6 mm²/100 mm.
-- Avertizare: $L/h$ = 7.6 > 3, iar $\max V$ = 328.1 < $b\,d_{min}\,f_{ctd}$ = 354.6 kN → **fără avertizare**.
+- Forțe la capete (pasul 9 din statică, corectura din 07.12.2026): $V_{A,1}$ = 100.5 + 249.0 = 349.5, $V_{B,1}$ = −(33.3 − 249.0) = 215.6, $V_{A,2}$ = 100.5 − 227.6 = −127.1, $V_{B,2}$ = −(33.3 + 227.6) = −261.0 kN. *(Înainte de corectură: 328.1, 194.3, −148.5, −282.3.)*
+- $\zeta_A$ = −0.364 (nu e < −0.5).
+- $\zeta_B$ = −0.826, dar $\max|V_B|$ = 261.0 < (2 − 0.826) · 400 · 604.5 · 1.467 / 1000 = 416.2 kN → **fără armături înclinate**.
+- $V_{etr} = V_{max}$ = 349.5 kN; $V_{Rd,s}$ = 396.5 kN → raport 1.135 → **OK**.
+- $(A_{sw}/s)_{nec}$ = 147.7 mm²/100 mm.
+- Avertizare: $L/h$ = 7.6 > 3, iar $\max V$ = 349.5 < $b\,d_{min}\,f_{ctd}$ = 354.6 kN → **fără avertizare**.
 
 ---
 

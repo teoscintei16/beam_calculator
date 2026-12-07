@@ -25,6 +25,18 @@ def numar(minim: float, maxim: float, zecimale: int, sufix: str = "", valoare: f
     return w
 
 
+def valoare(camp: QDoubleSpinBox, vechi):
+    """Valoarea câmpului; dacă el arată tocmai `vechi` rotunjit la zecimalele lui, întoarce `vechi` neschimbat.
+
+    Formularul afișează eforturile ETABS cu 2 zecimale și lungimile la 1 mm: fără asta, o simplă salvare ar
+    rescrie valorile citite din model rotunjite, deși utilizatorul nu le-a atins."""
+    v = camp.value()
+    if isinstance(vechi, bool) or not isinstance(vechi, (int, float)):
+        return v
+    zec = camp.decimals()
+    return vechi if round(float(vechi), zec) == round(v, zec) else v
+
+
 def intreg(minim: int, maxim: int, valoare: int = 0) -> QSpinBox:
     w = QSpinBox()
     w.setRange(minim, maxim)

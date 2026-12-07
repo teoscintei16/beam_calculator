@@ -42,7 +42,7 @@ EFORTURI = ("M_max", "M_min", "V_G")
 SECTIUNI = ("jos", "st", "dr")
 
 MATERIALE_IMPLICITE = {"beton": "C30/37", "fyk": 500.0, "fyd": 435.0, "gamma_Rd": 1.2,
-                       "c_inf": 25.0, "c_sup": 25.0, "e": None}
+                       "c_inf": 25.0, "c_sup": 25.0, "e": None, "forta_taietoare": "capete"}
 # reazemul la un capăt al deschiderii: „zona” = cât intră reazemul spre deschidere de la nod (zona rigidă),
 # „dincolo” = cât se întinde de cealaltă parte a nodului (m); un stâlp de 40 cm: 0.20 / 0.20
 REAZEM_IMPLICIT = {"tip": "stâlp", "zona": 0.20, "dincolo": 0.20}
@@ -229,7 +229,27 @@ class Proiect:
 
     @classmethod
     def incarca(cls, cale: str | Path) -> "Proiect":
-        return cls.din_dict(json.loads(Path(cale).read_text(encoding="utf-8")))
+        """Ridică FileNotFoundError sau ValueError, cu mesajul în română și calea fișierului."""
+        p = Path(cale)
+        date = citeste_json(p)
+        try:
+            return cls.din_dict(date)
+        except ValueError as e:
+            raise ValueError(f"{p}: {e}") from e
+
+
+def citeste_json(cale: str | Path, codare: str = "utf-8"):
+    """Conținutul JSON al fișierului; erorile cu mesaj în română (textul intern Python e în engleză):
+    FileNotFoundError dacă fișierul lipsește, ValueError dacă nu e text UTF-8 sau JSON valid."""
+    p = Path(cale)
+    if not p.is_file():
+        raise FileNotFoundError(f"Nu există fișierul {p}")
+    try:
+        return json.loads(p.read_text(encoding=codare))
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{p}: nu e un fișier JSON valid (linia {e.lineno}, coloana {e.colno})") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"{p}: nu e un fișier text UTF-8") from None
 
 
 # ---------------------------------------------------------------- import / export de grinzi
@@ -253,6 +273,13 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
     alese = [g for g in sursa.grinzi if ids is None or g.id in ids]
     if ids is not None:
         alese = proiect_cu_grinzi(sursa, ids).grinzi
+    existente_initial = {cheie_grinda(g) for g in dest.grinzi}
+    pachete_cerute = {g.pachet for g in alese if g.pachet and
+                     (dubluri != "sari" or cheie_grinda(g) not in existente_initial)}
+    definitii = {n: sursa.pachete[n] for n in pachete_cerute if n in sursa.pachete}
+    for nume, niveluri in definitii.items():
+        if nume in dest.pachete and dest.pachete[nume] != niveluri:
+            raise ValueError(f"Pachetul „{nume}” are alte niveluri în proiectul destinație.")
     avert = []
     if ids is not None and any(g.id not in ids for g in alese):
         avert.append("Au fost incluse și grinzile legate prin transferuri.")
@@ -268,6 +295,7 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
                          "cu combinația lor până la o recitire.")
     adaugate, sarite = [], []
     copii, inlocuite = {}, set()
+    referinte_pachet = {}
     for g in alese:
         nou = deepcopy(g)
         nou.id = uuid.uuid4().hex[:12]
@@ -275,6 +303,7 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
         if existente:
             if dubluri == "sari":
                 sarite.append(g.titlu)
+                referinte_pachet[g.id] = existente[0].id
                 continue
             if dubluri == "inlocuieste":
                 veche = existente[0]
@@ -303,6 +332,16 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
     # Un proiect sursă poate conține mai multe copii ale aceleiași grinzi. Păstrăm doar copiile finale.
     copii = {k: g for k, g in copii.items() if dest.grinda(g.id) is g}
     adaugate = list(copii.values())
+    referinte_pachet.update({vechi: g.id for vechi, g in copii.items()})
+    for g in adaugate:
+        if g.pachet in definitii:
+            dest.pachete[g.pachet] = list(definitii[g.pachet])
+        g.surse_pachet = [referinte_pachet.get(k, k) for k in g.surse_pachet]
+        for d in g.deschideri:
+            for provenienta in (d.etabs or {}).get("surse_pachet", {}).values():
+                id_vechi = provenienta.get("grinda")
+                if id_vechi in referinte_pachet:
+                    provenienta["grinda"] = referinte_pachet[id_vechi]
     grupuri = {}
     for g in alese:
         for d in g.deschideri:
@@ -331,6 +370,55 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
     if anulate:
         avert.append(f"Transferuri eliminate la import din lipsa tuturor participanților ({len(anulate)} grupuri).")
     return adaugate, sarite, avert
+
+
+def suprapuneri_lant(pr: Proiect, lant_id: str, etaj: str) -> tuple[list[GrindaProiect], list[tuple[GrindaProiect, str]]]:
+    """Grinzile etajului care au bare ETABS comune cu lanțul `lant_id` (numele unice ale barelor, unite cu „+”).
+
+    Întoarce (de_inlocuit, conflicte): de înlocuit = grinzile ale căror bare sunt toate în lanț (o parte importată
+    separat, pe care lanțul complet o înlocuiește); conflicte = (grinda, motiv) pentru cele care au și alte bare sau
+    sunt sursa unui pachet: acolo lanțul nu se importă, ca aceeași bară să nu ajungă în două grinzi."""
+    nou = set(lant_id.split("+"))
+    surse = {i for g in pr.grinzi for i in g.surse_pachet}
+    inlocuite, conflicte = [], []
+    for g in pr.grinzi:
+        if g.etaj != etaj or not g.lant_id or g.lant_id == lant_id:
+            continue
+        vechi = set(g.lant_id.split("+"))
+        if not vechi & nou:
+            continue
+        if not vechi <= nou:
+            conflicte.append((g, f"are bare comune cu {g.titlu}, care conține și alte bare"))
+        elif g.id in surse:
+            conflicte.append((g, f"{g.titlu} e sursa unui pachet de calcul"))
+        else:
+            inlocuite.append(g)
+    return inlocuite, conflicte
+
+
+def text_suprascris(g: GrindaProiect) -> str:
+    """Ce se pierde când grinda e înlocuită: armarea fiecărei deschideri (sus st / jos / sus dr, etrieri)."""
+    parti = []
+    for d in g.deschideri:
+        x = d.intrari
+        arm = " / ".join(_arm.text(configuratie(x, k)) or "—" for k in ("st", "jos", "dr"))
+        etr = " + ".join(f"Ø{s.diametru:g}/{s.pas:g}" for s in etrieri_din_liste(x.get("etrieri") or []))
+        parti.append(f"{d.eticheta}: {arm}" + (f", etrieri {etr}" if etr else ""))
+    return f"{g.titlu} / {g.etaj} ({'; '.join(parti)})"
+
+
+def inlocuieste_grinzi(pr: Proiect, vechi: list[GrindaProiect], noua: GrindaProiect) -> tuple[str, list[GrindaProiect]]:
+    """Pune `noua` în locul grinzilor `vechi` (la poziția primei dintre ele) și anulează redistribuirile lor.
+    Întoarce avertizarea (ce s-a suprascris) și grinzile rămase atinse de anularea redistribuirilor."""
+    from .redistribuire_automata import anuleaza_pentru
+    text = (f"{noua.titlu} / {noua.etaj} a înlocuit {'grinda importată' if len(vechi) == 1 else 'grinzile importate'} "
+            f"separat; s-a suprascris: " + "; ".join(text_suprascris(g) for g in vechi))
+    atinse = anuleaza_pentru(pr, vechi)
+    ids = {g.id for g in vechi}
+    poz = min(i for i, g in enumerate(pr.grinzi) if g.id in ids)
+    pr.grinzi = [g for g in pr.grinzi if g.id not in ids]
+    pr.grinzi.insert(poz, noua)
+    return text, [g for g in atinse if g.id not in ids]
 
 
 def proiect_cu_grinzi(sursa: Proiect, ids: list[str]) -> Proiect:
@@ -429,6 +517,7 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "", L0: float | None
         etrieri_zone={z: etrieri_din_liste(seturi) for z, seturi in zone.items()},
         lungimi_zone=(float(lungimi.get("I", 0)), float(lungimi.get("J", 0))) if zone else None,
         c_inf=float(materiale["c_inf"]), c_sup=float(materiale["c_sup"]),
+        forta_taietoare=materiale.get("forta_taietoare") or "capete",
         e=None if materiale.get("e") is None else float(materiale["e"]),
         L0=_lumina_intrari(intrari) if L0 is None else float(L0),
         inclinate=_inclinate(intrari),
@@ -514,6 +603,23 @@ def fata_vecina(g: GrindaProiect, i: int, cheie: str) -> tuple[int, str, bool] |
     if cheie == "st" and i > 0 and not g.deschideri[i].separata_de_precedenta:
         return i - 1, "dr", g.deschideri[i].rand1_comun_cu_precedenta
     return None
+
+
+def seteaza_armare_fata(g: GrindaProiect, i: int, cheie: str, cfg: _arm.Configuratie) -> list[tuple[int, str]]:
+    """Armătura secțiunii `cheie` a deschiderii `i`. Pe un reazem interior comun (armare continuă, sau rândul 1
+    comun cu deschiderea vecină) se schimbă și fața vecină: toată armătura, respectiv doar rândul 1 (călăreții
+    feței vecine rămân). Întoarce fețele scrise, (deschidere, cheie), începând cu cea cerută."""
+    seteaza_configuratie(g.deschideri[i].intrari, cheie, cfg)
+    scrise = [(i, cheie)]
+    vecina = fata_vecina(g, i, cheie)
+    if vecina and (g.armare_continua or vecina[2]):
+        j, fata, doar_rand1 = vecina
+        intrari = g.deschideri[j].intrari
+        if doar_rand1:
+            cfg = _arm.normalizeaza(cfg)[:1] + configuratie(intrari, fata)[1:]
+        seteaza_configuratie(intrari, fata, cfg)
+        scrise.append((j, fata))
+    return scrise
 
 
 def intrari_din_etabs(d, intrari: dict | None = None) -> dict:

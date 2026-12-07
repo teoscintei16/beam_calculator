@@ -1,0 +1,41 @@
+{
+  "format": "beam_calculator.proiect",
+  "versiune": 1,
+  "note": "Geometrie și eforturi fictive pentru două deschideri, cu rând exterior comun și călăreți locali.",
+  "grinzi": [
+    {
+      "id": "f00000000002",
+      "titlu": "G-C",
+      "etaj": "E1",
+      "membri": ["B-F1", "B-F2"],
+      "materiale": {"beton": "C35/45", "c_inf": 30.0, "c_sup": 30.0},
+      "deschideri": [
+        {
+          "index": 1,
+          "eticheta": "B-F1",
+          "s0": 0.0,
+          "intrari": {
+            "b": 450.0, "h": 650.0, "L": 6.2, "L0": 5.8, "dc": "DCM",
+            "eforturi": {"I": {"M_max": 40.0, "M_min": -170.0, "V_G": 70.0}, "camp": {"M_max": 135.0},
+                        "J": {"M_max": 45.0, "M_min": -220.0, "V_G": -65.0}},
+            "armare": {"jos": [4, 20, 0, 0, 1], "st": [4, 22, 0, 0, 1], "dr": [4, 22, 2, 20, 2]},
+            "etrieri": [[10, 100, 2, 150], [10, 100, 2, 150]]
+          }
+        },
+        {
+          "index": 2,
+          "eticheta": "B-F2",
+          "s0": 6.2,
+          "rand1_comun_cu_precedenta": true,
+          "intrari": {
+            "b": 450.0, "h": 650.0, "L": 5.8, "L0": 5.4, "dc": "DCM",
+            "eforturi": {"I": {"M_max": 44.0, "M_min": -185.0, "V_G": 66.0}, "camp": {"M_max": 125.0},
+                        "J": {"M_max": 35.0, "M_min": -140.0, "V_G": -52.0}},
+            "armare": {"jos": [4, 20, 0, 0, 1], "st": [4, 22, 2, 16, 2], "dr": [4, 22, 0, 0, 1]},
+            "etrieri": [[10, 100, 2, 150], [10, 100, 2, 150]]
+          }
+        }
+      ]
+    }
+  ]
+}

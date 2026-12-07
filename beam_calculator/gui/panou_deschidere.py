@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import armare as arm
-from ..date_intrare import C_MIN, E_IMPLICIT, ClasaDuctilitate, SetEtrieri, etrieri_din_liste
+from ..date_intrare import C_MIN, E_IMPLICIT, FORTA_TAIETOARE, ClasaDuctilitate, SetEtrieri, etrieri_din_liste
 from ..materiale import CLASE_BETON
 from ..proiect import CAPETE, EFORTURI, DeschidereProiect, configuratie, seteaza_configuratie
 from . import widgeturi as w
@@ -84,6 +84,12 @@ class PanouMateriale(QGroupBox):
         self.chk_continua.setToolTip("Modificarea armăturii „dr” a unei deschideri se copiază la „st” a celei următoare "
                                      "și invers; în ansamblu barele trec peste reazem (și prin pereții traversați).")
         self.chk_continua.setChecked(True)
+        self.cb_forta = QComboBox()
+        for cheie, text in FORTA_TAIETOARE.items():
+            self.cb_forta.addItem(text, cheie)
+        self.cb_forta.setToolTip("Forța tăietoare din capacitate (pasul 9): „pe capete” – fiecare capăt cu forța lui, "
+                                 "din statică; „maximă” – forța și barele înclinate ale capătului celui mai solicitat, "
+                                 "la ambele capete (aceeași armare transversală).")
 
         l = QGridLayout(self)
         campuri = (("Beton", self.cb_beton), ("f_yk", self.fyk), ("f_yd", self.fyd), ("γ_Rd", self.gamma_Rd),
@@ -93,14 +99,16 @@ class PanouMateriale(QGroupBox):
             l.addWidget(camp, i // 4, 2 * (i % 4) + 1)
         l.addWidget(self.chk_e, 1, 6, 1, 2)
         l.addWidget(self.chk_continua, 2, 0, 1, 6)
+        l.addWidget(QLabel("Forța tăietoare"), 3, 0)
+        l.addWidget(self.cb_forta, 3, 1, 1, 3)
         l.addWidget(_estompat(f"Acoperirile sunt până la etrier; minimul folosit este {C_MIN:g} mm."), 2, 6, 1, 2)
         for camp in (self.cb_beton, self.fyk, self.fyd, self.gamma_Rd, self.c_inf, self.c_sup, self.e, self.chk_e,
-                     self.chk_continua):
+                     self.chk_continua, self.cb_forta):
             _semnal(camp).connect(lambda *_: self.modificat.emit())
 
     def seteaza(self, m: dict, armare_continua: bool = True) -> None:
         campuri = (self.cb_beton, self.fyk, self.fyd, self.gamma_Rd, self.c_inf, self.c_sup, self.e, self.chk_e,
-                   self.chk_continua)
+                   self.chk_continua, self.cb_forta)
         for c in campuri:
             c.blockSignals(True)
         w.seteaza_combo(self.cb_beton, m.get("beton", "C30/37"))
@@ -111,13 +119,19 @@ class PanouMateriale(QGroupBox):
         if m.get("e") is not None:
             self.e.setValue(float(m["e"]))
         self.chk_continua.setChecked(armare_continua)
+        self.cb_forta.setCurrentIndex(max(0, self.cb_forta.findData(m.get("forta_taietoare") or "capete")))
         for c in campuri:
             c.blockSignals(False)
 
-    def materiale(self) -> dict:
-        return {"beton": self.cb_beton.currentText(), "fyk": self.fyk.value(), "fyd": self.fyd.value(),
-                "gamma_Rd": self.gamma_Rd.value(), "c_inf": self.c_inf.value(), "c_sup": self.c_sup.value(),
-                "e": None if self.chk_e.isChecked() else self.e.value()}
+    def materiale(self, vechi: dict | None = None) -> dict:
+        """Valorile formularului; cu `vechi` (materialele grinzii), cele neatinse își păstrează precizia salvată."""
+        v = vechi or {}
+        m = {"beton": self.cb_beton.currentText()}
+        for nume in ("fyk", "fyd", "gamma_Rd", "c_inf", "c_sup"):
+            m[nume] = w.valoare(getattr(self, nume), v.get(nume))
+        m["e"] = None if self.chk_e.isChecked() else w.valoare(self.e, v.get("e"))
+        m["forta_taietoare"] = self.cb_forta.currentData()
+        return m
 
     @property
     def armare_continua(self) -> bool:
@@ -399,13 +413,14 @@ class PanouDeschidere(QWidget):
 
     def scrie_in(self, d: DeschidereProiect) -> None:
         x = d.intrari
-        x["b"], x["h"], x["L"] = self.b.value(), self.h.value(), self.L.value()
+        x["b"], x["h"], x["L"] = (w.valoare(self.b, x.get("b")), w.valoare(self.h, x.get("h")),
+                                  w.valoare(self.L, x.get("L")))
         x["dc"] = self.cb_dc.currentData() or ""
-        x["L0"] = self.L0.value() or None
+        x["L0"] = w.valoare(self.L0, x.get("L0")) if self.L0.value() else None
         x["inclinate"] = [self.incl_n.value(), self.incl_d.currentData()] if self.incl_n.value() else None
         for c in CAPETE:
             for e in EFORTURI:
-                x["eforturi"][c][e] = self._campuri[f"{c}.{e}"].value()
+                x["eforturi"][c][e] = w.valoare(self._campuri[f"{c}.{e}"], x["eforturi"][c].get(e))
         x["surse"] = {k: camp.toolTip() for k, camp in self._campuri.items() if w.din_etabs(camp)}
         for k in self.armare:
             seteaza_configuratie(x, k, self.configuratie(k))

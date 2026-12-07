@@ -37,7 +37,7 @@ from dataclasses import fields, replace
 from pathlib import Path
 
 from . import armare as arm
-from .date_intrare import SetEtrieri, etrieri_din_liste
+from .date_intrare import FORTA_TAIETOARE, SetEtrieri, etrieri_din_liste
 from .formatare import raport as fmt_raport
 from .propunere.etrieri import etrier_text
 from .proiect import (
@@ -48,12 +48,13 @@ from .proiect import (
     SECTIUNI,
     GrindaProiect,
     Proiect,
+    citeste_json,
     configuratie,
     date_deschidere,
     deschideri_manuale,
     lungime_ax,
     rezumat,
-    seteaza_configuratie,
+    seteaza_armare_fata,
 )
 
 
@@ -69,14 +70,18 @@ class ParserCli(argparse.ArgumentParser):
 # ---------------------------------------------------------------- utilitare
 
 
-def _incarca(cale: str) -> Proiect:
-    p = Path(cale)
-    if not p.exists():
-        raise EroareCli(f"Nu există fișierul {p}")
+def _citeste_json(cale: str, codare: str = "utf-8"):
     try:
-        return Proiect.incarca(p)
-    except (ValueError, json.JSONDecodeError) as e:
-        raise EroareCli(f"{p}: {e}") from e
+        return citeste_json(cale, codare)
+    except (FileNotFoundError, ValueError) as e:  # mesajele sunt deja în română, cu calea
+        raise EroareCli(str(e)) from e
+
+
+def _incarca(cale: str) -> Proiect:
+    try:
+        return Proiect.incarca(cale)
+    except (FileNotFoundError, ValueError) as e:
+        raise EroareCli(str(e)) from e
 
 
 def _salveaza(proiect: Proiect, cale: str) -> str:
@@ -275,6 +280,7 @@ def cmd_proiect_info(a) -> tuple[dict, str]:
     pr = _incarca(a.fisier)
     grinzi = []
     for i, g in enumerate(pr.grinzi, 1):
+        calculeaza_grinda(g, *_prag(pr))  # verdictul cu versiunea de acum, nu cel salvat (proiectul nu se schimbă)
         stari = [None if d.rezultat is None else bool(d.rezultat.get("ok")) for d in g.deschideri]
         grinzi.append({"nr": i, "id": g.id, "titlu": g.titlu, "etaj": g.etaj, "sursa": g.sursa,
                        "pachet": g.pachet, "surse_pachet": g.surse_pachet,
@@ -291,7 +297,7 @@ def cmd_proiect_info(a) -> tuple[dict, str]:
          f"  bare ignorate: {', '.join(pr.ignorate) or '—'};  reguli de armare: "
          f"{'ale proiectului' if pr.reguli_armare else 'implicite'}",
          f"  {len(grinzi)} grinzi:"]
-    st = {None: "necalculată", True: "OK", False: "NU TRECE"}
+    st = {None: "date incomplete", True: "OK", False: "NU TRECE"}
     for x in grinzi:
         L.append(f"  {x['nr']:3}. {x['titlu']}{'@' + x['etaj'] if x['etaj'] else ''}  [{x['id']}]  "
                  f"{x['deschideri']} desch., L = {x['lungime']:.2f} m, {st[x['ok']]}"
@@ -336,7 +342,10 @@ def cmd_proiect_importa(a) -> tuple[dict, str]:
         raise EroareCli("Sursa e chiar proiectul în care importi.")
     sursa = _incarca(a.sursa)
     ids = [g.id for g in _grinzi(sursa, a.grinzi)] if a.grinzi else None
-    adaugate, sarite, avert = importa_grinzi(pr, sursa, ids, a.dubluri)
+    try:
+        adaugate, sarite, avert = importa_grinzi(pr, sursa, ids, a.dubluri)
+    except ValueError as ex:
+        raise EroareCli(str(ex)) from ex
     if adaugate:
         _salveaza(pr, a.fisier)
     linii = [f"Importate {len(adaugate)} grinzi din {Path(a.sursa).name}: "
@@ -419,11 +428,12 @@ def cmd_grinda_arata(a) -> tuple[dict, str]:
     return d, "\n".join(L)
 
 
-CHEI_MATERIALE = ("beton", "fyk", "fyd", "gamma_Rd", "c_inf", "c_sup", "e")
+CHEI_MATERIALE = ("beton", "fyk", "fyd", "gamma_Rd", "c_inf", "c_sup", "e", "forta_taietoare")
 
 
-def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> None:
-    """O atribuire `cheie=valoare` pe grindă (materiale, titlu) sau pe deschiderile `idx`."""
+def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str, vecine: list | None = None) -> None:
+    """O atribuire `cheie=valoare` pe grindă (materiale, titlu) sau pe deschiderile `idx`; în `vecine` se notează
+    fețele de reazem schimbate odată cu armătura de pe un reazem interior comun („D1:dr”)."""
     if cheie in CHEI_MATERIALE:
         if cheie == "beton":
             from .materiale import Beton
@@ -434,6 +444,11 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
             g.materiale["beton"] = v
         elif cheie == "e" and v.lower() in ("", "none", "implicit", "-"):
             g.materiale["e"] = None
+        elif cheie == "forta_taietoare":
+            if v.strip().lower() not in FORTA_TAIETOARE:
+                raise EroareCli(f"forta_taietoare: {' sau '.join(FORTA_TAIETOARE)} "
+                                f"({'; '.join(f'{k} = {t}' for k, t in FORTA_TAIETOARE.items())})")
+            g.materiale["forta_taietoare"] = v.strip().lower()
         else:
             g.materiale[cheie] = _float(v, cheie)
         for d in g.deschideri:
@@ -470,11 +485,15 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
             x["dc"] = v.upper()
         elif cheie == "eticheta":
             d.eticheta = v
-        elif cheie in SECTIUNI:
+        elif cheie in SECTIUNI:  # pe reazemul interior comun se schimbă și fața vecină, ca în schița interactivă
             try:
-                seteaza_configuratie(x, cheie, arm.parseaza(v))
+                cfg = arm.parseaza(v)
             except ValueError as e:
                 raise EroareCli(f"{cheie}: {e}") from e
+            for j, fata in seteaza_armare_fata(g, i, cheie, cfg)[1:]:
+                g.deschideri[j].rezultat = None
+                if vecine is not None:
+                    vecine.append(f"D{j + 1}:{fata}")
         elif cheie in ("zona.I", "zona.J"):
             x.setdefault("lungimi_zone", {})[cheie[-1]] = _float(v, cheie)
         elif cheie in ("etrieri", "etrieri.I", "etrieri.camp", "etrieri.J"):
@@ -515,11 +534,15 @@ def cmd_grinda_seteaza(a) -> tuple[dict, str]:
     pr = _incarca(a.fisier)
     g = _grinda(pr, a.grinda)
     idx = _deschideri(g, a.deschidere)
+    vecine: list[str] = []
     for k, v in _atribuiri(a.valori):
-        seteaza_valoare(g, idx, k, v)
+        seteaza_valoare(g, idx, k, v, vecine)
     _salveaza(pr, a.fisier)
-    return ({"id": g.id, "deschideri": [i + 1 for i in idx], "setate": dict(_atribuiri(a.valori))},
-            f"{g.titlu}: {len(a.valori)} valori setate pe deschiderile {', '.join(str(i + 1) for i in idx)}.")
+    vecine = list(dict.fromkeys(vecine))
+    return ({"id": g.id, "deschideri": [i + 1 for i in idx], "setate": dict(_atribuiri(a.valori)),
+             "fete_vecine": vecine},
+            f"{g.titlu}: {len(a.valori)} valori setate pe deschiderile {', '.join(str(i + 1) for i in idx)}."
+            + (f" Reazem interior comun: s-a schimbat și {', '.join(vecine)}." if vecine else ""))
 
 
 def cmd_grinda_sterge(a) -> tuple[dict, str]:
@@ -562,7 +585,11 @@ def reguli_pentru(a, pr: Proiect | None):
     if getattr(a, "reguli", None):
         try:
             return Reguli.incarca(a.reguli), f"fișierul {a.reguli}"
-        except (OSError, ValueError, TypeError) as e:
+        except FileNotFoundError as e:
+            raise EroareCli(str(e)) from e
+        except ValueError as e:
+            raise EroareCli(str(e) if str(e).startswith(str(Path(a.reguli))) else f"{a.reguli}: {e}") from e
+        except (OSError, TypeError) as e:
             raise EroareCli(f"{a.reguli}: {e}") from e
     if pr is not None and pr.reguli_armare:
         try:
@@ -1129,11 +1156,16 @@ def cmd_diagrama(a) -> tuple[dict, str]:
 def cmd_redistribuire(a) -> tuple[dict, str]:
     from .studiu_redistribuire import studiu
 
+    date = _citeste_json(a.fisier, "utf-8-sig")
     try:
-        date = json.loads(Path(a.fisier).read_text(encoding="utf-8-sig"))
         rezultat = studiu(date, a.procent)
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
+    except ValueError as exc:  # mesajele studiului sunt în română
         raise EroareCli(f"Diagrame de studiu invalide: {exc}") from exc
+    except KeyError as exc:
+        raise EroareCli(f"Diagrame de studiu invalide: lipsește cheia {exc}") from exc
+    except (TypeError, IndexError, AttributeError) as exc:
+        raise EroareCli("Diagrame de studiu invalide: structura nu e cea așteptată (un obiect cu „cazuri”, fiecare "
+                        "cu „deschideri”, fiecare cu „id”, „nod_I”, „nod_J” și „statii” {x, M, V})") from exc
     if bool(a.proiect) != bool(a.grinda):
         raise EroareCli("Pentru verificarea secțiunilor, specifică atât --proiect, cât și --grinda.")
     if a.proiect:
@@ -1482,6 +1514,7 @@ def cmd_etabs_schita(a) -> tuple[dict, str]:
 def cmd_etabs_importa(a) -> tuple[dict, str]:
     from .etabs.lanturi import grinda_din_lant, lanturi_etaj
     from .etabs.furnizor import citeste_model
+    from .proiect import inlocuieste_grinzi, suprapuneri_lant
     pr = _incarca(a.fisier)
     setari = _setari(a, pr)
     if any(g.sursa == "etabs" for g in pr.grinzi):
@@ -1504,21 +1537,33 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
         lanturi = [_lant_ales(ml, a.etaj, a.etichete, a.fortat)]
     else:
         raise EroareCli("dă etichetele grinzilor (ex. B28 B48) sau --toate")
-    adaugate, sarite = [], []
+    adaugate, sarite, inlocuite, atinse = [], [], [], {}
     existente = {(g.lant_id, g.etaj) for g in pr.grinzi}
     for lant in lanturi:
         if (lant.id, lant.story) in existente and not a.dubluri:
             sarite.append(ml.titlu(lant))
             continue
+        vechi, conflicte = ([], []) if a.dubluri else suprapuneri_lant(pr, lant.id, lant.story)
+        if conflicte:
+            sarite.append(f"{ml.titlu(lant)} ({'; '.join(m for _, m in conflicte)})")
+            continue
         g = grinda_din_lant(sap, ml, lant, setari, None)
         calculeaza_grinda(g, *_prag(pr))
-        pr.grinzi.append(g)
-        adaugate.append({"nr": len(pr.grinzi), "id": g.id, "titlu": g.titlu, "etaj": g.etaj,
+        if vechi:
+            text, alte = inlocuieste_grinzi(pr, vechi, g)
+            inlocuite.append({"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "inlocuite": [x.titlu for x in vechi],
+                              "text": text})
+            atinse.update({x.id: x for x in alte})
+        else:
+            pr.grinzi.append(g)
+        adaugate.append({"nr": pr.grinzi.index(g) + 1, "id": g.id, "titlu": g.titlu, "etaj": g.etaj,
                          "deschideri": len(g.deschideri), "avertizari": g.avertizari})
         if a.regula and len(lant.members) > 1:
             reale = [e for e in ml.etichete(lant) if not ml.ignorata(ml.bara(e, lant.story) or "")]
             if reale not in pr.reguli:
                 pr.reguli.append(reale)
+    for x in atinse.values():
+        calculeaza_grinda(x, *_prag(pr))
     if adaugate:
         model = citeste_model(sap)
         pr.model_etabs = pr.model_etabs or model.fisier
@@ -1530,9 +1575,11 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
     L = [f"{len(adaugate)} grinzi adăugate în {a.fisier}"]
     L += [f"  {x['nr']}. {x['titlu']} / {x['etaj']}: {x['deschideri']} deschideri" +
           "".join(f"\n      ! {w}" for w in x["avertizari"]) for x in adaugate]
+    for x in inlocuite:
+        L.append(f"  ! {x['text']}")
     if sarite:
         L.append(f"  deja în proiect (sărite; --dubluri le adaugă): {', '.join(sarite)}")
-    return {"adaugate": adaugate, "sarite": sarite}, "\n".join(L)
+    return {"adaugate": adaugate, "sarite": sarite, "inlocuite": inlocuite}, "\n".join(L)
 
 
 def cmd_etabs_reciteste(a) -> tuple[dict, str]:
@@ -1649,7 +1696,7 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("fisier")
     x.add_argument("grinda")
     x.add_argument("valori", nargs="+", metavar="cheie=valoare",
-                    help="materiale: beton fyk fyd gamma_Rd c_inf c_sup e; titlu etaj familie armare_continua; "
+                    help="materiale: beton fyk fyd gamma_Rd c_inf c_sup e forta_taietoare (capete|maxima); titlu etaj familie armare_continua; "
                          "b h L L0 dc eticheta jos st dr etrieri etrieri.I etrieri.camp etrieri.J zona.I zona.J "
                         "I.M_max I.M_min I.V_G camp.M_max J.M_min …")
     x.add_argument("--deschidere", help="deschiderile la care se aplică (implicit toate)")

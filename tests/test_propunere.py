@@ -390,7 +390,7 @@ def test_etrierii_propusi_trec_verificarea_si_se_aplica():
     assert p.solutie.ok_etrieri and len(p.solutie.etrieri) == 3
     for e in p.solutie.etrieri:
         assert all(diam in (8, 10, 12) and n == 2 for diam, _, n, _ in e.seturi)
-        assert all(75 <= pas <= e.s_max + 1e-9 and pas % 25 == 0 for _, pas, _, _ in e.seturi)
+        assert all(min(100, e.s_max) <= pas <= e.s_max + 1e-9 and pas % 25 == 0 for _, pas, _, _ in e.seturi)
     assert all(x["ok"] for x in p.verificare)  # verificarea include etrierii propuși
     aplica(g, p.solutie)
     for d, e in zip(g.deschideri, p.solutie.etrieri):
@@ -410,8 +410,6 @@ def test_etrierii_prefera_diametre_mici_si_doua_ramuri():
     r = Reguli()
     e = propune_etrieri(g, r)[0]
     assert e.ok and e.diametru <= 12
-    r.etrieri_ordine = "diametru"
-    assert propune_etrieri(g, r)[0].ok
 
 
 def test_etrierii_pasul_maxim_dupa_dc():

@@ -48,7 +48,9 @@ from ..proiect import (
     cheie_grinda,
     deschideri_manuale,
     importa_grinzi,
+    inlocuieste_grinzi,
     proiect_cu_grinzi,
+    suprapuneri_lant,
 )
 from ..propunere import Reguli, aplica
 from . import setari_program as sp
@@ -502,16 +504,39 @@ class FereastraPrincipala(QMainWindow):
         if not (setari.combinatie_seismica and setari.combinatie_gravitationala):
             self.statusBar().showMessage("Alege combinațiile ETABS pentru M și V_G înainte de citire.")
             return None
+        vechi, conflicte = suprapuneri_lant(self.proiect, lant.id, lant.story)
+        if conflicte:
+            QMessageBox.warning(self, "ETABS", f"{self.model_lanturi.titlu(lant)} / {lant.story} nu se citește: "
+                                + "; ".join(m for _, m in conflicte) + ".")
+            return None
         tab = None
         with self._lucru_etabs("Citirea grinzii din ETABS a eșuat"):
             g = lanturi.grinda_din_lant(self.sap, self.model_lanturi, lant, setari,
                                         self._materiale_implicite())
-            self.proiect.grinzi.append(g)
+            inlocuire = self._adauga_din_lant(g, vechi)
             tab = self.arata_grinda(g.id)
             self._seteaza_modificat()
+            self._actualizeaza_arbore()
             self.statusBar().showMessage(f"ETABS: citită grinda {g.titlu} / {g.etaj}, "
                                          f"{len(g.deschideri)} deschideri")
+            if inlocuire:
+                QMessageBox.warning(self, "ETABS", inlocuire)
         return tab
+
+    def _adauga_din_lant(self, g: GrindaProiect, vechi: list[GrindaProiect]) -> str | None:
+        """Adaugă grinda citită dintr-un lanț; dacă lanțul conține grinzi importate separat, le înlocuiește (cu
+        tabul lor) și întoarce avertizarea cu ce s-a suprascris (aceeași regulă ca `etabs importa` din CLI)."""
+        if not vechi:
+            self.proiect.grinzi.append(g)
+            return None
+        for x in vechi:
+            t = self.taburi_grinzi.pop(x.id, None)
+            if t is not None:
+                self.taburi.removeTab(self.taburi.indexOf(t))
+                t.deleteLater()
+        text, atinse = inlocuieste_grinzi(self.proiect, vechi, g)
+        self._recalculeaza(atinse)
+        return text
 
     def creeaza_pachete(self, lanturi_alese: list) -> list[GrindaProiect]:
         """„Creează pachetele de calcul”: fiecare lanț detectat (grindă simplă sau continuă) devine o grindă a
@@ -527,6 +552,7 @@ class FereastraPrincipala(QMainWindow):
         noi = [c for c in lanturi_alese if (c.id, c.story) not in existente]
         create: list[GrindaProiect] = []
         erori: list[str] = []
+        inlocuiri: list[str] = []
         if noi:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
@@ -535,12 +561,18 @@ class FereastraPrincipala(QMainWindow):
                     self.statusBar().showMessage(f"ETABS: pachetele de calcul {k}/{len(noi)} "
                                                  f"({self.model_lanturi.titlu(c)} / {c.story})…")
                     QApplication.processEvents()
+                    vechi, conflicte = suprapuneri_lant(self.proiect, c.id, c.story)
+                    if conflicte:
+                        erori.append(f"{self.model_lanturi.titlu(c)} / {c.story}: "
+                                     + "; ".join(m for _, m in conflicte))
+                        continue
                     try:
                         g = lanturi.grinda_din_lant(self.sap, self.model_lanturi, c, setari, materiale)
                     except Exception as e:  # noqa: BLE001 – o grindă care nu se citește nu oprește restul
                         erori.append(f"{self.model_lanturi.titlu(c)} / {c.story}: {e}")
                         continue
-                    self.proiect.grinzi.append(g)
+                    if (text := self._adauga_din_lant(g, vechi)):
+                        inlocuiri.append(text)
                     create.append(g)
             finally:
                 QApplication.restoreOverrideCursor()
@@ -551,7 +583,12 @@ class FereastraPrincipala(QMainWindow):
         self.statusBar().showMessage(
             f"Pachete de calcul: {len(create)} grinzi noi ({len(create) - simple} continue, {simple} simple)"
             + (f", {len(lanturi_alese) - len(noi)} erau deja în proiect" if len(noi) < len(lanturi_alese) else "")
+            + (f", {len(inlocuiri)} au înlocuit grinzi importate separat" if inlocuiri else "")
             + (f", {len(erori)} nu s-au putut citi" if erori else ""))
+        if inlocuiri:
+            QMessageBox.warning(self, "ETABS", "Grinzi importate separat, înlocuite de lanțul complet:\n\n"
+                                + "\n\n".join(inlocuiri[:20])
+                                + (f"\n… și încă {len(inlocuiri) - 20}" if len(inlocuiri) > 20 else ""))
         if erori:
             QMessageBox.warning(self, "ETABS", "Unele grinzi nu s-au putut citi:\n\n" + "\n".join(erori[:20])
                                 + (f"\n… și încă {len(erori) - 20}" if len(erori) > 20 else ""))

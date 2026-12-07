@@ -53,7 +53,7 @@ from .. import redistribuire_plan as rp
 from .. import redistribuire_verticala as rv
 from ..date_intrare import SetEtrieri, etrieri_din_liste
 from ..formatare import raport as fmt_raport
-from ..proiect import RANDURI_MAXIM, abateri_reguli, configuratie, fata_vecina, seteaza_configuratie
+from ..proiect import RANDURI_MAXIM, abateri_reguli, configuratie, fata_vecina, seteaza_armare_fata
 from ..propunere.etrieri import etrier_text
 from .armare_schita import (
     GRINDA, MARCAJ, TEXT_MIC, VedereDesen, _Desen, deseneaza_ansamblu, deseneaza_deschidere, fete_rand1_continuu,
@@ -1285,17 +1285,7 @@ class SchitaInteractiva(QWidget):
 
     def seteaza_armare(self, i: int, cheie: str, cfg) -> None:
         g = self.tab.sincronizeaza()
-        seteaza_configuratie(g.deschideri[i].intrari, cheie, cfg)
-        atinse = [i]
-        vecina = fata_vecina(g, i, cheie)
-        if vecina and (g.armare_continua or vecina[2]):
-            j, fata, doar_rand1 = vecina
-            intrari = g.deschideri[j].intrari
-            if doar_rand1:
-                cfg = arm.normalizeaza(cfg)[:1] + configuratie(intrari, fata)[1:]
-            seteaza_configuratie(intrari, fata, cfg)
-            atinse.append(j)
-        self.tab.recalculeaza(atinse)
+        self.tab.recalculeaza([j for j, _ in seteaza_armare_fata(g, i, cheie, cfg)])
 
     def propune_etrierii(self, indici) -> list:
         from ..propunere.etrieri import aplica_etrieri, propune_deschidere

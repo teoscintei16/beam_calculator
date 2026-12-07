@@ -17,6 +17,7 @@ from beam_calculator.gui import widgeturi as w  # noqa: E402
 from beam_calculator.gui.fereastra import FereastraPrincipala  # noqa: E402
 from beam_calculator.gui.tema import tema  # noqa: E402
 from beam_calculator.proiect import (  # noqa: E402
+    MATERIALE_IMPLICITE,
     GrindaProiect,
     Proiect,
     date_grinda,
@@ -58,7 +59,7 @@ def intrari_E8() -> dict:
 
 def verifica_E8(r) -> None:
     assert r.sectiuni["jos"].M_Rd == pytest.approx(461.7, **APROX)
-    assert r.forte_taietoare.V_A1 == pytest.approx(328.1, **APROX)
+    assert r.forte_taietoare.V_A1 == pytest.approx(349.5, **APROX)  # pasul 9 din statică
     assert r.forte_taietoare.V_Rd_s == pytest.approx(396.5, **APROX)
 
 
@@ -92,7 +93,7 @@ def test_datele_proiectului_reproduc_E8():
 
 
 def test_proiectul_se_salveaza_si_se_citeste_identic(tmp_path):
-    g = GrindaProiect(titlu="B28 + B48", etaj="P", sursa="manual", materiale=dict(MATERIALE_E8),
+    g = GrindaProiect(titlu="B28 + B48", etaj="P", sursa="manual", materiale={**MATERIALE_IMPLICITE, **MATERIALE_E8},
                       deschideri=deschideri_manuale(2, 6.35))
     g.deschideri[0].intrari = intrari_E8()
     p = Proiect(model_etabs="model.EDB", combinatie_seismica="ENVE", ignorate=["dummy*"], reguli=[["B28", "B48"]],
@@ -399,3 +400,61 @@ def test_raportul_unei_deschideri_si_meniul_de_export(fereastra, tmp_path):
     assert [tab.deschideri[0].dreapta.tabText(k) for k in range(4)] == ["Schița armării", "Rezultate",
                                                                          "Schiță interactivă", "Raport"]
     assert tab.sus_ansamblu.tabText(1) == "Schiță interactivă" and tab.sus_ansamblu.tabText(2) == "Raport"
+
+
+def test_proiectul_corupt_are_mesaj_in_romana(fereastra, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    mesaje = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: mesaje.append(a[2]))
+    for nume, continut in (("corupt.grinzi", "nu e json"), ("binar.grinzi", b"\xff\xfe\x81")):
+        cale = tmp_path / nume
+        cale.write_bytes(continut if isinstance(continut, bytes) else continut.encode())
+        assert not fereastra.deschide_proiect(cale)
+    assert "nu e un fișier JSON valid (linia 1, coloana 1)" in mesaje[0]
+    assert "nu e un fișier text UTF-8" in mesaje[1]
+    assert not any(x in m for m in mesaje for x in ("Expecting", "codec", "Errno"))
+
+
+def test_deschiderea_si_salvarea_fara_modificari_pastreaza_valorile(fereastra, tmp_path):
+    """Formularul arată fyd cu 2 zecimale, e la 1 mm, eforturile cu 2 zecimale, L la 1 mm: valorile neatinse
+    se salvează cu precizia din fișier, nu rotunjite."""
+    import json
+    import shutil
+    from pathlib import Path
+    cale = tmp_path / "p.grinzi"
+    shutil.copy(Path(__file__).parent / "proiecte" / "grinda_continua.grinzi", cale)
+    pr = Proiect.incarca(cale)
+    g = pr.grinzi[0]
+    g.materiale.update({"fyd": 500 / 1.15, "e": 28.4, "c_inf": 30.25})
+    x = g.deschideri[0].intrari
+    x["L"], x["L0"] = 6.0000004, 5.4000002
+    x["eforturi"]["I"]["M_min"], x["eforturi"]["J"]["V_G"] = -212.34567, 81.0049
+    pr.salveaza(cale, copie=False)
+    inainte = json.loads(cale.read_text(encoding="utf-8"))
+    assert fereastra.deschide_proiect(cale) and fereastra.salveaza(cale=cale)
+    dupa = json.loads(cale.read_text(encoding="utf-8"))
+    for a, b in zip(inainte["grinzi"], dupa["grinzi"]):
+        assert a["materiale"] == b["materiale"]
+        assert [d["intrari"] for d in a["deschideri"]] == [d["intrari"] for d in b["deschideri"]]
+
+
+def test_forta_taietoare_maxima_din_interfata(fereastra, tmp_path):
+    import shutil
+    from pathlib import Path
+    cale = tmp_path / "s.grinzi"
+    shutil.copy(Path(__file__).parent / "proiecte" / "grinda_simpla.grinzi", cale)
+    assert fereastra.deschide_proiect(cale)
+    g = fereastra.proiect.grinzi[0]
+    tab = fereastra.arata_grinda(g.id)
+    tab.calculeaza_toate()
+    z = g.deschideri[0].rezultat["etrieri_zone"]
+    assert tab.materiale.cb_forta.currentData() == "capete" and z["st"]["V_etr"] != z["dr"]["V_etr"]
+    tab.materiale.cb_forta.setCurrentIndex(tab.materiale.cb_forta.findData("maxima"))
+    tab.calculeaza_toate()
+    zm = g.deschideri[0].rezultat["etrieri_zone"]
+    assert zm["st"]["V_etr"] == zm["dr"]["V_etr"] == max(z["st"]["V_etr"], z["dr"]["V_etr"])
+    assert fereastra.salveaza(cale=cale)
+    assert Proiect.incarca(cale).grinzi[0].materiale["forta_taietoare"] == "maxima"
+    assert fereastra.deschide_proiect(cale)  # redeschis: combo-ul arată opțiunea salvată
+    tab = fereastra.arata_grinda(fereastra.proiect.grinzi[0].id)
+    assert tab.materiale.cb_forta.currentData() == "maxima"

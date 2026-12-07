@@ -12,3 +12,5 @@ API ETABS/
 *.sqlite.lock
 # rezultatele verificărilor pe proiecte reale (rapoarte și schițe mari, generate cu CLI-ul)
 verificare_*/
+# instantanee ETABS din proiecte reale (tests/captura_etabs.py) – doar local
+tests/date_etabs_locale/

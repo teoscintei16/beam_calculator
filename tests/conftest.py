@@ -6,6 +6,16 @@ Altfel se adună de la un test la altul, iar fiecare schimbare de temă le resti
 import pytest
 
 
+def pytest_addoption(parser):
+    etabs = parser.getgroup("ETABS live")
+    etabs.addoption("--etabs-live", action="store_true", help="Rulează testele COM pe modelul ETABS deschis.")
+    etabs.addoption("--etabs-pid", type=int, help="PID-ul instanței ETABS de testat.")
+    etabs.addoption("--etabs-caz", action="append", default=[], metavar="ETAJ:BARE",
+                    help="Ex. P:B277 sau E1:B28,B48. Se poate repeta pentru mai multe cazuri.")
+    etabs.addoption("--etabs-seism", help="Combinația ETABS pentru momente.")
+    etabs.addoption("--etabs-grav", help="Combinația ETABS pentru forța tăietoare gravitațională.")
+
+
 @pytest.fixture(autouse=True)
 def _distruge_ferestrele():
     yield

@@ -288,11 +288,13 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
     V_M_dr = date.gamma_Rd * (s["dr"].M_Rd + s["jos"].M_Rd) / L
     V_M_st = date.gamma_Rd * (s["st"].M_Rd + s["jos"].M_Rd) / L
 
-    # pasul 9
-    V_A1 = abs(ef.V_G_0) + V_M_dr
-    V_B1 = -(abs(ef.V_G_L) - V_M_dr)
-    V_A2 = abs(ef.V_G_0) - V_M_st
-    V_B2 = -(abs(ef.V_G_L) + V_M_st)
+    # pasul 9 (statică, V = dM/dx): în sensul 1 se plastifică armătura de sus la A și cea de jos la B (forța din
+    # capacitate V_M,st, maximă la A); în sensul 2, sus la B și jos la A (V_M,dr, maximă la B). Corectură
+    # 07.12.2026: inițial sensul 1 folosea V_M,dr, adică momentul capabil de sus al capătului opus.
+    V_A1 = abs(ef.V_G_0) + V_M_st
+    V_B1 = -(abs(ef.V_G_L) - V_M_st)
+    V_A2 = abs(ef.V_G_0) - V_M_dr
+    V_B2 = -(abs(ef.V_G_L) + V_M_dr)
 
     # pasul 10 (P 100-1/2013, 5.3.4.1.1 (5)): ζ = V_Ed,min / V_Ed,max, raport algebric în secțiunea de capăt, cu
     # V_Ed,max forța mai mare în valoare absolută dintre cele două sensuri (rel. 5.17) ⇒ −1 ≤ ζ ≤ 1
@@ -307,6 +309,9 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
     # pasul 11
     V_A, V_B = max(abs(V_A1), abs(V_A2)), max(abs(V_B1), abs(V_B2))
     V_max = max(V_A, V_B)
+    if date.forta_taietoare == "maxima":  # opțiunea „simplu”: aceeași forță și aceleași bare înclinate la ambele capete
+        V_A = V_B = V_max
+        incl_A = incl_B = incl_A or incl_B
 
     # pasul 12
     z = 0.9 * d_min

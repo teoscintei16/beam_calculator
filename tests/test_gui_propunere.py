@@ -69,24 +69,24 @@ def test_calareti_locali_implicit_si_dezactivare_salvata(app, tmp_path):
     assert vechi.reazem_comun == "da" and vechi.calareti_locali
 
 
-def test_perechile_de_pasi_din_interfata_ajung_in_propunere(app, tmp_path):
+def test_pasii_etrierilor_din_interfata_ajung_in_propunere(app, tmp_path):
     from beam_calculator.propunere.etrieri import propune_etrieri
     from tests.test_propunere import grinda
 
     dlg = DialogReguli(Reguli())
-    dlg.editori["etrieri_pasuri_reazem"].w.setText("100, 80")
-    dlg.editori["etrieri_pasuri_camp"].w.setText("150, 150")
+    for nume in ("etrieri_pasuri_reazem", "etrieri_pasuri_camp", "etrieri_permite_rezerva", "etrieri_ordine"):
+        assert nume not in dlg.editori  # regulile vechi de pași au fost înlocuite (07.12.2026)
+    dlg.editori["etrieri_pas_cel_mai_des"].w.setValue(125)
+    dlg.editori["etrieri_camp_factor"].w.setValue(1.5)
     dlg.editori["etrieri_seturi_max"].w.setValue(1)
-    dlg.editori["etrieri_permite_rezerva"].w.setChecked(False)
     cale = tmp_path / "reguli.json"
     dlg.reguli().salveaza(cale)
     r = Reguli.incarca(cale)
-    assert r.etrieri_pasuri_reazem == [100, 80] and r.etrieri_pasuri_camp == [150, 150]
+    assert (r.etrieri_pas_cel_mai_des, r.etrieri_camp_factor, r.etrieri_seturi_max) == (125, 1.5, 1)
     e = propune_etrieri(grinda(1, [(50, 50, 50)]), r)[0]
-    assert e.ok and len(e.seturi) == 1 and e.seturi[0][1:] == [100, 2, 150]
-    dlg.editori["etrieri_pasuri_camp"].w.setText("150")
-    with pytest.raises(ValueError, match="același număr"):
-        dlg.reguli()
+    o, s, n, c = e.seturi[0]
+    # s_max = h/4 = 137.5 → singurul pas încercat 125 (≥ pasul cel mai des); câmp: 1.5 × 125 = 187.5 → 175
+    assert e.ok and len(e.seturi) == 1 and n == 2 and s == 125 and c == 175
 
 
 def test_editorul_semnaleaza_valorile_gresite(app):
@@ -177,7 +177,7 @@ def test_raportul_de_calcul_reproduce_E8_si_are_formulele_formatate():
     assert h.startswith("<!DOCTYPE html>") and "Pasul 14" in h
     assert h.count('<svg class="f"') > 50  # formulele sunt SVG
     assert 'class="eroare" title' not in h  # nicio formulă nu a căzut pe text
-    assert "461.70" in h and "565.33" in h and "328.13" in h  # M_Rd jos / st, V_A1 din exemplul E8
+    assert "461.70" in h and "565.33" in h and "349.49" in h  # M_Rd jos / st, V_A1 din exemplul E8 (statică)
     assert h.count("✘ NU") >= 2  # 7.1 pică la jos și st (0.998, 0.995)
 
 
@@ -497,3 +497,36 @@ def test_propune_si_calculeaza_tot(fereastra):
     assert all(d.rezultat is not None for g in fereastra.proiect.grinzi for d in g.deschideri)
     assert any(st.stare == "propunere" for st in stari)
     assert fereastra.modificat
+
+
+def test_etrierii_propusi_in_interfata_sunt_cei_din_cli(fereastra, tmp_path):
+    """Același proiect: `propune --toate --aplica` din CLI și propunerea aplicată din interfață dau aceiași etrieri,
+    seturi de câte două ramuri (algoritmul din 07.12.2026)."""
+    from tests.test_etabs_instantanee import cli
+    from tests.test_etrieri_algoritm import _proiect
+    (tmp_path / "cli").mkdir()
+    (tmp_path / "gui").mkdir()
+    cale_cli = _proiect(tmp_path / "cli", [[8, 150, 2, 300]], VG=700.0)
+    cale_gui = _proiect(tmp_path / "gui", [[8, 150, 2, 300]], VG=700.0)
+    cli("propune", cale_cli, "--toate", "--aplica", cod=None)
+    assert fereastra.deschide_proiect(cale_gui)
+    g = fereastra.proiect.grinzi[0]
+    tab = fereastra.arata_grinda(g.id)
+    dlg = DialogPropunere(tab.g, fereastra.reguli_armare())
+    fereastra.aplica_propunerea(tab, dlg.solutie())
+    asteptat = Proiect.incarca(cale_cli).grinzi[0].deschideri[0].intrari["etrieri"]
+    assert len(asteptat) == 2 and all(int(s[2]) == 2 for s in asteptat)  # la 700 kN: al doilea set
+    norm = lambda l: [list(map(float, s)) for s in l]  # noqa: E731
+    assert norm(g.deschideri[0].intrari["etrieri"]) == norm(asteptat)
+    randuri = tab.deschideri[0].formular.etrieri
+    assert len(randuri) == 2 and all(n.value() == 2 for _, _, _, n, _ in randuri)
+
+
+def test_proiectul_vechi_cu_4_ramuri_apare_in_interfata_ca_seturi_de_doua(fereastra, tmp_path):
+    from tests.test_etrieri_algoritm import _proiect
+    cale = _proiect(tmp_path, [[8, 100, 4, 200], [8, 100, 2, 200]])
+    assert fereastra.deschide_proiect(cale)
+    tab = fereastra.arata_grinda(fereastra.proiect.grinzi[0].id)
+    randuri = tab.deschideri[0].formular.etrieri
+    assert [(dw.currentData() if hasattr(dw, "currentData") else None, s.value(), n.value(), c.value())
+            for _, dw, s, n, c in randuri] == [(8.0, 100.0, 2, 200.0)] * 3

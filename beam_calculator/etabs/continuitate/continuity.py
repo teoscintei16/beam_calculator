@@ -198,6 +198,26 @@ def column_half_extent(model: ModelData, f: Frame, d_xy, warnings) -> float:
     return min(lim) if lim else 0.0
 
 
+def perete_transversal(w, xyz, d_xy, tol) -> tuple[float, float] | None:
+    """Porțiunea de grindă din grosimea unui perete pe care grinda îl traversează (perpendicular sau oblic), în
+    lungul grinzii, de la nod spre începutul și spre sfârșitul lanțului: (înainte, după) [m]. None dacă peretele e
+    în lungul grinzii (atunci porțiunea vine din zonele de perete) sau dacă nu i se cunoaște poziția.
+
+    Amprenta peretelui în plan e fâșia |n·p − c| ≤ t/2 (n = normala planului): grinda P + λ·d o străbate pentru
+    λ între (−t/2 − δ)/k și (t/2 − δ)/k, cu δ = n·P − c și k = n·d. Lumina se măsoară până la fața peretelui."""
+    if not w.points or w.thickness <= 0:
+        return None
+    n = (-w.direction[1], w.direction[0])
+    k = n[0] * d_xy[0] + n[1] * d_xy[1]
+    if abs(k) <= tol.wall_parallel_sin:
+        return None
+    delta = n[0] * (xyz[0] - w.points[0][0]) + n[1] * (xyz[1] - w.points[0][1])
+    l1, l2 = sorted(((-w.thickness / 2 - delta) / k, (w.thickness / 2 - delta) / k))
+    if l1 > tol.eps or l2 < -tol.eps:
+        return None  # nodul nu e în grosimea peretelui
+    return max(0.0, -l1), max(0.0, l2)
+
+
 def _unit_xy(d):
     L = math.hypot(d[0], d[1])
     return (d[0] / L, d[1] / L) if L > 1e-12 else (1.0, 0.0)
@@ -604,6 +624,11 @@ def _make_chain(model, seq, incident, partner, tol, kind="beam", walls=True, for
                 for z in zone_hit:      # portiunea de grinda peste perete = zona rigida (offset)
                     ob = max(ob, max(0.0, sn - max(z.a, 0.0)))
                     oa = max(oa, max(0.0, min(z.b, total) - sn))
+                xyz = _node_xyz(model, seq, i)
+                for w in wl:            # perete traversat (perpendicular / oblic): până la fața lui
+                    p = perete_transversal(model.walls[w], xyz, d_xy, tol) if w in model.walls else None
+                    if p:
+                        ob, oa = max(ob, p[0]), max(oa, p[1])
         if node in model.restrained:
             kinds.append("restraint")
         if kinds:

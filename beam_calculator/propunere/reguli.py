@@ -359,18 +359,19 @@ class Reguli:
     etrieri_diametre: list = _p([8.0, 10.0, 12.0], "Diametrele etrierilor [mm]", "Etrieri",
                                 "Implicit Φ8, Φ10 și Φ12.", tip="lista_numere")
     etrieri_seturi_max: int = _p(2, "Număr maxim de seturi suprapuse", "Etrieri",
-                                 "Fiecare set are două ramuri.", min=1, max=6)
-    etrieri_ordine: str = _p("seturi", "Prioritate la alegerea etrierilor", "Etrieri",
-                             "„seturi”: mai puține seturi întâi. „diametru”: diametrul maxim mai mic întâi.",
-                             variante=["seturi", "diametru"])
-    etrieri_pasuri_reazem: list = _p([100.0, 150.0, 200.0], "Opțiuni de pas la reazem [mm]", "Etrieri",
-                                     "Fiecare opțiune corespunde poziției din lista pentru câmp.", tip="lista_ordonata")
-    etrieri_pasuri_camp: list = _p([150.0, 200.0, 200.0], "Opțiuni de pas în câmp [mm]", "Etrieri",
-                                   "Pasul propus în câmp se verifică separat.", tip="lista_ordonata")
-    etrieri_permite_rezerva: bool = _p(True, "Permite pași de rezervă", "Etrieri",
-                                        "Dacă nicio pereche preferată nu trece, încearcă pași egali și mai deși.")
-    etrieri_pas_treapta: float = _p(25.0, "Treapta pasului de rezervă [mm]", "Etrieri", min=5, max=100)
-    etrieri_pas_minim: float = _p(75.0, "Pas minim dacă opțiunile nu ajung [mm]", "Etrieri", min=40, max=300)
+                                 "Fiecare set are două ramuri (un etrier). Un set nou se adaugă abia când primul set, "
+                                 "cu diametrul cel mai mare și pasul cel mai des, nu mai ajunge.", min=1, max=6)
+    etrieri_pas_treapta: float = _p(25.0, "Treapta pașilor încercați [mm]", "Etrieri",
+                                    "Pașii la reazem se încearcă de la pasul maxim din zona critică (rotunjit în jos "
+                                    "la treaptă) până la pasul cel mai des, din treaptă în treaptă.", min=5, max=100)
+    etrieri_pas_cel_mai_des: float = _p(100.0, "Pasul cel mai des la reazem [mm]", "Etrieri",
+                                        "Ordinea: Φ mic la toți pașii, apoi Φ următor la toți pașii … ; după Φ maxim la "
+                                        "acest pas se adaugă un set (iar de la Φ mic), cu același pas.", min=40, max=300)
+    etrieri_camp_factor: float = _p(2.0, "Pasul în câmp = factor × pasul la reazem", "Etrieri",
+                                    "Aceleași seturi în câmp, mai rar (P 100-1: în câmp cel puțin jumătate din "
+                                    "Asw/s de la reazem, deci factor ≤ 2). Pasul din câmp se micșorează din treaptă în "
+                                    "treaptă dacă nu preia forța din câmp și nu depășește 0.75·d.", min=1, max=2,
+                                    pas=0.25)
     etrieri_pas_max_DCH: float = _p(150.0, "Pas maxim în zona critică, DCH [mm]", "Etrieri",
                                     "s ≤ min(h/4, această valoare, k·Φl,min). Valorile implicite (DCH: 150 mm, 7Φl; "
                                     "DCM: 200 mm, 8Φl) sunt de verificat cu P100-1, §5.3.4.1.2.", min=50, max=400)
@@ -435,11 +436,6 @@ class Reguli:
     def ca_dict(self) -> dict:
         return asdict(self)
 
-    def valideaza_pasi_etrieri(self) -> None:
-        s, c = self.etrieri_pasuri_reazem, self.etrieri_pasuri_camp
-        if not s or len(s) != len(c) or any(not 0 < a <= b < math.inf for a, b in zip(s, c)):
-            raise ValueError("Listele de pași trebuie să aibă același număr de valori pozitive, cu pasul în câmp ≥ reazem.")
-
     @classmethod
     def din_dict(cls, d: dict | None) -> "Reguli":  # noqa: C901
         """Valorile cunoscute peste cele implicite (un fișier mai vechi poate să nu le aibă pe toate)."""
@@ -451,7 +447,7 @@ class Reguli:
         for f in fields(cls):
             if f.name not in d:
                 continue
-            brut = "seturi" if f.name == "etrieri_ordine" and d[f.name] == "ramuri" else d[f.name]
+            brut = d[f.name]
             if f.name == "reazem_comun" and brut == "rand1":
                 brut = "da"
             v = _verifica_tip(f, getattr(r, f.name), brut)
@@ -464,7 +460,6 @@ class Reguli:
                 v = [Criteriu(**{k: w for k, w in c.items() if k in ("cheie", "activ", "prag", "trepte")}) for c in v]
                 v = _completeaza_criterii(f.name, v)
             setattr(r, f.name, v)
-        r.valideaza_pasi_etrieri()
         return r
 
     def salveaza(self, cale: str | Path) -> None:
@@ -473,8 +468,9 @@ class Reguli:
 
     @classmethod
     def incarca(cls, cale: str | Path) -> "Reguli":
-        d = json.loads(Path(cale).read_text(encoding="utf-8"))
-        if d.get("format") not in (None, "beam_calculator.reguli_armare"):
+        from ..proiect import citeste_json
+        d = citeste_json(cale)  # mesaje în română pentru fișier lipsă / JSON invalid
+        if not isinstance(d, dict) or d.get("format") not in (None, "beam_calculator.reguli_armare"):
             raise ValueError("Fișierul nu conține reguli de armare.")
         return cls.din_dict(d)
 

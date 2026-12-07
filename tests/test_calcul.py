@@ -81,20 +81,23 @@ class TestExempluE8:
         assert f.d_min == pytest.approx(604.5)
         assert f.V_M_dr == pytest.approx(227.6, **APROX)
         assert f.V_M_st == pytest.approx(249.0, **APROX)
-        assert f.V_A1 == pytest.approx(328.1, **APROX)
-        assert f.V_B1 == pytest.approx(194.3, **APROX)
-        assert f.V_A2 == pytest.approx(-148.5, **APROX)
-        assert f.V_B2 == pytest.approx(-282.3, **APROX)
-        assert f.zeta_A == pytest.approx(-0.452, abs=5e-4)
-        assert f.zeta_B == pytest.approx(-0.688, abs=5e-4)
-        # algoritmul folosește ζB rotunjit la -0.688 → 465.3; cu ζB exact = -0.68817 → 465.23
-        assert f.V_lim_B == pytest.approx(465.3, abs=0.1)
+        # pasul 9 din statică (corectura din 07.12.2026): sensul 1 = sus plastificat la A + jos la B (V_M,st),
+        # sensul 2 = sus la B + jos la A (V_M,dr). Exemplul inițial din document avea perechile inversate
+        # (V_A1 = 100.51 + 227.6 = 328.1).
+        assert f.V_A1 == pytest.approx(100.51 + 248.98, **APROX)  # 349.5
+        assert f.V_B1 == pytest.approx(-(33.34 - 248.98), **APROX)  # 215.6
+        assert f.V_A2 == pytest.approx(100.51 - 227.62, **APROX)  # -127.1
+        assert f.V_B2 == pytest.approx(-(33.34 + 227.62), **APROX)  # -261.0
+        assert f.zeta_A == pytest.approx(-127.11 / 349.49, abs=5e-4)
+        assert f.zeta_B == pytest.approx(215.64 / -260.96, abs=5e-4)
+        baza = 400 * 604.5 * 1.4667 / 1000  # b·d_min·fctd = 354.6 kN (C35/45: fctd = 2.2/1.5)
+        assert f.V_lim_B == pytest.approx((2 + f.zeta_B) * baza, abs=0.1)  # 416.2 > 261.0: fără bare înclinate
         assert not f.inclinate_necesare and f.Asi_nec is None
-        assert f.V_etr == pytest.approx(328.1, **APROX)
+        assert f.V_etr == pytest.approx(349.5, **APROX)
         assert f.V_Rd_s == pytest.approx(396.5, **APROX)
-        assert f.raport_V == pytest.approx(1.208, abs=5e-4)
+        assert f.raport_V == pytest.approx(396.53 / 349.49, abs=5e-4)
         assert f.ok_etrieri
-        assert f.Asw_s_nec == pytest.approx(138.6, **APROX)
+        assert f.Asw_s_nec == pytest.approx(349.49e5 / (0.9 * 604.5 * 500 / 1.15), abs=0.1)  # 147.7
 
     def test_cuplare(self, r):
         c = r.cuplare

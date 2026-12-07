@@ -290,11 +290,13 @@ def _pas_8_14(r: RezultatGrinda) -> str:
          eq(r"V_{M,st} = \gamma_{Rd}\,\frac{M_{Rd,st} + M_{Rd,jos}}{L_0}",
             rf"{d.gamma_Rd:g} \cdot \frac{{{num(s['st'].M_Rd)} + {num(s['jos'].M_Rd)}}}{{{L0:g}}}", num(f.V_M_st), u="kN"),
          "<h3>Pasul 9 – Forțe tăietoare la capete</h3>",
-         eq(r"V_{A,1} = \left|V_G(0)\right| + V_{M,dr}", rf"\left|{num(ef.V_G_0)}\right| + {num(f.V_M_dr)}", num(f.V_A1), u="kN"),
-         eq(r"V_{B,1} = -\left(\left|V_G(L)\right| - V_{M,dr}\right)", rf"-\left(\left|{num(ef.V_G_L)}\right| - {num(f.V_M_dr)}\right)",
+         '<div class="nota">Sensul 1: se plastifică armătura de sus la A și cea de jos la B (V<sub>M,st</sub>); '
+         "sensul 2: sus la B și jos la A (V<sub>M,dr</sub>) – din statică, V = dM/dx.</div>",
+         eq(r"V_{A,1} = \left|V_G(0)\right| + V_{M,st}", rf"\left|{num(ef.V_G_0)}\right| + {num(f.V_M_st)}", num(f.V_A1), u="kN"),
+         eq(r"V_{B,1} = -\left(\left|V_G(L)\right| - V_{M,st}\right)", rf"-\left(\left|{num(ef.V_G_L)}\right| - {num(f.V_M_st)}\right)",
             num(f.V_B1), u="kN"),
-         eq(r"V_{A,2} = \left|V_G(0)\right| - V_{M,st}", rf"\left|{num(ef.V_G_0)}\right| - {num(f.V_M_st)}", num(f.V_A2), u="kN"),
-         eq(r"V_{B,2} = -\left(\left|V_G(L)\right| + V_{M,st}\right)", rf"-\left(\left|{num(ef.V_G_L)}\right| + {num(f.V_M_st)}\right)",
+         eq(r"V_{A,2} = \left|V_G(0)\right| - V_{M,dr}", rf"\left|{num(ef.V_G_0)}\right| - {num(f.V_M_dr)}", num(f.V_A2), u="kN"),
+         eq(r"V_{B,2} = -\left(\left|V_G(L)\right| + V_{M,dr}\right)", rf"-\left(\left|{num(ef.V_G_L)}\right| + {num(f.V_M_dr)}\right)",
             num(f.V_B2), u="kN"),
          "<h3>Pasul 10 – Necesitatea armăturilor înclinate</h3>",
          _eq_zeta("A", f.V_A1, f.V_A2, f.zeta_A), _eq_zeta("B", f.V_B1, f.V_B2, f.zeta_B),
@@ -316,6 +318,10 @@ def _pas_8_14(r: RezultatGrinda) -> str:
                 num(f.V_max), u="kN"))
     h.append('<div class="nota">La capătul unde calculul cere armături înclinate, etrierii preiau jumătate din '
              'forța acelui capăt. În celelalte zone preiau efortul integral de calcul.</div>')
+    if d.forta_taietoare == "maxima":
+        h.append('<div class="nota"><b>Forța tăietoare maximă la ambele capete</b> (opțiunea grinzii): ambele capete '
+                 "se dimensionează cu V<sub>max</sub>, iar barele înclinate cerute la un capăt se pun la amândouă."
+                 "</div>")
     h.append("<h3>Pasul 12 – Verificarea etrierilor</h3>")
     termeni = " + ".join(rf"\frac{{{e.ramuri} \cdot \pi \cdot {e.diametru:g}^2/4}}{{{e.pas:g}}}"
                         for e in d.etrieri_in_zona("I"))

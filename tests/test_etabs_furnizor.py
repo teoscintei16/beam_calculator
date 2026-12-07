@@ -64,7 +64,7 @@ class TestGrindaE8:
         _, d = rez
         r = calculeaza(date_grinda(d, manual()))
         assert r.sectiuni["jos"].M_Rd == pytest.approx(461.7, abs=0.06)
-        assert r.forte_taietoare.V_A1 == pytest.approx(328.1, abs=0.06)
+        assert r.forte_taietoare.V_A1 == pytest.approx(349.5, abs=0.06)  # pasul 9 din statică
         assert r.forte_taietoare.V_Rd_s == pytest.approx(396.5, abs=0.06)
 
 

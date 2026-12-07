@@ -321,7 +321,6 @@ class DialogReguli(QDialog):
         r.profile = self._profile()
         r.criterii_simpla = self.tab_simpla.criterii()
         r.criterii_continua = self.tab_continua.criterii()
-        r.valideaza_pasi_etrieri()
         return r
 
     def _ok(self) -> None:

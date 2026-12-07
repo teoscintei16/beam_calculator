@@ -33,7 +33,7 @@ def test_proiect_si_grinda(proiect, capsys):
     cod, d = rulez(capsys, "proiect", "info", proiect)
     assert cod == 0 and len(d["grinzi"]) == 1
     g = d["grinzi"][0]
-    assert (g["titlu"], g["etaj"], g["deschideri"], g["ok"]) == ("G1", "P", 2, None)
+    assert (g["titlu"], g["etaj"], g["deschideri"], g["ok"]) == ("G1", "P", 2, True)  # info recalculează
     cod, d = rulez(capsys, "grinda", "arata", proiect, g["id"], "--deschidere", "2")
     assert [x["deschidere"] for x in d["deschideri"]] == [2]
     assert d["deschideri"][0]["eforturi"]["I"]["M_min"] == -190
@@ -373,3 +373,47 @@ def test_manual_transfer(tmp_path, capsys):
     assert rulez(capsys, "manual", "transfer", p, "B1@E3", "--anuleaza")[0] == 0
     g = next(x for x in Proiect.incarca(p).grinzi if x.titlu == "B1" and x.etaj == "E3")
     assert rv.factor(g.deschideri[0].intrari, "J") == pytest.approx(1.0)
+
+
+def test_seteaza_pe_reazemul_comun_schimba_si_fata_vecina(tmp_path, capsys):
+    """grinda_continua: rândul 1 e comun la reazemul interior, călăreții diferă (2Ø20 stânga, 2Ø16 dreapta)."""
+    import shutil
+    from pathlib import Path
+    p = tmp_path / "c.grinzi"
+    shutil.copy(Path(__file__).parent / "proiecte" / "grinda_continua.grinzi", p)
+    cod, d = rulez(capsys, "grinda", "seteaza", p, "1", "--deschidere", "2", "st=5Ø25 / 2Ø16")
+    assert cod == 0 and d["fete_vecine"] == ["D1:dr"]
+    g = Proiect.incarca(p).grinzi[0]
+    assert configuratie(g.deschideri[1].intrari, "st") == (((5, 25.0),), ((2, 16.0),))
+    assert configuratie(g.deschideri[0].intrari, "dr") == (((5, 25.0),), ((2, 20.0),))  # călăreții rămân
+    cod, d = rulez(capsys, "grinda", "seteaza", p, "1", "--deschidere", "1", "dr=4Ø22")
+    assert d["fete_vecine"] == ["D2:st"]
+    g = Proiect.incarca(p).grinzi[0]
+    assert configuratie(g.deschideri[1].intrari, "st") == (((4, 22.0),), ((2, 16.0),))
+    # reazemele de capăt nu au față vecină
+    cod, d = rulez(capsys, "grinda", "seteaza", p, "1", "--deschidere", "1", "st=3Ø20")
+    assert d["fete_vecine"] == []
+    # fără armare continuă, rândul 1 declarat comun tot trece pe fața vecină (ca în schița interactivă)
+    assert main(["grinda", "seteaza", str(p), "1", "armare_continua=nu"]) == 0
+    capsys.readouterr()
+    cod, d = rulez(capsys, "grinda", "seteaza", p, "1", "--deschidere", "2", "st=3Ø25 / 2Ø16")
+    assert d["fete_vecine"] == ["D1:dr"]
+    assert configuratie(Proiect.incarca(p).grinzi[0].deschideri[0].intrari, "dr") == (((3, 25.0),),)  # dr=4Ø22: fără călăreți
+
+
+def test_forta_taietoare_maxima_din_cli(tmp_path, capsys):
+    """Opțiunea grinzii: pe capete (implicit, statică) sau maximă la ambele capete."""
+    import shutil
+    from pathlib import Path
+    p = tmp_path / "s.grinzi"
+    shutil.copy(Path(__file__).parent / "proiecte" / "grinda_simpla.grinzi", p)
+    cod, capete = rulez(capsys, "calcul", p)
+    assert Proiect.incarca(p).grinzi[0].materiale["forta_taietoare"] == "capete"
+    cod, d = rulez(capsys, "grinda", "seteaza", p, "1", "forta_taietoare=maxima")
+    assert cod == 0 and Proiect.incarca(p).grinzi[0].materiale["forta_taietoare"] == "maxima"
+    cod, maxima = rulez(capsys, "calcul", p)
+    zc, zm = (x["grinzi"][0]["deschideri"][0]["etrieri_zone"] for x in (capete, maxima))
+    assert zm["st"]["V_etr"] == zm["dr"]["V_etr"] == max(zc["st"]["V_etr"], zc["dr"]["V_etr"])
+    assert zc["st"]["V_etr"] != zc["dr"]["V_etr"]
+    cod, d = rulez(capsys, "grinda", "seteaza", p, "1", "forta_taietoare=medie")
+    assert cod == 1 and "capete sau maxima" in d["eroare"]

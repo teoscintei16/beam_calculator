@@ -32,20 +32,24 @@ def ok(rezultat, ce: str = ""):
 
 def ataseaza(pid: int | None = None):
     """Întoarce `SapModel` al instanței ETABS deja pornite."""
-    import comtypes.client  # import local: restul pachetului merge și fără comtypes
+    if pid is not None and pid <= 0:
+        raise EtabsError("--pid trebuie să fie pozitiv.")
+    try:
+        import comtypes.client  # import local: restul pachetului merge și fără comtypes
+        from comtypes import COMError
+    except ImportError as e:
+        raise EtabsError("Pentru importul live ETABS instalează dependențele opționale (pip install .[etabs]).") from e
 
     try:
         if pid is None:
             obiect = comtypes.client.GetActiveObject(PROG_ID)
         else:
-            if pid <= 0:
-                raise EtabsError("--pid trebuie să fie pozitiv.")
             helper = comtypes.client.CreateObject("ETABSv1.Helper")
             obiect = helper.GetObjectProcess(PROG_ID, pid)
             if obiect is None:
                 raise EtabsError(f"ETABS nu a expus modelul pentru PID {pid}. Verifică sesiunea Windows și PID-ul.")
         return obiect.SapModel
-    except (OSError, AttributeError) as e:
+    except (OSError, AttributeError, COMError) as e:
         tinta = f"PID {pid}" if pid is not None else "instanța activă"
         hresult = getattr(e, "hresult", getattr(e, "winerror", None))
         if hresult is None and e.args and isinstance(e.args[0], int):
