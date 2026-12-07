@@ -67,7 +67,8 @@ def test_calcul_propune_aplica(proiect, capsys):
     assert cod in (0, 2) and len(d["grinzi"][0]["deschideri"]) == 2
     cod, d = rulez(capsys, "propune", proiect, "G1")
     assert cod == 0 and d["status"] == "ok" and d["reguli"] == "implicite"
-    assert {z["zona"] for z in d["solutie"]["zone"]} == {"R0", "R1", "R2", "C1", "C2"}
+    assert {z["zona"] for z in d["solutie"]["zone"]} == {"R0", "R1a", "R1b", "R2", "C1", "C2"}
+    assert d["solutie"]["reazeme_rand1_comun"] == [1]
     assert all(v["ok"] for v in d["verificare"])
     assert "aplicata" not in d
     recomandata = d["solutie"]["armare"]
@@ -75,6 +76,7 @@ def test_calcul_propune_aplica(proiect, capsys):
     assert cod == 0 and d["aplicata"] == 0
     g = Proiect.incarca(proiect).grinzi[0]
     from beam_calculator import armare as arm
+    assert g.deschideri[1].rand1_comun_cu_precedenta
     assert [{k: arm.text(configuratie(x.intrari, k)) for k in ("jos", "st", "dr")} for x in g.deschideri] == recomandata
     assert all(x.rezultat and x.rezultat["ok"] for x in g.deschideri)  # recalculată la aplicare
     cod, d = rulez(capsys, "calcul", proiect)
@@ -109,10 +111,12 @@ def test_reguli(proiect, tmp_path, capsys):
     cod, d = rulez(capsys, "reguli", "arata", "--fisier", f)
     assert d["sursa"].startswith("fișierul") and d["raport_maxim"] == 1.3
     # regulile proiectului, folosite de propunere
-    cod, d = rulez(capsys, "reguli", "seteaza", "--proiect", proiect, "diametre=[16,20]")
+    cod, d = rulez(capsys, "reguli", "seteaza", "--proiect", proiect, "diametre=[16,20]", "calareti_locali=false")
     assert Proiect.incarca(proiect).reguli_armare["diametre"] == [16, 20]
     cod, d = rulez(capsys, "propune", proiect, "1")
     assert d["reguli"] == "proiect"
+    assert d["solutie"]["reazeme_rand1_comun"] == []
+    assert {z["zona"] for z in d["solutie"]["zone"]} == {"R0", "R1", "R2", "C1", "C2"}
     assert all("14" not in z["armare"] and "18" not in z["armare"] for z in d["solutie"]["zone"])
     cod, d = rulez(capsys, "propune", proiect, "1", "--reguli", f)
     assert d["reguli"].startswith("fișierul")
@@ -169,8 +173,8 @@ def test_propune_arata_etrierii(proiect, capsys):
     assert d["solutie"]["etrieri"] and all(e["ok"] for e in d["solutie"]["etrieri"])
     cod, d = rulez(capsys, "propune", proiect, "1", "--aplica")
     g = Proiect.incarca(proiect).grinzi[0]
-    assert [x.intrari["etrieri"][0] for x in g.deschideri] == [
-        [e["diametru"], e["pas"], e["ramuri"]] for e in d["solutie"]["etrieri"]]
+    assert [x.intrari["etrieri"] for x in g.deschideri] == [
+        e["seturi"] for e in d["solutie"]["etrieri"]]
 
 
 def _stiva_salvata(tmp_path, f_tinta=1.04):
@@ -186,7 +190,12 @@ def _stiva_salvata(tmp_path, f_tinta=1.04):
 
 def test_armeaza_schita_si_etaj(tmp_path, capsys):
     p = _stiva_salvata(tmp_path, 1.09)
-    cod, d = rulez(capsys, "armeaza", p, "--etaj", "E3", "--jurnal")
+    fara = tmp_path / "eforturi_brute.grinzi"
+    cod, d = rulez(capsys, "armeaza", p, "--etaj", "E3", "-o", fara)
+    assert cod == 2 and not d["cu_redistribuiri"] and d["pasi"] == []
+    assert not next(g for g in d["grinzi"] if g["titlu"] == "B1")["ok"]
+
+    cod, d = rulez(capsys, "armeaza", p, "--etaj", "E3", "--cu-redistribuiri", "--jurnal")
     assert {g["etaj"] for g in d["grinzi"]} == {"E3"}
     b1 = next(g for g in d["grinzi"] if g["titlu"] == "B1")
     assert b1["stare"] == "redistribuiri" and b1["ok"] and b1["folosite"]
@@ -202,6 +211,132 @@ def test_armeaza_schita_si_etaj(tmp_path, capsys):
     assert any("_verticala" in n or "_plan" in n for n in nume)
     assert all((tmp_path / "schite" / "E3" / n).stat().st_size > 1000 for n in nume)
     assert rulez(capsys, "calcul", p, "--etaj", "E99")[0] == 1
+
+
+def test_armeaza_ignora_redistribuirea_din_start_la_eforturi_brute(proiect, capsys):
+    p = Proiect.incarca(proiect)
+    p.reguli_armare = Reguli(redistribuire_camp=True, redistribuire_camp_din_start=True).ca_dict()
+    p.salveaza(proiect)
+    cod, d = rulez(capsys, "armeaza", proiect, "--fara-redistribuiri")
+    assert cod == 0 and not d["cu_redistribuiri"]
+    assert all(not x.intrari.get("redistribuire_camp") for x in Proiect.incarca(proiect).grinzi[0].deschideri)
+
+
+def test_calcul_si_editare_date_invalide(tmp_path, proiect, capsys):
+    gol = tmp_path / "gol.grinzi"
+    Proiect().salveaza(gol)
+    assert rulez(capsys, "calcul", gol)[0] == 1
+    inainte = proiect.read_bytes()
+    cod, d = rulez(capsys, "grinda", "seteaza", proiect, "G1", "I.M_min=nan")
+    assert cod == 1 and "finit" in d["eroare"]
+    assert proiect.read_bytes() == inainte
+    cod, d = rulez(capsys, "calcul", proiect, "--optiune-necunoscuta")
+    assert cod == 1 and "--optiune-necunoscuta" in d["eroare"]
+
+
+def test_propunere_cauta_etrieri_dincolo_de_lista_afisata(tmp_path, capsys):
+    from tests.test_propunere import grinda
+
+    g = grinda(1, [(173, 168, 211)], b=400, h=500, L=3, dc="DCH")
+    eforturi = g.deschideri[0].intrari["eforturi"]
+    eforturi["I"]["V_G"], eforturi["J"]["V_G"] = 660, -660
+    p = tmp_path / "etrieri.grinzi"
+    Proiect(grinzi=[g], reguli_armare=Reguli(alternative=0).ca_dict()).salveaza(p)
+    cod, d = rulez(capsys, "propune", p, "1")
+    assert cod == 0 and not d["alternative"] and d["verificare_calcul"][0]["ok"]
+
+    eforturi["I"]["V_G"], eforturi["J"]["V_G"] = 1500, -1500
+    Proiect(grinzi=[g]).salveaza(p)
+    inainte = p.read_bytes()
+    cod, d = rulez(capsys, "propune", p, "1", "--aplica")
+    assert cod == 2 and not d["verificare_calcul"][0]["ok"]
+    assert p.read_bytes() == inainte
+
+
+def test_ductilitatea_ramane_blocanta_dupa_redistribuire(tmp_path, capsys):
+    from beam_calculator import calculeaza
+    from beam_calculator.proiect import date_deschidere, seteaza_configuratie
+    from tests.test_propunere import grinda
+
+    g = grinda(1, [(90, 90, 90)], b=400, h=400, L=7, dc="DCH")
+    d = g.deschideri[0]
+    for k in ("st", "dr"):
+        seteaza_configuratie(d.intrari, k, (((5, 25),), ((3, 25),)))
+    seteaza_configuratie(d.intrari, "jos", (((4, 25),),))
+    d.intrari["etrieri"] = [[12, 75, 4]]
+    d.intrari["inclinate"] = [4, 25]
+    initial = calculeaza(date_deschidere(d, g.materiale))
+    d.intrari["eforturi"]["I"]["M_min"] = -1.05 * initial.sectiuni["st"].M_Rd
+    p = tmp_path / "ductilitate.grinzi"
+    Proiect(grinzi=[g]).salveaza(p)
+    assert rulez(capsys, "manual", "delta", p, "1", "D1:st", "10")[0] == 0
+    cod, data = rulez(capsys, "calcul", p)
+    calcul = data["grinzi"][0]["deschideri"][0]
+    assert cod == 2 and calcul["ok_ductilitate"] is False
+    assert all(v["ok"] for v in calcul["sectiuni"].values())
+    assert calcul["ok_etrieri"] and calcul["ok_inclinate"]
+    html = tmp_path / "raport.html"
+    assert rulez(capsys, "raport", p, "-o", html, "--fara-schite")[0] == 0
+    assert "✔ cu redistribuire" not in html.read_text(encoding="utf-8")
+
+
+def test_combinatiile_etabs_se_aleg_explicit(tmp_path, capsys, monkeypatch):
+    from beam_calculator import cli
+
+    def fara_com():
+        pytest.fail("Lipsa combinațiilor trebuie raportată înaintea conectării la ETABS.")
+
+    monkeypatch.setattr(cli, "_sap", fara_com)
+    p = tmp_path / "p.grinzi"
+    Proiect().salveaza(p)
+    for args in (("grinda", "B1", "E3"), ("importa", p, "E3", "--toate")):
+        cod, d = rulez(capsys, "etabs", *args)
+        assert cod == 1 and "etabs model --json" in d["eroare"]
+
+
+def test_recitirea_noii_combinatii_este_pe_tot_proiectul(proiect, capsys, monkeypatch):
+    from copy import deepcopy
+    from beam_calculator import cli
+    from beam_calculator.etabs import lanturi
+
+    p = Proiect.incarca(proiect)
+    a = p.grinzi[0]
+    b = deepcopy(a)
+    b.id, b.titlu = "g2", "G2"
+    a.sursa = b.sursa = "etabs"
+    p.grinzi.append(b)
+    p.combinatie_seismica, p.combinatie_gravitationala = "S", "G"
+    p.salveaza(proiect)
+    monkeypatch.setattr(cli, "_sap", lambda: None)
+    monkeypatch.setattr(cli, "_model_lanturi", lambda *args: None)
+
+    def reciteste(sap, ml, g, setari):
+        assert setari.combinatie_gravitationala == "G nou"
+        for d in g.deschideri:
+            d.intrari["eforturi"]["I"]["V_G"] = 110
+
+    monkeypatch.setattr(lanturi, "reciteste_grinda", reciteste)
+    inainte = proiect.read_bytes()
+    assert rulez(capsys, "etabs", "reciteste", proiect, "G1", "--grav", "G nou")[0] == 1
+    assert proiect.read_bytes() == inainte
+    cod, d = rulez(capsys, "etabs", "reciteste", proiect, "--grav", "G nou")
+    assert cod == 0 and len(d["recitite"]) == 2
+    p = Proiect.incarca(proiect)
+    assert p.combinatie_gravitationala == "G nou"
+    assert all(x.intrari["eforturi"]["I"]["V_G"] == 110 and x.rezultat for g in p.grinzi for x in g.deschideri)
+
+
+def test_exporta_grinzile_legate_prin_transfer(tmp_path, capsys):
+    p = _stiva_salvata(tmp_path, 1.09)
+    assert rulez(capsys, "rezolva", p, "B1@E3")[0] == 0
+    f = tmp_path / "transfer.grinzi"
+    cod, d = rulez(capsys, "proiect", "exporta", p, "B1@E3", "-o", f)
+    assert cod == 0 and d["incluse_prin_transferuri"]
+    g = next(x for x in Proiect.incarca(f).grinzi if x.titlu == "B1" and x.etaj == "E3")
+    assert g.deschideri[0].intrari["redistribuire_verticala"]
+    assert rulez(capsys, "calcul", f, "B1@E3")[0] == 0
+    assert rulez(capsys, "calcul", f, "B1@E3", "--fara-redistribuiri")[0] == 2
+    assert Proiect.incarca(f).grinda(g.id).deschideri[0].intrari["redistribuire_verticala"]
 
 
 def test_manual_reazem_si_delta(proiect, capsys):

@@ -127,6 +127,19 @@ def test_grinda_simpla():
     assert len(p.alternative) == r.alternative
 
 
+def test_legatura_fortata_peste_perete_ramane_separata_in_motor():
+    from beam_calculator import redistribuire
+
+    g = grinda(2, [(120, 90, 140), (150, 100, 120)])
+    g.deschideri[1].separata_de_precedenta = True
+    r = Reguli(reazem_comun="da")
+    model = construieste_model(g, r)
+    assert not redistribuire.reazem_comun(g, 1)
+    assert all(len(z.parti) == 1 for z in model.zone)
+    with pytest.raises(ValueError, match="grupuri separate"):
+        redistribuire.seteaza_manual(g, (0, "dr"), (1, "st"))
+
+
 def r_profil(p):
     return p.reguli.profile[p.solutie.profil]
 
@@ -194,7 +207,7 @@ def test_simetrie_fortata():
 
 def test_grinda_continua_reazem_comun():
     M = [(80, 90, 210), (200, 70, 205), (210, 90, 85)]
-    r = Reguli()
+    r = Reguli(calareti_locali=False)
     p = propune(grinda(3, M), r)
     assert p.ok and len(p.model.zone) == 2 * 3 + 1
     a = p.solutie.armare
@@ -216,10 +229,38 @@ def test_reazem_necomun_are_doua_zone():
     assert [z.id for z in construieste_model(g, Reguli()).zone][1:3] == ["R1a", "R1b"]
 
 
+def test_randul_1_comun_permite_calareti_numai_pe_fata_solicitata():
+    g = grinda(2, [(115, 115, 138), (371, 200, 135)], b=400, h=650, dc="DCH")
+    g.materiale["beton"] = "C35/45"
+    r = Reguli(diametre=[16.0, 18.0], min_bare_rand1=4,
+               profile=[Profil("limită", 2, 18, "4", 3)],
+               redistribuire_reazem_comun=False, propune_etrieri=False)
+    p = propune(g, r)
+    assert p.ok and p.solutie.reazeme_rand1 == (1,)
+    st, dr = p.solutie.armare[0]["dr"], p.solutie.armare[1]["st"]
+    assert len(st) == 1 and len(dr) == 2 and st[0] == dr[0]
+    aplica(g, p.solutie)
+    assert g.deschideri[1].rand1_comun_cu_precedenta
+    assert g.deschideri[0].rand1_comun_cu_precedenta is False
+    r.calareti_locali = False
+    p = propune(g, r)
+    assert p.ok and p.solutie.reazeme_rand1 == ()
+    assert p.solutie.armare[0]["dr"] == p.solutie.armare[1]["st"]
+    aplica(g, p.solutie)
+    assert not g.deschideri[1].rand1_comun_cu_precedenta
+
+
+def test_saltul_calaretilor_ramane_limitat_cand_catalogul_are_diametre_departate():
+    r = Reguli(diametre=[14.0, 28.0], rand_superior_diametru_max_rand1=False)
+    cfgs = candidati.genereaza(Profil("limită", 2, 28, "4", 2), r, 400, 8, calareti_locali=True)
+    assert any(len(c) == 2 for c in cfgs)
+    assert all(len(c) == 1 or arm.diametru_max_rand(c[0]) == arm.diametru_max_rand(c[1]) for c in cfgs)
+
+
 def test_reazem_comun_intre_sectiuni_diferite_ia_partea_defavorabila():
     g = grinda(2, [(80, 90, 200), (190, 70, 85)])
     g.deschideri[1].intrari["h"] = 650
-    p = propune(g)
+    p = propune(g, Reguli(calareti_locali=False))
     v = p.solutie.variante["R1"]
     assert v.M_Rd == min(x[3] for x in v.detalii) and len(v.detalii) == 2
     assert v.detalii[0][3] < v.detalii[1][3]  # secțiunea mai joasă are brațul mai mic
@@ -322,19 +363,20 @@ def test_latimi_diferite_despart_reazemul_inaltimi_diferite_nu():
     assert p.ok
     ids = [z.id for z in p.model.zone if z.tip == "reazem"]
     assert ids == ["R0", "R1a", "R1b", "R2a", "R2b", "R3"]
+    assert not p.model.reazeme_rand1
     assert sum("lățimi diferite" in m for m in p.mesaje) == 2
     # doar înălțimea diferă: reazemul rămâne comun, cu un mesaj
     g = grinda(2, [(80, 90, 200), (190, 70, 85)])
     g.deschideri[1].intrari["h"] = 700.0
     p = propune(g)
-    assert [z.id for z in p.model.zone if z.tip == "reazem"] == ["R0", "R1", "R2"]
+    assert p.solutie.reazeme_rand1 == (1,)
     assert any("înălțimi diferite" in m for m in p.mesaje)
-    assert p.solutie.armare[0]["dr"] == p.solutie.armare[1]["st"]
+    assert p.solutie.armare[0]["dr"][0] == p.solutie.armare[1]["st"][0]
     # regula se poate opri
     g.deschideri[1].intrari["b"] = 400.0
     r = Reguli()
     r.reazem_separat_la_latimi_diferite = False
-    assert [z.id for z in propune(g, r).model.zone if z.tip == "reazem"] == ["R0", "R1", "R2"]
+    assert propune(g, r).solutie.reazeme_rand1 == (1,)
 
 
 # ---------------------------------------------------------------- etrieri
@@ -347,12 +389,12 @@ def test_etrierii_propusi_trec_verificarea_si_se_aplica():
     p = propune(g)
     assert p.solutie.ok_etrieri and len(p.solutie.etrieri) == 3
     for e in p.solutie.etrieri:
-        assert e.diametru in (8, 10, 12) and e.ramuri in (2, 3, 4)
-        assert 100 <= e.pas <= e.s_max + 1e-9 and e.pas % 25 == 0
+        assert all(diam in (8, 10, 12) and n == 2 for diam, _, n, _ in e.seturi)
+        assert all(75 <= pas <= e.s_max + 1e-9 and pas % 25 == 0 for _, pas, _, _ in e.seturi)
     assert all(x["ok"] for x in p.verificare)  # verificarea include etrierii propuși
     aplica(g, p.solutie)
     for d, e in zip(g.deschideri, p.solutie.etrieri):
-        assert d.intrari["etrieri"] == [[e.diametru, e.pas, e.ramuri]]
+        assert d.intrari["etrieri"] == e.seturi
         assert calculeaza(date_grinda(d.intrari, g.materiale)).forte_taietoare.ok_etrieri
 
 

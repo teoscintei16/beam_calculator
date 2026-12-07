@@ -28,16 +28,18 @@ fiecare rând cu una sau două grupe (prima la colțuri). Exemple: `3Ø20`, `2Ø
 ## Algoritmul
 
 1. **Modelul grinzii.** Pentru *n* deschideri: *n* câmpuri, 2 reazeme exterioare și *n − 1* reazeme interioare.
-   Un reazem interior e **comun** (o singură armare, MEd = maximul celor două părți, MRd = minimul, geometria
-   verificată pe ambele secțiuni) sau **separat** (două zone). Unde **lățimea** se schimbă între deschideri,
-   reazemul e separat automat (armătura de sus nu se continuă); unde se schimbă doar **înălțimea**, rămâne comun
-   (dimensionat pe secțiunea mai slabă), iar armătura de jos e oricum separată pe deschideri. Secțiunile și momentele vin din nucleu
+   Un reazem interior **comun** păstrează implicit același rând 1 pe ambele fețe. Fiecare față se verifică separat
+   și primește călăreții de care are nevoie. Cu `calareti_locali=false`, reazemul comun are o singură armare
+   verificată pe ambele secțiuni, cu MEd maxim și MRd minim. Un reazem **separat** are două zone independente.
+   Schimbarea de **lățime** separă implicit cele două zone, iar schimbarea de **înălțime** permite continuitatea armării
+   superioare. Armătura de jos se dimensionează pe fiecare deschidere. Secțiunile și momentele vin din nucleu
    (`momente_de_calcul`, acoperirile ≥ 20 mm, Øw max, e, ρmin după DC). La **simetrie forțată**, zonele în oglindă
    (reazemele grinzii simple; la grinzile continue, față de mijloc) devin o singură entitate.
 2. **Profilele**, în ordine. Pentru fiecare entitate: toate configurațiile profilului, filtrate de regulile hard
    (MRd/MEd ≥ 1, ρmin, MRd/MEd ≤ 1.5 cu toleranța constructivă, rândul mixt doar dacă aduce avantaj), ordonate cu
    comparatorul local; intră în căutare primele *K* (plus configurațiile celorlalte zone de același tip, ca să se
-   poată refolosi aceleași familii). În câmp variantele depind de armarea aleasă pe reazeme (regula de 50 %).
+   poată refolosi aceleași familii). Pentru fețele cu călăreți locali, continuitatea rândului 1 are prioritate față de
+   raportul maxim. În câmp variantele depind de armarea aleasă pe reazeme (regula de 50 %).
 3. **Căutarea globală** (beam search): reazemele de la stânga la dreapta, fiecare câmp imediat după reazemele lui;
    la fiecare pas se păstrează cele mai bune *W* soluții parțiale după comparatorul global. La o grindă simplă
    căutarea e exhaustivă. La final: verificarea redistribuirii, sortarea, alternativele.
@@ -56,10 +58,10 @@ verifică la ρmin cu Φw cel mai mic (acoperitor în ambele sensuri).
 
 ### Etrierii
 
-Pentru fiecare deschidere, cu armarea longitudinală propusă (MRd mai mare ⇒ forță tăietoare de calcul mai mare, de
-aceea un raport MRd/MEd mic ajută): se încearcă perechile ramuri / Φ în ordine (implicit 2 ramuri Φ8, Φ10, Φ12,
-apoi 3 ramuri, apoi 4 – mai multe ramuri în loc de Φ14) și, pentru fiecare, cel mai mare pas (rotunjit la 25 mm)
-care dă VRd,s ≥ Vetr (pașii 8–12) și respectă pasul maxim din zona critică:
+Pentru fiecare deschidere, cu armarea longitudinală propusă, motorul încearcă seturi cu două ramuri de Φ8, Φ10
+sau Φ12. Perechile preferate de pași reazem/câmp sunt 100/150, 150/200 și 200/200 mm. Un set suplimentar adaugă
+două ramuri. Etrierii trebuie să acopere forța de calcul la fiecare capăt și în câmp și să respecte pasul maxim
+pentru reazeme.
 
 | DC | Pas maxim (implicit, de verificat cu P100-1 §5.3.4.1.2) |
 |---|---|
@@ -67,12 +69,15 @@ care dă VRd,s ≥ Vetr (pașii 8–12) și respectă pasul maxim din zona criti
 | DCM | min(h/4, 200 mm, 8·Φl,min) |
 | DCL | min(0.75·d, 300 mm) |
 
-Pasul nu coboară sub 100 mm decât dacă nicio pereche nu ajunge altfel (minim absolut 75 mm). Ramurile ≤ barele din
-rândul 1; Φw ≥ 0.25·Φl,max. Opțional, aceiași etrieri pe toată grinda. Parametrii: grupul „Etrieri” din reguli.
-Forța tăietoare din capacitate folosește lumina $L_0$ a deschiderii (pasul 8).
+Cu rezerva activată, motorul încearcă și pași mai deși decât perechea cea mai densă, până la minimul configurat
+(implicit 75 mm). Numărul de seturi, diametrele, perechile de pași și uniformizarea se configurează în grupul
+„Etrieri”. Forța tăietoare din capacitate folosește lumina $L_0$. Zonele de reazem încep la fețele reazemelor,
+pe $1.5h$ la DCH și $h$ la DCM. La DCL, $h$ este lungimea folosită de aplicație pentru împărțirea pe zone.
+În câmp se folosește o estimare acoperitoare din stațiile lui V_G și contribuția din capacitate. Când lipsesc
+stațiile și utilizatorul definește un pas de câmp, se folosește maximumul integral de la capete.
 
-**Barele înclinate.** Unde pasul 10 le cere (ζ < −0.5 și forța tăietoare mare), etrierii preiau V_max / 2, iar
-barele înclinate (±45°, un X lângă fiecare reazem) restul: A_si,nec pe fiecare direcție (pasul 13). Se propun cele
+**Barele înclinate.** La capătul unde pasul 10 le cere (ζ < −0.5 și forța tăietoare mare), etrierii preiau jumătate
+din forța acelui capăt, iar barele înclinate (±45°) restul. Se propun cele
 mai puține bare pe direcție între `inclinate_min_bare` (2, simetric pe lățime) și `inclinate_max_bare` (6), apoi
 cel mai mic diametru din `inclinate_diametre` (Φ12 … Φ25) cu n·πΦ²/4 ≥ A_si,nec. Dacă nici 6Φ25 nu ajung,
 etrierii deschiderii sunt marcați „nu ajung” (mărește secțiunea). Barele înclinate se scriu în deschidere
@@ -87,8 +92,8 @@ Bilanțul se verifică în căutare imediat după ultimul reazem, deci soluțiil
 beam search. Propunerea arată cine cedează și cine preia; verificarea pe deschidere arată deficitul ca avertizare
 „acoperit prin redistribuire”.
 
-**Pe reazemul comun** (`redistribuire_reazem_comun`, implicit **da**; modulul `redistribuire.py`): când aceleași
-bare trec peste un reazem interior, fața cu MRd/MEd < 1 (dar ≥ `raport_minim_redistribuire`) cedează deficitul
+**Pe reazemul cu armarea complet comună**, regula `redistribuire_reazem_comun` permite feței cu
+MRd/MEd < 1 (dar ≥ `raport_minim_redistribuire`) să cedeze deficitul
 ΔM = MEd,c − MRd,c feței vecine, dacă aceasta are surplus: ΔM ≤ MRd,p − MEd,p. Fața care cedează ajunge la 1.00,
 cea care preia rămâne cu (MRd,p − ΔM)/MEd,p – suprarezistența finală. Exemplu (momente egale): 0.95 și 1.35 → 1.00
 și 1.30. În căutare, zona reazemului comun cu o față slabă are raportul ΣMRd/ΣMEd (sau raportul feței slabe, dacă e
@@ -253,7 +258,7 @@ scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "pla
 | Regula | Parametru (valoare implicită) |
 |---|---|
 | MRd/MEd ≥ 1 | `raport_minim` (1.0) |
-| MRd/MEd ≤ 1.5 | `raport_maxim` (1.5); 0 = fără limită |
+| MRd/MEd ≤ 1.5 | `raport_maxim` (1.5); 0 = fără limită. Reazemele cu călăreți locali pot depăși limita pentru a păstra rândul 1 comun. |
 | ρmin = 0.5·fctm/fyk | din nucleu, după DC (DCL: max(0.26·fctm/fyk, 0.0013)) |
 | câmp ≥ 50 % din max(reazeme) | `procent_camp` (0.5), strict „>”, ca pasul 7.3 |
 | spațiu de 5 cm pentru vibrare | `spatiu_vibrare` (50), `diametru_max_agregat` (16) + `rezerva_agregat` (5), `acoperire_laterala` (25) |
@@ -268,10 +273,11 @@ scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "pla
 | simetrie forțată, Med = max | `simetrie_fortata` |
 | se permit diametre diferite pe rând | `permite_diametre_mixte` |
 | armare comună pe reazemul interior | `reazem_comun` („grinda” = bifa din tabul grinzii, „da”, „nu”) |
+| călăreți locali pe fețele reazemului | `calareti_locali` este activ implicit. Motorul impune același rând 1 și verifică rândurile suplimentare pe fiecare față. Cu opțiunea oprită, ambele fețe primesc aceeași armare completă. `calareti_salt_maxim_mm` limitează diferența de diametru (implicit 4 mm). |
 | redistribuire ≥ 0.9, doar momente negative, deficitul preluat de alte reazeme | `permite_redistribuire` (nu), `raport_minim_redistribuire` (0.9), `redistribuire_reazeme` („toate”) |
 | pe reazemul comun, fața slabă (≥ 0.9) e acoperită de fața vecină (decizie 04.12.2026) | `redistribuire_reazem_comun` (da), același prag `raport_minim_redistribuire` |
 | reazem separat la schimbarea lățimii | `reazem_separat_la_latimi_diferite` (da), `toleranta_latime` (1 mm) |
-| etrieri | grupul „Etrieri”: `propune_etrieri`, `etrieri_diametre` (8, 10, 12), `etrieri_ramuri` (2, 3, 4), `etrieri_ordine`, pașii, `etrieri_uniformi` |
+| etrieri | grupul „Etrieri”: `propune_etrieri`, `etrieri_diametre`, `etrieri_seturi_max`, `etrieri_ordine`, `etrieri_pasuri_reazem`, `etrieri_pasuri_camp`, `etrieri_permite_rezerva`, `etrieri_uniformi` |
 | număr maxim de familii | `max_familii` (0 = oricâte), `familii_separate_pe_tip` |
 | zone similare | `toleranta_similaritate` (15 %) |
 | profilele 0–4 | tabelul `profile` (editabil: se pot adăuga, șterge, reordona, marca „rezervă”) |

@@ -28,7 +28,7 @@ from .date_intrare import (
     DateGrinda,
     DateInvalide,
     Eforturi,
-    SetEtrieri,
+    etrieri_din_liste,
 )
 from .materiale import Beton, Otel
 
@@ -92,6 +92,8 @@ class DeschidereProiect:
     s0: float | None = None  # m, abscisa începutului deschiderii pe lanț (pentru ansamblu); None = la rând
     etabs: dict | None = None  # DateEtabs ca dicționar (surse, stații, rânduri, avertizări)
     rezultat: dict | None = None  # rezumatul ultimului calcul
+    separata_de_precedenta: bool = False  # legătură exclusiv grafică într-un lanț compus forțat
+    rand1_comun_cu_precedenta: bool = False  # călăreții se dispun separat spre fiecare deschidere
 
     def lumina(self) -> float:
         """Lumina [m] pentru forța tăietoare din capacitate (P100-1: l_cl) și pentru avertizarea de cuplare:
@@ -137,6 +139,7 @@ class Proiect:
     combinatie_gravitationala: str = ""
     ignorate: list[str] = field(default_factory=lambda: ["dummy*"])
     perete_max: float = 3.0
+    continuitate_doar_stalpi_pereti: bool = False
     reguli: list[list[str]] = field(default_factory=list)
     grinzi: list[GrindaProiect] = field(default_factory=list)
     note: str = ""
@@ -163,9 +166,18 @@ class Proiect:
             grinzi = []
             for g in d.get("grinzi", []):
                 g = dict(g)
-                deschideri = [DeschidereProiect(**_campuri(DeschidereProiect, x)) for x in g.pop("deschideri", [])]
-                for x in deschideri:
+                date_deschideri = g.pop("deschideri", [])
+                deschideri = [DeschidereProiect(**_campuri(DeschidereProiect, x)) for x in date_deschideri]
+                fortat_vechi = any(m.startswith("Grupuri puse cap la cap:") for m in g.get("avertizari", []))
+                for i, (x, brut) in enumerate(zip(deschideri, date_deschideri)):
                     x.intrari = _completeaza(intrari_implicite(), x.intrari)
+                    etrieri = etrieri_din_liste(x.intrari["etrieri"])
+                    x.intrari["etrieri"] = [s.ca_lista() for s in etrieri]
+                    if fortat_vechi and "separata_de_precedenta" not in brut:
+                        x.separata_de_precedenta = i > 0
+                        x.rezultat = None
+                    if any(s.ramuri != 2 for s in etrieri):
+                        x.rezultat = None
                 gp = GrindaProiect(**_campuri(GrindaProiect, g), deschideri=deschideri)
                 gp.materiale = {**MATERIALE_IMPLICITE, **(gp.materiale or {})}  # fișiere mai vechi / editate
                 grinzi.append(gp)
@@ -216,8 +228,15 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
     `dubluri`: ce se face cu o grindă care există deja în `dest` (același lanț + etaj, sau același titlu +
     etaj): "redenumeste" (se adaugă cu titlul „… (2)”), "sari", "inlocuieste".
     Întoarce (grinzile adăugate, titlurile sărite, avertizările)."""
+    from .redistribuire_automata import anuleaza_pentru
+    from .redistribuire_verticala import inregistrari
+
     alese = [g for g in sursa.grinzi if ids is None or g.id in ids]
+    if ids is not None:
+        alese = proiect_cu_grinzi(sursa, ids).grinzi
     avert = []
+    if ids is not None and any(g.id not in ids for g in alese):
+        avert.append("Au fost incluse și grinzile legate prin transferuri.")
     if not dest.model_etabs and not dest.grinzi:
         dest.model_etabs = sursa.model_etabs  # proiect gol: preia modelul grinzilor
     if sursa.model_etabs and dest.model_etabs and Path(sursa.model_etabs).name.lower() != Path(dest.model_etabs).name.lower():
@@ -229,6 +248,7 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
             avert.append(f"Proiectele au altă {nume} ({a} / {b}): eforturile grinzilor importate rămân cele citite "
                          "cu combinația lor până la o recitire.")
     adaugate, sarite = [], []
+    copii, inlocuite = {}, set()
     for g in alese:
         nou = deepcopy(g)
         nou.id = uuid.uuid4().hex[:12]
@@ -238,9 +258,13 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
                 sarite.append(g.titlu)
                 continue
             if dubluri == "inlocuieste":
-                i = dest.grinzi.index(existente[0])
-                nou.id = existente[0].id
-                dest.grinzi[i] = nou
+                veche = existente[0]
+                i = dest.grinzi.index(veche)
+                nou.id = veche.id
+                if veche.id not in inlocuite:
+                    anuleaza_pentru(dest, [veche])
+                inlocuite.add(nou.id)
+                dest.grinzi[i] = copii[g.id] = nou
                 adaugate.append(nou)
                 continue
             titluri = {x.titlu for x in dest.grinzi}
@@ -254,14 +278,67 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
                 nou.avertizari = list(nou.avertizari) + [
                     f"Copie importată a grinzii {g.titlu}: nu se mai recitește din ETABS."]
         dest.grinzi.append(nou)
+        copii[g.id] = nou
         adaugate.append(nou)
+
+    # Un proiect sursă poate conține mai multe copii ale aceleiași grinzi. Păstrăm doar copiile finale.
+    copii = {k: g for k, g in copii.items() if dest.grinda(g.id) is g}
+    adaugate = list(copii.values())
+    grupuri = {}
+    for g in alese:
+        for d in g.deschideri:
+            for r in inregistrari(d.intrari):
+                membri, roluri = grupuri.setdefault(r.get("grup", ""), (set(), set()))
+                membri.add(g.id)
+                roluri.add(r.get("rol"))
+    origini = {prefix + k: prefix + g.id for k, g in copii.items() for prefix in ("", "plan-", "man-")}
+    grupuri_noi = {}
+    for grup, (membri, roluri) in grupuri.items():
+        if not grup or len(membri) < 2 or not {"cedeaza", "preia"} <= roluri or not membri <= copii.keys():
+            continue
+        origine, sep, rest = grup.partition(":")
+        grupuri_noi[grup] = origini.get(origine, uuid.uuid4().hex[:12]) + sep + rest
+    anulate = set()
+    for g in adaugate:
+        for d in g.deschideri:
+            v = inregistrari(d.intrari)
+            if not v:
+                continue
+            d.intrari["redistribuire_verticala"] = [
+                {**r, "grup": grupuri_noi[r["grup"]]} for r in v if r.get("grup") in grupuri_noi
+            ] or None
+            d.rezultat = None
+            anulate.update(r.get("grup", "") for r in v if r.get("grup") not in grupuri_noi)
+    if anulate:
+        avert.append(f"Transferuri eliminate la import din lipsa tuturor participanților ({len(anulate)} grupuri).")
     return adaugate, sarite, avert
 
 
 def proiect_cu_grinzi(sursa: Proiect, ids: list[str]) -> Proiect:
-    """Un proiect nou cu aceleași setări (model, combinații, reguli, antet) și doar grinzile alese."""
+    """Un proiect nou cu grinzile alese și toate grinzile legate prin transferurile lor."""
+    from .redistribuire_verticala import inregistrari
+
+    alese = set(ids)
+    grupuri: dict[str, set[str]] = {}
+    roluri: dict[str, set[str]] = {}
+    for g in sursa.grinzi:
+        for d in g.deschideri:
+            for r in inregistrari(d.intrari):
+                grup = r.get("grup", "")
+                grupuri.setdefault(grup, set()).add(g.id)
+                roluri.setdefault(grup, set()).add(r.get("rol", ""))
+    while True:
+        necesare = set(alese)
+        for grup, membri in grupuri.items():
+            if membri & alese:
+                if not grup or len(membri) < 2 or not {"cedeaza", "preia"} <= roluri[grup]:
+                    raise ValueError(f"Transferul „{grup or '?'}” este incomplet în proiectul sursă.")
+                necesare.update(membri)
+        if necesare == alese:
+            break
+        alese = necesare
     p = deepcopy(sursa)
-    p.grinzi = [g for g in p.grinzi if g.id in ids]
+    p.grinzi = [g for g in p.grinzi if g.id in alese]
     return p
 
 
@@ -318,6 +395,8 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "", L0: float | None
             M_min_0=M_min_0, M_min_L=M_min_L,
             V_G_0=ef["I"]["V_G"], V_G_L=ef["J"]["V_G"],
             M_max_camp=M_camp,
+            V_G_statii=tuple(tuple(s) for s in intrari.get("diagrama_V_G", ()))
+            if all(f"{c}.V_G" in intrari.get("surse", {}) for c in CAPETE) else (),
         ),
         b=float(intrari["b"]), h=float(intrari["h"]), L=float(intrari["L"]),
         beton=beton,
@@ -325,7 +404,7 @@ def date_grinda(intrari: dict, materiale: dict, nume: str = "", L0: float | None
         clasa_ductilitate=ClasaDuctilitate(intrari["dc"]),
         gamma_Rd=float(materiale["gamma_Rd"]),
         armare_jos=armare["jos"], armare_st=armare["st"], armare_dr=armare["dr"],
-        etrieri=tuple(SetEtrieri(float(d), float(s), int(n)) for d, s, n in intrari["etrieri"]),
+        etrieri=etrieri_din_liste(intrari["etrieri"]),
         c_inf=float(materiale["c_inf"]), c_sup=float(materiale["c_sup"]),
         e=None if materiale.get("e") is None else float(materiale["e"]),
         L0=_lumina_intrari(intrari) if L0 is None else float(L0),
@@ -399,6 +478,15 @@ def seteaza_configuratie(intrari: dict, cheie: str, cfg: _arm.Configuratie) -> N
         None if exact is not None else _arm.ca_json(cfg))
 
 
+def fata_vecina(g: GrindaProiect, i: int, cheie: str) -> tuple[int, str, bool] | None:
+    """Fața alăturată la un reazem interior și dacă se sincronizează numai rândul 1."""
+    if cheie == "dr" and i + 1 < len(g.deschideri) and not g.deschideri[i + 1].separata_de_precedenta:
+        return i + 1, "st", g.deschideri[i + 1].rand1_comun_cu_precedenta
+    if cheie == "st" and i > 0 and not g.deschideri[i].separata_de_precedenta:
+        return i - 1, "dr", g.deschideri[i].rand1_comun_cu_precedenta
+    return None
+
+
 def intrari_din_etabs(d, intrari: dict | None = None) -> dict:
     """Pune peste `intrari` (armarea și etrierii rămân) ce s-a citit din ETABS (`DateEtabs`)."""
     x = deepcopy(intrari) if intrari else intrari_implicite()
@@ -417,6 +505,7 @@ def intrari_din_etabs(d, intrari: dict | None = None) -> dict:
     elif not x.get("dc") or "dc" in x.get("surse", {}):
         x["dc"] = DC_IMPLICIT  # ETABS nu dă DC: clasa implicită (introdusă, nu citită)
     x["surse"] = surse
+    x["diagrama_V_G"] = getattr(d, "diagrama_V_G", ())
     return x
 
 
@@ -433,7 +522,9 @@ def rezumat(r: RezultatGrinda) -> dict:
                          "d": s.d, "rho": s.rho, "rho_min": s.rho_min, "ok": s.ok_moment and s.ok_rho_min}
                      for k, s in r.sectiuni.items()},
         "ok_completare": r.ok_completare,
+        "ok_ductilitate": all(v["ok"] for v in r.ductilitate),
         "V_etr": f.V_etr, "V_Rd_s": f.V_Rd_s, "ok_etrieri": f.ok_etrieri,
+        "etrieri_zone": f.etrieri_zone, "inclinate_st": f.inclinate_A, "inclinate_dr": f.inclinate_B,
         "Asw_s_nec": f.Asw_s_nec, "inclinate": f.inclinate_necesare, "Asi_nec": f.Asi_nec, "Asi_eff": f.Asi_eff,
         "ok_inclinate": f.ok_inclinate, "L0": f.L,
         "cuplare": r.cuplare.activa,

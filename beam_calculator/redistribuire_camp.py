@@ -108,7 +108,7 @@ def are(g) -> bool:
 
 def _reazeme_comune(g) -> list[tuple[int, int]]:
     """Perechile (deschiderea j, j + 1) cu reazem interior comun (armătura de sus trece)."""
-    return [(j, j + 1) for j in range(len(g.deschideri) - 1)]
+    return [(j, j + 1) for j in range(len(g.deschideri) - 1) if not g.deschideri[j + 1].separata_de_precedenta]
 
 
 def seteaza(g, delte: list[tuple[float, float]], s: Setari, sursa: str) -> None:
@@ -135,10 +135,10 @@ def seteaza_fata(g, i: int, cheie: str, valoare: float, s: Setari) -> list[int]:
     scrie(i, "I" if cheie == "st" else "J")
     atinse = [i]
     if g.armare_continua:
-        if cheie == "dr" and i + 1 < len(g.deschideri):
+        if cheie == "dr" and i + 1 < len(g.deschideri) and not g.deschideri[i + 1].separata_de_precedenta:
             scrie(i + 1, "I")
             atinse.append(i + 1)
-        elif cheie == "st" and i > 0:
+        elif cheie == "st" and i > 0 and not g.deschideri[i].separata_de_precedenta:
             scrie(i - 1, "J")
             atinse.append(i - 1)
     return atinse
@@ -219,7 +219,11 @@ def necesar(g, reguli, s: Setari, partial: bool = False) -> tuple[list[tuple[flo
         lim.append({c: _limita_fata(x, c, s, reducere) for c in ("I", "J")})
     MRd = [{"I": cap[j].get("st", 0.0), "J": cap[j].get("dr", 0.0)} for j in range(n)]
     # reazemele: (fețele [(j, capăt)]); cele interioare au două fețe cu armătura comună
-    reazeme = [[(0, "I")]] + [[(j, "J"), (j + 1, "I")] for j in range(n - 1)] + [[(n - 1, "J")]]
+    reazeme = [[(0, "I")]]
+    for j in range(1, n):
+        fete = [(j - 1, "J"), (j, "I")]
+        reazeme.extend([[f] for f in fete] if g.deschideri[j].separata_de_precedenta else [fete])
+    reazeme.append([(n - 1, "J")])
     out = [dict(x) for x in d0]
     motive, schimbat = [], False
     for fete in reazeme:

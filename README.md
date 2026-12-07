@@ -55,14 +55,16 @@ Detalii: [docs/interfata.md](docs/interfata.md).
 ### Linia de comandă (exemplu complet, pe un etaj)
 
 ```powershell
-python -m beam_calculator proiect nou P.grinzi
-python -m beam_calculator etabs importa P.grinzi E3 --toate          # toate grinzile etajului din ETABS
-python -m beam_calculator armeaza P.grinzi --etaj E3 --de-la-zero    # propune + redistribuiri + calcul
-python -m beam_calculator schita P.grinzi --etaj E3 -o schite         # schițele, ca în program
-python -m beam_calculator raport P.grinzi --etaj E3 -o raport_E3.pdf  # raportul de calcul
+python -m beam_calculator etabs model --json
+python -m beam_calculator proiect nou P.grinzi --seism "<combinație M>" --grav "<combinație V_G>" --json
+python -m beam_calculator etabs importa P.grinzi E3 --toate --json
+python -m beam_calculator armeaza P.grinzi --etaj E3 -o E3_armat.grinzi --json
+python -m beam_calculator schita E3_armat.grinzi --etaj E3 -o schite
+python -m beam_calculator raport E3_armat.grinzi --etaj E3 -o raport_E3.pdf
 ```
 
-Toate comenzile: [docs/cli.md](docs/cli.md) (`python -m beam_calculator -h`, `… <comandă> -h`).
+Selectează combinațiile din inventarul ETABS. Armarea se verifică întâi fără redistribuiri.
+`armeaza --cu-redistribuiri` activează etapa de redistribuire. Toate comenzile sunt în [docs/cli.md](docs/cli.md).
 
 ## Ce face
 
@@ -82,7 +84,8 @@ redistribuirile în plan / pe verticală). Detalii: [docs/grinzi_continue.md](do
 Motorul generează configurațiile admise de **profile** (strict → relaxat → Φ28), le evaluează pe zone (câmpuri,
 reazeme, reazeme comune ale grinzilor continue) și alege după criterii lexicografice (siguranță, uniformitate,
 continuitate, consum). Toate regulile sunt parametri editabili (Setări → Reguli de armare; `reguli …` în CLI).
-Etrierii se propun după armarea longitudinală (pasul din DC, barele înclinate unde trebuie).
+Etrierii se propun după armarea longitudinală, în seturi de câte două ramuri. Motorul verifică separat
+reazemul stâng, reazemul drept și câmpul, cu bare înclinate la capetele unde verificarea le cere.
 Detalii: [docs/motor_armare.md](docs/motor_armare.md).
 
 ### Redistribuirile

@@ -118,15 +118,18 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
             ["V_M,st / V_M,dr [kN]", f"{f.V_M_st:.1f} / {f.V_M_dr:.1f}"],
             ["d_min [mm]", f"{f.d_min:.1f}"],
             ["V_max [kN]", f"{f.V_max:.1f}"],
-            ["V_etr [kN]", f"{f.V_etr:.1f}"],
-            ["V_Rd,s [kN]", f"{f.V_Rd_s:.1f}"],
-            ["V_Rd,s / V_etr", f"{fmt_raport(f.raport_V, 3)}  {_stare(f.ok_etrieri)}"],
             ["(A_sw/s)_nec [mm²/100 mm]", f"{f.Asw_s_nec:.1f}"],
         ]
         + ([["A_si,nec [mm²/direcție]", f"{f.Asi_nec:.0f}"],
              ["bare înclinate puse", (f"{f.inclinate[0]}Ø{f.inclinate[1]:g} / direcție = {f.Asi_eff:.0f} mm²"
                                       if f.inclinate else "—") + "  " + _stare(f.ok_inclinate, text_nu="lipsă / insuficiente")]]
            if f.Asi_nec is not None else []),
+    )
+    zone = _tabel(
+        ["Zonă", "V_etr [kN]", "V_Rd,s [kN]", "Verificare"],
+        [[{"st": "Reazem stânga", "dr": "Reazem dreapta", "camp": "Câmp"}[k],
+          f"{v['V_etr']:.1f}", f"{v['V_Rd_s']:.1f}", _stare(v["V_Rd_s"] + 1e-9 >= v["V_etr"])]
+         for k, v in f.etrieri_zone.items()],
     )
     cuplare = (
         f"<p>L₀/h = {cup.L_pe_h:.2f} {'≤' if cup.conditie_dimensiuni else '>'} 3  →  "
@@ -141,7 +144,7 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
         stil() + titlu + banner + general
         + "<h3>Încovoiere (pașii 1–7)</h3>" + incovoiere + completare
         + "<h3>Forță tăietoare la capete (pașii 8–10)</h3>" + capete
-        + "<h3>Etrieri (pașii 11–13)</h3>" + etrieri
+        + "<h3>Etrieri (pașii 11–13)</h3>" + zone + etrieri
         + "<h3>Grindă de cuplare (pasul 14)</h3>" + cuplare
         + (f"<h3>Mesaje</h3><ul>{lista}</ul>" if mesaje else "")
     )

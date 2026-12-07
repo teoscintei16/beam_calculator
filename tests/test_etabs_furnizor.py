@@ -155,6 +155,21 @@ def test_camp_pastreaza_randurile_etabs_pe_element():
     assert [r.tip_pas for r in d.camp.randuri_seism] == ["Max", "Min"]
 
 
+def test_maximul_din_camp_poate_fi_departe_de_mijloc():
+    sap, d = citeste(enve={0.0: (90, -110), 1.0: (230, -20), 2.475: (100, -15), 4.95: (80, -110)},
+                     gs={0.0: -45, 1.0: -16, 2.475: 5, 4.95: 25})
+    assert (d.camp.statie, d.camp.M_max) == (1, 230)
+    assert [a[1] for a in sap.apeluri_frameforce] == [("ENVE",), ("GS",)]
+    with pytest.raises(EtabsError, match="singură combinație"):
+        citeste_grinda(sap, "B12", "Story3", SetariEtabs("ENVE; ULS", "GS"))
+    assert len(sap.apeluri_frameforce) == 2
+
+
+def test_fara_statii_interioare_importul_cere_completarea_modelului():
+    with pytest.raises(EtabsError, match="nu are stații interioare"):
+        citeste(enve={0.0: (90, -110), 4.95: (80, -110)}, gs={0.0: -45, 4.95: 25})
+
+
 def test_lista_de_combinatii_si_combinatiile_seismice():
     from beam_calculator.etabs import citire
 

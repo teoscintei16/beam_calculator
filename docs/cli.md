@@ -40,17 +40,18 @@ Cheile pentru `grinda seteaza`:
 | deschidere | `b`, `h` [mm], `L` [m], `dc` (`DCL` / `DCM` / `DCH`), `eticheta` | `b=300 h=550 dc=DCM` |
 | deschidere – eforturi | `I.` / `camp.` / `J.` + `M_max`, `M_min`, `V_G` [kNm, kN] | `I.M_min=-210 camp.M_max=95` |
 | deschidere – armare | `jos`, `st`, `dr`, în textul obișnuit (rânduri cu „/”, grupe mixte cu „+”) | `"st=3Ø20 / 2Ø16"`, `"jos=2Ø22 + 2Ø16"`, `jos=4x20` |
-| deschidere – etrieri | `etrieri` = Ø/pas/ramuri, mai multe seturi cu „;” | `"etrieri=10/100/2; 8/150/2"` |
+| deschidere – etrieri | `etrieri` = Ø/pas_reazem/2/pas_câmp [mm]. Pasul în câmp poate fi omis. | `"etrieri=10/100/2/150; 8/100/2/150"` |
 | deschidere – bare înclinate | `inclinate` = n/Ø pe direcție (`-` = fără) | `inclinate=2/20` |
 | deschidere – lumina | `L0` [m] pentru pasul 8 (`auto` = L − zonele rigide la ETABS, altfel L) | `L0=4.95`, `L0=auto` |
 
 ## Calcul, propunere, raport
 
 ```
-python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--etaj E3 E11] [--salveaza]
+python -m beam_calculator calcul  P.grinzi [G1 G2 …] [--etaj E3 E11] [--salveaza | --fara-redistribuiri]
 python -m beam_calculator propune P.grinzi G1 [--reguli r.json] [--alternative] [--aplica [K]] [-o alt.grinzi]
-python -m beam_calculator armeaza P.grinzi [G1 …] [--etaj E3 E11] [--de-la-zero] [--fara camp plan verticala]
-                                  [--fara-redistribuiri] [--jurnal] [--progres] [-o alt.grinzi]
+python -m beam_calculator armeaza P.grinzi [G1 …] [--etaj E3 E11] [--de-la-zero]
+                                  [--cu-redistribuiri [--fara camp plan verticala] | --fara-redistribuiri]
+                                  [--jurnal] [--progres] [-o alt.grinzi]
 python -m beam_calculator raport  P.grinzi [G1 …] [--etaj E3] -o raport.pdf|raport.html [--titlu "…"] [--fara-schite]
 python -m beam_calculator schita  P.grinzi [G1 …] [--etaj E3 E11] -o schite [--format png|svg|pdf]
                                   [--vederi auto grinda verticala plan deschideri] [--tema deschisa|inchisa]
@@ -66,11 +67,14 @@ python -m beam_calculator plan     P.grinzi B37@E3 [--limita 0.05] [--permite] [
 python -m beam_calculator rezolva  P.grinzi B37@E3 [--fara camp plan verticala] [-o alt.grinzi]
 ```
 
-- `armeaza` – ca butonul **Propune și calculează tot**: propunerea pe grinzile alese (implicit toate; `--etaj`
-  filtrează), calculul proiectului, apoi – pe cele insuficiente – redistribuirile automate în ordine (`rezolva`; doar
-  dacă ajung), calculul final al tuturor grinzilor; salvează. Întâi toate propunerile, apoi redistribuirile: donorii
-  au deja armarea propusă. `--de-la-zero` șterge întâi redistribuirile grinzilor alese (δ, săgețile reazem → reazem,
-  transferurile din seism în care sunt implicate). Cod 0 = toate verificate, 2 = au rămas grinzi cu probleme.
+- `armeaza` propune și verifică armarea pe eforturile brute, inclusiv pe fețele unui reazem comun. Raportul JSON
+  include verificările pe deschidere. Cu `--cu-redistribuiri` motorul încearcă redistribuirile automate pe grinzile
+  insuficiente. `--fara camp`, `--fara plan` și `--fara verticala` exclud pași din modul automat.
+  Dacă selecția are transferuri salvate, `--de-la-zero -o alt.grinzi` creează un proiect de verificare curat și
+  elimină și înregistrările pereche din copia proiectului. Codul 0 indică toate grinzile verificate, 2 indică
+  verificări neîndeplinite. `--progres` scrie pe stderr, inclusiv cu `--json`.
+- `calcul --fara-redistribuiri` verifică armarea existentă pe eforturile brute în memorie. Poate fi folosit
+  după `armeaza` pentru a reproduce modul de verificare fără redistribuiri.
 - `schita` – schița armării exact ca în tabul „Schiță interactivă”: armătura, M_Rd / M_Ed, etrierii, redistribuirea
   pe reazemul comun, δ reazem → câmp, „seism × k”, săgețile reazem → reazem cu ΔM; cu `--vederi auto` (implicit), și
   vederile „Pe verticală” / „În plan” cu transferurile din seism, unde grinda le are; `deschideri` – câte o schiță
@@ -113,7 +117,9 @@ python -m beam_calculator rezolva  P.grinzi B37@E3 [--fara camp plan verticala] 
   interfață sau cu `reguli seteaza --proiect`) > cele implicite. Regulile „implicite” ale interfeței (QSettings) nu
   se folosesc în CLI: exportă-le din interfață într-un fișier, dacă e nevoie. `--aplica` scrie soluția recomandată
   (`--aplica 2` = alternativa 2) în deschideri, cu etrierii propuși, recalculează grinda și salvează proiectul
-  (sau în `-o`).
+  (sau în `-o`). `reazeme_rand1_comun` din soluția JSON enumeră reazemele care au rândul 1 comun și călăreții locali.
+  Valoarea `1` indică reazemul dintre deschiderile 1 și 2. Pentru a dezactiva opțiunea implicită, folosește
+  `reguli seteaza --proiect P.grinzi calareti_locali=false`.
 - `proiect antet` arată sau setează datele lucrării din antetul și cartușul raportului (lucrare, amplasament,
   beneficiar, proiectant, nr_proiect, faza, sef_proiect, proiectat, verificat, data; `cheie=` șterge).
 - `raport` recalculează grinzile alese și scrie raportul de calcul (pașii 1–14, formulele, schițele armării; la
@@ -154,22 +160,30 @@ python -m beam_calculator etabs reciteste P.grinzi [G1 …]
 - `importa`: adaugă în proiect grinda formată din etichetele date (în orice ordine; **`--fortat`** o compune și când
   barele nu sunt continue, cu avertizările „Grindă compusă forțat”) sau toate lanțurile etajului (`--toate`; cele
   deja în proiect se sar). Grinzile se calculează cu armarea implicită; `--regula` salvează alegerea ca regulă de lanț.
-- `reciteste`: geometria, DC și eforturile din ETABS pentru grinzile din proiect; armarea și etrierii rămân.
+- `reciteste` actualizează geometria, DC și eforturile din ETABS, păstrează armarea și recalculează grinzile.
+  Dacă alegi combinații noi, comanda recitește toate grinzile ETABS și elimină transferurile afectate.
 
-Combinațiile: `--seism` / `--grav`, altfel ale proiectului, altfel `ENVE` / `GS`. `--seism` poate fi și o listă de
-combinații simple separate prin „;” (ex. `--seism "1.T1_XPP; 2.T1_XPN; …"`): toate se selectează pentru ieșire și
-înfășurătoarea (max / min pe fiecare stație) se face în program – pentru modelele fără o înfășurătoare doar din
-seism. `etabs model` afișează lista combinațiilor seismice detectate (cu un caz de tip spectru de răspuns sau o
-încărcare de tip Quake), gata de copiat. Barele ignorate: `--ignorate
-"dummy*" …`, altfel ale proiectului, altfel `dummy*`; peretele traversat maxim: `--perete-max`, altfel al proiectului.
+Combinațiile se aleg explicit după `etabs model --json`, care listează tipurile, componentele și factorii
+combinațiilor. Transmite un singur nume ETABS cu `--seism` pentru M și un singur nume cu `--grav` pentru V_G,
+sau salvează selecția în proiect. Dacă ai nevoie de o anvelopă, alege combinația de tip Envelope definită în ETABS.
+Aplicația citește exclusiv cele două combinații alese, iar pentru maximul de câmp caută în stațiile interioare
+raportate de ETABS pentru M. Folosește `--ignorate "dummy*" …` pentru barele ignorate și
+`--perete-max` pentru lungimea maximă [m] parcursă peste perete cu armare continuă. Valoarea 0 dezactivează
+traversarea. Peste prag, fiecare parte se calculează separat, inclusiv într-un lanț compus cu `--fortat`.
+Cu `--doar-stalpi-pereti --perete-max 1`, continuitatea dintre deschideri este permisă la stâlpi sau la pereți
+cu traversarea strict sub 1 m. Barele excluse pot lega două grinzi reale doar peste o zonă de perete shell
+confirmată pe toată porțiunea și în limita de traversare. Ele nu devin grinzi de calcul sau reazeme.
+În lipsa opțiunilor se folosesc setările proiectului.
 
 ## Exemplu (AI / script)
 
 ```
-python -m beam_calculator proiect nou  turn.grinzi --seism "121.T1_ENVE SEISM" --grav "900.GS"
+python -m beam_calculator etabs model --json
+python -m beam_calculator proiect nou  turn.grinzi --seism "<combinație seismică>" --grav "<combinație gravitațională>" --json
 python -m beam_calculator etabs lanturi P --json
 python -m beam_calculator etabs importa turn.grinzi P B28 B48 --json
 python -m beam_calculator grinda seteaza turn.grinzi "B28 + B48" beton=C30/37 "etrieri=10/100/2"
-python -m beam_calculator propune turn.grinzi "B28 + B48" --aplica --json
-python -m beam_calculator raport  turn.grinzi -o raport.pdf
+python -m beam_calculator armeaza turn.grinzi "B28 + B48" -o turn_armat.grinzi --json
+python -m beam_calculator calcul turn_armat.grinzi "B28 + B48" --fara-redistribuiri --json
+python -m beam_calculator raport turn_armat.grinzi -o raport.pdf
 ```

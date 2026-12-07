@@ -227,13 +227,16 @@ def verifica(sc: Scenariu, cu_raport: bool = True) -> list[str]:
         zf = p.model.zona_fetei
         for i, (a, b) in enumerate(zip(p.solutie.armare, p.solutie.armare[1:])):
             comun = zf[(i, "dr")] == zf[(i + 1, "st")]
+            rand1 = i + 1 in p.model.reazeme_rand1
             if comun and a["dr"] != b["st"]:
                 probleme.append("reazem comun cu armări diferite")
+            if rand1 and (a["dr"][0] != b["st"][0] or not g.deschideri[i + 1].rand1_comun_cu_precedenta):
+                probleme.append("rândul continuu diferă între fețele reazemului")
             vrea_comun = (g.armare_continua and r.reazem_comun != "nu" or r.reazem_comun == "da") and not (
                 r.reazem_separat_la_latimi_diferite
                 and abs(g.deschideri[i].intrari["b"] - g.deschideri[i + 1].intrari["b"]) > r.toleranta_latime)
-            if comun != vrea_comun:
-                probleme.append(f"reazemul {i + 1}: comun = {comun}, așteptat {vrea_comun}")
+            if (comun or rand1) != vrea_comun or rand1 != (vrea_comun and r.calareti_locali):
+                probleme.append(f"reazemul {i + 1}: continuitatea diferă de regulile proiectului")
         pr = Proiect(grinzi=[g])
         try:
             if json.dumps(Proiect.din_dict(json.loads(json.dumps(pr.ca_dict()))).ca_dict()) != json.dumps(pr.ca_dict()):

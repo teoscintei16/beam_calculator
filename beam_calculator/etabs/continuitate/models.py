@@ -90,6 +90,7 @@ class Tolerances:
     wall_length_tol: float = 0.05  # [m] toleranta la compararea lungimii (centura vs shell)
     wall_parallel_sin: float = 0.2 # |sin| max intre grinda si plan pentru a o considera in plan
     wall_member_frac: float = 0.5  # membru "pe perete" daca suprapunerea cu un perete lung >= acest procent
+    columns_and_short_walls_only: bool = False  # separă armarea la reazeme pe grinzi sau la pereți >= prag
     eps: float = 1e-6
 
 

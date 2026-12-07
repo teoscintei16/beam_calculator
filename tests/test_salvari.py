@@ -121,6 +121,24 @@ def test_importul_de_grinzi_si_dublurile():
     assert dest.grinzi[0].deschideri[0].intrari["b"] == 350.0
 
 
+def test_importul_transferului_include_partenerul_si_schimba_id_ul_grupului():
+    from beam_calculator import redistribuire_verticala as rv
+
+    p = _proiect("B1@E1", "B1@E2")
+    a, b = p.grinzi
+    grup = f"man-{a.id}:0:J"
+    for g, rol, dk in ((a, "cedeaza", -0.02), (b, "preia", 0.02)):
+        g.deschideri[0].intrari["redistribuire_verticala"] = [
+            {"grup": grup, "sens": "J", "dk": dk, "rol": rol}
+        ]
+    q = Proiect()
+    copii, sarite, _ = importa_grinzi(q, p, [a.id])
+    assert len(copii) == 2 and not sarite
+    assert {r["grup"] for g in copii for r in rv.inregistrari(g.deschideri[0].intrari)} == {
+        f"man-{copii[0].id}:0:J"
+    }
+
+
 def test_importul_unei_grinzi_etabs_dubla_rupe_legatura_cu_lantul():
     dest, sursa = _proiect("B1@E1"), _proiect("B1@E1", model="ALT.EDB")
     for p in (dest, sursa):

@@ -102,7 +102,8 @@ def _date_intrare(r: RezultatGrinda) -> str:
     for k in SECTIUNI:
         h.append(f"<tr><td class='t'>{NUME[k]}</td><td class='t'><b>{_e(arm.text(d.armare(k).configuratie()))}</b></td></tr>")
     h.append("</table>")
-    etr = ", ".join(f"Ø{s.diametru:g}/{s.pas:g} ({s.ramuri} ramuri)" for s in d.etrieri)
+    etr = ", ".join(f"Ø{s.diametru:g}, {s.pas:g} mm la reazem, {s.pas_camp or s.pas:g} mm în câmp"
+                    f" ({s.ramuri} ramuri)" for s in d.etrieri)
     h.append(f"<p>Etrieri: <b>{_e(etr)}</b> &nbsp;·&nbsp; c<sub>inf</sub> = {d.c_inf:g} mm, c<sub>sup</sub> = "
              f"{d.c_sup:g} mm, e = {r.e:g} mm{' (implicit)' if d.e is None else ''}</p>")
     return "".join(h)
@@ -121,11 +122,11 @@ def _pas_1(r: RezultatGrinda) -> str:
     s = r.sectiuni
     return "".join([
         "<h3>Pasul 1 – Momente de calcul</h3>",
-        eq(r"M_{Ed,jos} = \max\left(\left|M_{max,0}\right|,\ \left|M_{max,L}\right|,\ \left|M_{max,\mathrm{câmp}}\right|\right)",
-           rf"\max\left(\left|{num(ef.M_max_0)}\right|,\ \left|{num(ef.M_max_L)}\right|,\ \left|{num(ef.M_max_camp)}\right|\right)",
+        eq(r"M_{Ed,jos} = \max\left(0,\ M_{max,0},\ M_{max,L},\ M_{max,\mathrm{câmp}}\right)",
+           rf"\max\left(0,\ {num(ef.M_max_0)},\ {num(ef.M_max_L)},\ {num(ef.M_max_camp)}\right)",
            num(s["jos"].M_Ed), u="kNm"),
-        eq(r"M_{Ed,st} = \left|M_{min,0}\right|", rf"\left|{num(ef.M_min_0)}\right|", num(s["st"].M_Ed), u="kNm"),
-        eq(r"M_{Ed,dr} = \left|M_{min,L}\right|", rf"\left|{num(ef.M_min_L)}\right|", num(s["dr"].M_Ed), u="kNm"),
+        eq(r"M_{Ed,st} = \max(0, -M_{min,0})", rf"\max(0, -({num(ef.M_min_0)}))", num(s["st"].M_Ed), u="kNm"),
+        eq(r"M_{Ed,dr} = \max(0, -M_{min,L})", rf"\max(0, -({num(ef.M_min_L)}))", num(s["dr"].M_Ed), u="kNm"),
         _nota_verticala(r),
         _nota_camp(r),
     ])
@@ -309,33 +310,33 @@ def _pas_8_14(r: RezultatGrinda) -> str:
     h.append("<h3>Pasul 11 – Forța tăietoare pentru etrieri</h3>")
     h.append(eq(r"V_{max} = \max\left(\left|V_{A,1}\right|,\ \left|V_{B,1}\right|,\ \left|V_{A,2}\right|,\ \left|V_{B,2}\right|\right)",
                 num(f.V_max), u="kN"))
-    if f.inclinate_necesare:
-        h.append(eq(r"V_{etr} = \frac{V_{max}}{2}", rf"\frac{{{num(f.V_max)}}}{{2}}", num(f.V_etr), u="kN",
-                    nota="jumătate preiau armăturile înclinate"))
-    else:
-        h.append(eq(r"V_{etr} = V_{max}", num(f.V_etr), u="kN"))
+    h.append('<div class="nota">La capătul unde calculul cere armături înclinate, etrierii preiau jumătate din '
+             'forța acelui capăt. În celelalte zone preiau efortul integral de calcul.</div>')
     h.append("<h3>Pasul 12 – Verificarea etrierilor</h3>")
     termeni = " + ".join(rf"\frac{{{e.ramuri} \cdot \pi \cdot {e.diametru:g}^2/4}}{{{e.pas:g}}}" for e in d.etrieri)
     h.append(eq(r"V_{Rd,s} = \sum_j \frac{n_{r,j}\,\pi\,\O_{w,j}^2/4}{s_j} \cdot 0.9\,d_{min}\,f_{yd} \cdot 10^{-3}",
-                rf"\left({termeni}\right) \cdot 0.9 \cdot {num(f.d_min, 1)} \cdot {fyd:g} \cdot 10^{{-3}}", num(f.V_Rd_s),
-                u="kN"))
-    h.append(rel(rf"V_{{Rd,s}} = {num(f.V_Rd_s)}", r"\geq" if f.ok_etrieri else "<",
-                 rf"V_{{etr}} = {num(f.V_etr)}\ \mathrm{{kN}}", f.ok_etrieri))
+                rf"\left({termeni}\right) \cdot 0.9 \cdot {num(f.d_min, 1)} \cdot {fyd:g} \cdot 10^{{-3}}",
+                num(f.etrieri_zone["st"]["V_Rd_s"]), u="kN", nota="cu pașii de la reazem"))
+    for k, v in f.etrieri_zone.items():
+        ok = v["V_Rd_s"] + 1e-9 >= v["V_etr"]
+        h.append(rel(rf"V_{{Rd,s}} = {num(v['V_Rd_s'])}", r"\geq" if ok else "<",
+                     rf"V_{{etr}} = {num(v['V_etr'])}\ \mathrm{{kN}}", ok,
+                     nota={"st": "reazem stânga", "dr": "reazem dreapta", "camp": "câmp"}[k]))
     h.append(eq(r"\left(\frac{A_{sw}}{s}\right)_{nec} = \frac{V_{etr} \cdot 10^5}{0.9\,d_{min}\,f_{yd}}",
                 rf"\frac{{{num(f.V_etr)} \cdot 10^5}}{{0.9 \cdot {num(f.d_min, 1)} \cdot {fyd:g}}}", num(f.Asw_s_nec, 1),
                 u="mm^2/100\\ mm", nota="orientativ, pentru toate ramurile"))
     h.append("<h3>Pasul 13 – Armături înclinate</h3>")
     if f.Asi_nec is not None:
-        h.append(eq(r"A_{si,nec} = \frac{V_{max}/2 \cdot 10^3}{2\,f_{yd}\,\sin 45^\circ}",
-                    rf"\frac{{{num(f.V_max)}/2 \cdot 10^3}}{{2 \cdot {fyd:g} \cdot {num(math.sin(math.radians(45)), 4)}}}",
+        V_diag = max(f.etrieri_zone[k]["V_etr"] for k, incl in (("st", f.inclinate_A), ("dr", f.inclinate_B)) if incl)
+        h.append(eq(r"A_{si,nec} = \frac{V_{diag} \cdot 10^3}{2\,f_{yd}\,\sin 45^\circ}",
+                    rf"\frac{{{num(V_diag)} \cdot 10^3}}{{2 \cdot {fyd:g} \cdot {num(math.sin(math.radians(45)), 4)}}}",
                     num(f.Asi_nec, 1), u="mm^2", nota="pe fiecare direcție"))
         if f.inclinate:
             h.append(rel(rf"A_{{si}} = {f.inclinate[0]} \cdot \pi \cdot {f.inclinate[1]:g}^2/4 = {num(f.Asi_eff, 1)}",
                          r"\geq" if f.ok_inclinate else "<", rf"A_{{si,nec}} = {num(f.Asi_nec, 1)}\ \mathrm{{mm^2}}",
                          f.ok_inclinate, nota=f"{f.inclinate[0]}Ø{f.inclinate[1]:g} pe fiecare direcție (±45°)"))
         else:
-            h.append('<div class="nota"><span class="nu">✘ Barele înclinate lipsesc</span> – etrierii sunt verificați '
-                     'doar pentru V<sub>max</sub>/2.</div>')
+            h.append('<div class="nota"><span class="nu">✘ Barele înclinate lipsesc la capătul care le cere.</span></div>')
     else:
         h.append('<div class="nota">Nu sunt necesare (pasul 10).</div>')
     c = r.cuplare
@@ -443,7 +444,8 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
 
     def ok_final(i: int, r: RezultatGrinda) -> bool:
         return (all((s.ok_moment or (i, k) in acoperit) and s.ok_rho_min for k, s in r.sectiuni.items())
-                and r.ok_completare and r.forte_taietoare.ok_etrieri and r.forte_taietoare.ok_inclinate)
+                and r.ok_completare and r.forte_taietoare.ok_etrieri and r.forte_taietoare.ok_inclinate
+                and all(v["ok"] for v in r.ductilitate))
 
     def celula(i: int, k: str, r: RezultatGrinda) -> str:
         v = fmt_raport(r.sectiuni[k].raport_M)

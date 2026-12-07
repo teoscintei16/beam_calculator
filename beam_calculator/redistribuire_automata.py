@@ -51,11 +51,37 @@ def _restaureaza(pr: Proiect, inst: dict) -> None:
             d.intrari, d.rezultat = intr, rez
 
 
-def _recalculeaza(grinzi, pr: Proiect) -> None:
+def anuleaza_pentru(pr: Proiect, grinzi: list[GrindaProiect]) -> list[GrindaProiect]:
+    """Șterge redistribuirile grinzilor alese și transferurile pereche din restul proiectului."""
+    ids = {g.id for g in grinzi}
+    grupuri = {r.get("grup") for g in grinzi for d in g.deschideri for r in rv.inregistrari(d.intrari)}
+    atinse = []
+    for g in pr.grinzi:
+        schimbata = False
+        for d in g.deschideri:
+            x = d.intrari
+            transferuri = rv.inregistrari(x)
+            ramase = [r for r in transferuri if r.get("grup") not in grupuri]
+            transfer_anulat = len(ramase) != len(transferuri)
+            redistribuire_locala = g.id in ids and (x.get("redistribuire_camp") or x.get("redistribuire_reazeme"))
+            if transfer_anulat:
+                x["redistribuire_verticala"] = ramase or None
+            if redistribuire_locala:
+                x["redistribuire_camp"] = None
+                x["redistribuire_reazeme"] = None
+            if transfer_anulat or redistribuire_locala:
+                d.rezultat = None
+                schimbata = True
+        if schimbata:
+            atinse.append(g)
+    return atinse
+
+
+def _recalculeaza(grinzi, pr: Proiect, fara_reazem_comun=()) -> None:
     from .cli import _prag, calculeaza_grinda
     prag, activ = _prag(pr)
     for x in grinzi:
-        calculeaza_grinda(x, prag, activ)
+        calculeaza_grinda(x, prag, activ and x.id not in fara_reazem_comun)
 
 
 def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:
@@ -70,7 +96,7 @@ def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:
 
     def incearca(eticheta: str) -> bool:
         p = propune(g, r_camp)
-        if p.ok:
+        if p.ok and p.solutie.ok_etrieri and all(v["ok"] for v in p.verificare):
             aplica(g, p.solutie)
             atinse[g.id] = g
             rez.pasi.append(f"{eticheta}: armarea se găsește – " + "; ".join(p.solutie.text(p.model)))
@@ -145,13 +171,13 @@ class StareGrinda:
     def text(self) -> str:
         if self.stare == "redistribuiri" and self.rezolvare is not None:
             return "armată cu redistribuiri (" + ", ".join(NUME[p] for p in self.rezolvare.folosite) + ")"
-        return {"propunere": "armată din propunere", "insuficienta": "insuficientă, nici cu redistribuirile",
+        return {"propunere": "armată din propunere", "insuficienta": "armare insuficientă",
                 "date": "date incomplete", "eroare": "eroare", "oprit": "neprelucrată (oprit)"}[self.stare] + (
             f": {self.mesaj}" if self.mesaj else "")
 
 
 def armeaza_tot(pr: Proiect, grinzi: list[GrindaProiect] | None = None, reguli=None, pasi=PASI,
-                progres=None) -> list[StareGrinda]:
+                progres=None, *, fara_reazem_comun=()) -> list[StareGrinda]:
     """Propunerea de armare pentru grinzile date (implicit toate), apoi calculul proiectului, apoi – pentru cele
     insuficiente – redistribuirile în ordine (`rezolva`, cu pașii `pasi`; fără pași = doar propunerea), apoi calculul
     final al tuturor grinzilor. Ordinea (întâi toate propunerile) face ca donorii redistribuirilor să aibă deja armarea
@@ -172,12 +198,12 @@ def armeaza_tot(pr: Proiect, grinzi: list[GrindaProiect] | None = None, reguli=N
         except Exception as e:  # noqa: BLE001 – o grindă cu date greșite nu oprește restul
             stari[g.id] = StareGrinda(g, "eroare", str(e))
             continue
-        if p.ok:
+        if p.ok and p.solutie.ok_etrieri and all(v["ok"] for v in p.verificare):
             aplica(g, p.solutie)
             stari[g.id] = StareGrinda(g, "propunere")
         else:
             stari[g.id] = StareGrinda(g, "date" if p.status == "date" else "insuficienta", "; ".join(p.mesaje[:1]))
-    _recalculeaza(pr.grinzi, pr)
+    _recalculeaza(pr.grinzi, pr, fara_reazem_comun)
     for k, g in enumerate(grinzi):
         st = stari[g.id]
         if st.stare != "insuficienta" or not pasi:
@@ -193,7 +219,7 @@ def armeaza_tot(pr: Proiect, grinzi: list[GrindaProiect] | None = None, reguli=N
         st.rezolvare = rez
         if rez.ok:
             st.stare, st.mesaj = "redistribuiri", ""
-    _recalculeaza(pr.grinzi, pr)
+    _recalculeaza(pr.grinzi, pr, fara_reazem_comun)
     if progres is not None:
         progres(2 * n, 2 * n, "gata")
     return [stari[g.id] for g in grinzi]

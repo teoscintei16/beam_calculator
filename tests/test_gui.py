@@ -70,7 +70,7 @@ def completeaza_E8(tab, i: int = 0) -> None:
         f.seteaza_armare(k, v)
     f.adauga_etrier(8, 150, 2)  # E8: Ø8/100 + Ø8/150, câte 2 ramuri
     f.L0.setValue(4.95)  # exemplul E8 (din Excel) folosește L ax la ax și la forța tăietoare
-    _, d, s, n = f.etrieri[0]
+    _, d, s, n, _ = f.etrieri[0]
     w.seteaza_combo(d, 8)
     s.setValue(100)
     n.setValue(2)
@@ -124,6 +124,8 @@ def deschide_E8(f, model: Model | None = None):
     if model is not None:
         model.nume = sap.m.nume
         sap = SapSimulat(model)
+    f.proiect.combinatie_seismica = "ENVE"
+    f.proiect.combinatie_gravitationala = "GS"
     f.conecteaza(sap)
     assert "Geometria nu a putut fi citită" in f.lant.lbl_info.text()  # fără fereastră de dialog
     f.model_lanturi = ml
@@ -183,6 +185,46 @@ def test_recitirea_pastreaza_armarea(fereastra):
     assert w.din_etabs(tab.deschideri[0].formular.L)
 
 
+def test_schimbarea_combinatiei_reciteste_si_recalculeaza(fereastra, monkeypatch):
+    from copy import deepcopy
+    from beam_calculator.etabs import lanturi
+
+    f = fereastra
+    tab = deschide_E8(f)
+    completeaza_E8(tab)
+    tab.calculeaza_deschiderea(0)
+    g2 = deepcopy(tab.g)
+    g2.id, g2.titlu = "g2", "G2"
+    f.proiect.grinzi.append(g2)
+    initial = [g.deschideri[0].intrari["eforturi"]["I"]["V_G"] for g in f.proiect.grinzi]
+    mesaje = []
+    monkeypatch.setattr("beam_calculator.gui.fereastra.QMessageBox.warning", lambda *args: mesaje.append(args[-1]))
+
+    def reciteste(sap, ml, g, setari):
+        assert setari.combinatie_gravitationala == "ULS"
+        g.deschideri[0].intrari["eforturi"]["I"]["V_G"] = 112
+
+    def esueaza(sap, ml, g, setari):
+        reciteste(sap, ml, g, setari)
+        if g.id == "g2":
+            raise RuntimeError("Probă de citire eșuată")
+
+    monkeypatch.setattr(lanturi, "reciteste_grinda", esueaza)
+    f.cb_grav.setCurrentText("ULS")
+    f.cb_grav.activated.emit(f.cb_grav.currentIndex())
+    assert f.cb_grav.currentText() == f.proiect.combinatie_gravitationala == "GS"
+    assert [g.deschideri[0].intrari["eforturi"]["I"]["V_G"] for g in f.proiect.grinzi] == initial
+    assert mesaje
+
+    monkeypatch.setattr(lanturi, "reciteste_grinda", reciteste)
+    f.cb_grav.setCurrentText("ULS")
+    f.cb_grav.activated.emit(f.cb_grav.currentIndex())
+    assert f.modificat and f.proiect.combinatie_gravitationala == "ULS"
+    assert tab.g.deschideri[0].intrari["armare"]["st"] == ARMARE_E8["st"]
+    assert all(g.deschideri[0].intrari["eforturi"]["I"]["V_G"] == 112 and g.deschideri[0].rezultat
+               for g in f.proiect.grinzi)
+
+
 def test_dc_lipsa_in_etabs_devine_dch_si_alegerea_goala_da_eroare(fereastra):
     tab = deschide_E8(fereastra, Model(framing_type=0))
     f = tab.deschideri[0].formular
@@ -235,6 +277,27 @@ def test_armatura_comuna_pe_reazemele_interioare(fereastra):
     tab.materiale.chk_continua.setChecked(False)
     tab.deschideri[2].formular.armare["st"][0].setValue(7)
     assert tab.deschideri[1].formular.armare_lista("dr")[0] == 6
+
+
+def test_calaretii_ramân_locali_la_editare_si_in_schita(fereastra):
+    from beam_calculator.gui.armare_schita import scena_ansamblu
+    from beam_calculator.proiect import configuratie
+
+    tab = fereastra.adauga_grinda_manuala("G", "P", 2, 5.0)
+    tab.g.deschideri[1].rand1_comun_cu_precedenta = True
+    prima = tab.deschideri[0].formular
+    a_doua = tab.deschideri[1].formular
+    prima.seteaza_configuratie("dr", (((4, 20.0),),))
+    a_doua.seteaza_configuratie("st", (((4, 18.0),), ((3, 16.0),)))
+    tab._sincronizeaza_armare(1, "st")
+    assert prima.configuratie("dr") == (((4, 18.0),),)
+    g = tab.sincronizeaza()
+    scena = scena_ansamblu(g, tema().c)
+    etichete = [item.text() for item in scena.items() if hasattr(item, "text")]
+    assert "4Ø18 continuu" in etichete and "D2 +3Ø16 călăreți" in etichete
+    tab.interactiv_grinda.seteaza_armare(1, "st", (((4, 20.0),), ((2, 18.0),)))
+    assert configuratie(g.deschideri[0].intrari, "dr") == (((4, 20.0),),)
+    assert configuratie(g.deschideri[1].intrari, "st") == (((4, 20.0),), ((2, 18.0),))
 
 
 def test_proiectul_salvat_se_redeschide_cu_rezultatele(fereastra, tmp_path):
@@ -305,6 +368,8 @@ def test_tema_si_barele_ignorate_se_pastreaza(app, tmp_path):
 def test_creeaza_pachetele_de_calcul_include_grinzile_simple(fereastra):
     f = fereastra
     ml, lant, sap = _grinda_E8(inversata=False)
+    f.proiect.combinatie_seismica = "ENVE"
+    f.proiect.combinatie_gravitationala = "GS"
     f.conecteaza(sap)
     f.model_lanturi = ml
     f.lant.seteaza_model(ml, lant.story)

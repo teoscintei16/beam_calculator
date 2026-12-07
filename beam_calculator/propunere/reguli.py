@@ -8,6 +8,7 @@ Unde documentele se contrazic, valoarea implicită aleasă e notată în `ajutor
 from __future__ import annotations
 
 import json
+import math
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -164,8 +165,9 @@ class Reguli:
     # --- rezistență
     raport_minim: float = _p(1.0, "MRd / MEd minim", "Rezistență", "Regulă hard: MRd ≥ MEd.", min=0.5, max=2, pas=0.01)
     raport_maxim: float = _p(1.5, "MRd / MEd maxim (0 = fără limită)", "Rezistență",
-                             "Regulă hard: MRd / MEd ≤ 1.5. Nu se aplică zonelor guvernate de armarea minimă sau de "
-                             "regula de 50 % (vezi toleranța constructivă).", min=0, max=5, pas=0.05)
+                             "Limită de optimizare. Zonele guvernate de armarea minimă sau de regula de 50 % folosesc "
+                             "toleranța constructivă. Reazemele cu călăreți locali pot depăși limita pentru a păstra "
+                             "rândul 1 comun.", min=0, max=5, pas=0.05)
     toleranta_constructiva: float = _p(0.35, "Toleranța constructivă (peste aria minimă)", "Rezistență",
                                        "Armare constructivă: o zonă unde nicio armare nu poate respecta raportul maxim "
                                        "(moment mic: decide armarea minimă 3Φ14, ρmin sau regula de 50 %) nu mai ține cont "
@@ -192,7 +194,15 @@ class Reguli:
 
     # --- grinzi continue
     reazem_comun: str = _p("grinda", "Armare comună pe reazemele interioare", "Grinzi continue",
-                           "„grinda”: după bifa din tabul grinzii; „da” / „nu”: impus.", variante=["grinda", "da", "nu"])
+                           "„grinda” urmează bifa din tabul grinzii. „da” impune continuitatea unde geometria o permite. "
+                           "„nu” dimensionează fețele separat.", variante=["grinda", "da", "nu"])
+    calareti_locali: bool = _p(True, "Rândul 1 continuu, călăreți locali", "Grinzi continue",
+                                "Pe un reazem comun, păstrează rândul 1 identic și dimensionează barele suplimentare "
+                                "pe fiecare față. Debifat: aceeași armare completă pe ambele fețe.")
+    calareti_salt_maxim_mm: float = _p(4.0, "Salt maxim de diametru pentru călăreți [mm]", "Grinzi continue",
+                                      "Cu călăreții locali activi, fiecare diametru suplimentar trebuie să fie cel mult atât "
+                                      "de diferit de un diametru din rândul continuu. 0 cere același diametru.",
+                                      min=0, max=14)
     reazem_separat_la_latimi_diferite: bool = _p(True, "Reazem separat unde lățimea se schimbă", "Grinzi continue",
                                                  "Unde două deschideri vecine au lățimi diferite, armătura de pe reazem "
                                                  "nu se continuă: fiecare parte primește armarea ei (nu se mai "
@@ -341,17 +351,20 @@ class Reguli:
                                "mic ajută etrierii. Dacă soluția recomandată nu are etrieri posibili, se alege prima "
                                "alternativă care are.")
     etrieri_diametre: list = _p([8.0, 10.0, 12.0], "Diametrele etrierilor [mm]", "Etrieri",
-                                "Implicit fără Φ14: mai bine mai multe ramuri de Φ12.", tip="lista_numere")
-    etrieri_ramuri: list = _p([2, 3, 4], "Numărul de ramuri admis", "Etrieri", tip="lista_numere")
-    etrieri_ordine: str = _p("ramuri", "Ordinea încercărilor", "Etrieri",
-                             "„ramuri”: întâi 2 ramuri cu Φ8, Φ10, Φ12, apoi 3 ramuri etc. (mai multe ramuri abia când "
-                             "Φ12 nu ajunge); „diametru”: întâi Φ8 cu 2, 3, 4 ramuri, apoi Φ10 …",
-                             variante=["ramuri", "diametru"])
-    etrieri_pas_treapta: float = _p(25.0, "Pasul se rotunjește în jos la [mm]", "Etrieri", min=5, max=100)
-    etrieri_pas_minim_preferat: float = _p(100.0, "Pasul minim preferat [mm]", "Etrieri",
-                                           "Sub el se coboară doar dacă nicio pereche ramuri / Φ nu ajunge altfel.",
-                                           min=40, max=300)
-    etrieri_pas_minim: float = _p(75.0, "Pasul minim absolut [mm]", "Etrieri", min=40, max=300)
+                                "Implicit Φ8, Φ10 și Φ12.", tip="lista_numere")
+    etrieri_seturi_max: int = _p(2, "Număr maxim de seturi suprapuse", "Etrieri",
+                                 "Fiecare set are două ramuri.", min=1, max=6)
+    etrieri_ordine: str = _p("seturi", "Prioritate la alegerea etrierilor", "Etrieri",
+                             "„seturi”: mai puține seturi întâi. „diametru”: diametrul maxim mai mic întâi.",
+                             variante=["seturi", "diametru"])
+    etrieri_pasuri_reazem: list = _p([100.0, 150.0, 200.0], "Opțiuni de pas la reazem [mm]", "Etrieri",
+                                     "Fiecare opțiune corespunde poziției din lista pentru câmp.", tip="lista_ordonata")
+    etrieri_pasuri_camp: list = _p([150.0, 200.0, 200.0], "Opțiuni de pas în câmp [mm]", "Etrieri",
+                                   "Pasul propus în câmp se verifică separat.", tip="lista_ordonata")
+    etrieri_permite_rezerva: bool = _p(True, "Permite pași de rezervă", "Etrieri",
+                                        "Dacă nicio pereche preferată nu trece, încearcă pași egali și mai deși.")
+    etrieri_pas_treapta: float = _p(25.0, "Treapta pasului de rezervă [mm]", "Etrieri", min=5, max=100)
+    etrieri_pas_minim: float = _p(75.0, "Pas minim dacă opțiunile nu ajung [mm]", "Etrieri", min=40, max=300)
     etrieri_pas_max_DCH: float = _p(150.0, "Pas maxim în zona critică, DCH [mm]", "Etrieri",
                                     "s ≤ min(h/4, această valoare, k·Φl,min). Valorile implicite (DCH: 150 mm, 7Φl; "
                                     "DCM: 200 mm, 8Φl) sunt de verificat cu P100-1, §5.3.4.1.2.", min=50, max=400)
@@ -416,6 +429,11 @@ class Reguli:
     def ca_dict(self) -> dict:
         return asdict(self)
 
+    def valideaza_pasi_etrieri(self) -> None:
+        s, c = self.etrieri_pasuri_reazem, self.etrieri_pasuri_camp
+        if not s or len(s) != len(c) or any(not 0 < a <= b < math.inf for a, b in zip(s, c)):
+            raise ValueError("Listele de pași trebuie să aibă același număr de valori pozitive, cu pasul în câmp ≥ reazem.")
+
     @classmethod
     def din_dict(cls, d: dict | None) -> "Reguli":  # noqa: C901
         """Valorile cunoscute peste cele implicite (un fișier mai vechi poate să nu le aibă pe toate)."""
@@ -427,7 +445,10 @@ class Reguli:
         for f in fields(cls):
             if f.name not in d:
                 continue
-            v = _verifica_tip(f, getattr(r, f.name), d[f.name])
+            brut = "seturi" if f.name == "etrieri_ordine" and d[f.name] == "ramuri" else d[f.name]
+            if f.name == "reazem_comun" and brut == "rand1":
+                brut = "da"
+            v = _verifica_tip(f, getattr(r, f.name), brut)
             if f.name == "profile":
                 nume = {x.name for x in fields(Profil)}
                 v = [Profil(**{k: w for k, w in p.items() if k in nume}) for p in v]
@@ -437,6 +458,7 @@ class Reguli:
                 v = [Criteriu(**{k: w for k, w in c.items() if k in ("cheie", "activ", "prag", "trepte")}) for c in v]
                 v = _completeaza_criterii(f.name, v)
             setattr(r, f.name, v)
+        r.valideaza_pasi_etrieri()
         return r
 
     def salveaza(self, cale: str | Path) -> None:
@@ -460,7 +482,7 @@ def _verifica_tip(f, implicit, v):
             raise ValueError(f"{f.name}: aștept true / false, nu {v!r}")
         return v
     if isinstance(implicit, (int, float)):
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
             raise ValueError(f"{f.name}: aștept un număr, nu {v!r}")
         if isinstance(implicit, int) and float(v) != int(v):
             raise ValueError(f"{f.name}: aștept un număr întreg, nu {v!r}")
@@ -476,6 +498,10 @@ def _verifica_tip(f, implicit, v):
     if isinstance(implicit, list):
         if not isinstance(v, list) or (f.name in ("profile",) or f.name.startswith("criterii_")) and                 not all(isinstance(x, dict) for x in v):
             raise ValueError(f"{f.name}: aștept o listă")
+        if m.get("tip") in ("lista_numere", "lista_ordonata") and (
+            not v or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 < x < float("inf") for x in v)
+        ):
+            raise ValueError(f"{f.name}: introdu cel puțin un număr pozitiv și finit.")
     return v
 
 

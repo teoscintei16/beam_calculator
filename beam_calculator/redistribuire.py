@@ -82,6 +82,8 @@ def reazem_comun(g: GrindaProiect, i: int) -> bool:
     """Reazemul dintre deschiderile i - 1 și i are armătura de sus comună (aceleași bare)."""
     if not (1 <= i < len(g.deschideri)) or not g.armare_continua:
         return False
+    if g.deschideri[i].separata_de_precedenta or g.deschideri[i].rand1_comun_cu_precedenta:
+        return False
     a, b = g.deschideri[i - 1].intrari, g.deschideri[i].intrari
     try:
         if abs(float(a["b"]) - float(b["b"])) > TOLERANTA_LATIME:
@@ -110,6 +112,11 @@ CHEIE_MANUAL = "redistribuire_reazeme"
 FETE = ("st", "dr")
 
 
+def acelasi_grup(g: GrindaProiect, i: int, j: int) -> bool:
+    st, dr = sorted((i, j))
+    return not any(d.separata_de_precedenta for d in g.deschideri[st + 1:dr + 1])
+
+
 def manuale(g: GrindaProiect) -> list[tuple[tuple[int, str], tuple[int, str]]]:
     """Săgețile reazem → reazem alese: [((deschiderea, fața) care cedează, (deschiderea, fața) care preia)]."""
     out = []
@@ -121,7 +128,8 @@ def manuale(g: GrindaProiect) -> list[tuple[tuple[int, str], tuple[int, str]]]:
                 k = int(k)
             except (KeyError, TypeError, ValueError):
                 continue
-            if f in FETE and fk in FETE and 0 <= k < len(g.deschideri) and (i, f) != (k, fk):
+            if (f in FETE and fk in FETE and 0 <= k < len(g.deschideri)
+                    and (i, f) != (k, fk) and acelasi_grup(g, i, k)):
                 out.append(((i, f), (k, str(fk))))
     return out
 
@@ -129,11 +137,13 @@ def manuale(g: GrindaProiect) -> list[tuple[tuple[int, str], tuple[int, str]]]:
 def fete_comune(g: GrindaProiect, a: tuple[int, str], b: tuple[int, str]) -> bool:
     """a și b sunt cele două fețe ale aceluiași reazem interior (redistribuirea lor e automată)."""
     (i, f), (k, fk) = sorted([a, b])
-    return k == i + 1 and f == "dr" and fk == "st"
+    return k == i + 1 and f == "dr" and fk == "st" and acelasi_grup(g, i, k)
 
 
 def seteaza_manual(g: GrindaProiect, cedeaza: tuple[int, str], preia: tuple[int, str]) -> None:
     """Adaugă săgeata cedeaza → preia (înlocuiește o săgeată a aceleiași fețe; o fața cedează spre un singur reazem)."""
+    if not acelasi_grup(g, cedeaza[0], preia[0]):
+        raise ValueError("Reazemele sunt în grupuri separate ale lanțului.")
     sterge_manual(g, cedeaza)
     i, f = cedeaza
     x = g.deschideri[i].intrari
@@ -200,7 +210,8 @@ def _ok_sectiune(s: dict) -> bool:
 
 def _ok_deschidere(rez: dict) -> bool:
     return (all(s.get("ok") for s in rez["sectiuni"].values()) and bool(rez.get("ok_completare", True))
-            and bool(rez.get("ok_etrieri", True)) and bool(rez.get("ok_inclinate", True)))
+            and bool(rez.get("ok_etrieri", True)) and bool(rez.get("ok_inclinate", True))
+            and bool(rez.get("ok_ductilitate", True)))
 
 
 def eticheta(g: GrindaProiect, i: int) -> str:

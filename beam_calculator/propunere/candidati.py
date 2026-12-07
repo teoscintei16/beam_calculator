@@ -76,7 +76,8 @@ def _randuri(diam: list[float], n_min: int, n_max: int | None, mix: bool, b: flo
     return out
 
 
-def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float) -> list[arm.Configuratie]:
+def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float, *,
+              calareti_locali: bool = False) -> list[arm.Configuratie]:
     """Toate configurațiile admise de profil pentru lățimea `b` (cea mai mică, la un reazem comun)."""
     diam = reguli.diametre_profil(profil)
     if not diam:
@@ -95,6 +96,8 @@ def genereaza(profil: Profil, reguli: Reguli, b: float, Ow: float) -> list[arm.C
             return False
         if reguli.rand_superior_diametru_max_rand1 and arm.diametru_max_rand(r) > arm.diametru_max_rand(r1) + 1e-9:
             return False
+        if calareti_locali:
+            return all(min(abs(d - d1) for _, d1 in r1) <= reguli.calareti_salt_maxim_mm + 1e-9 for _, d in r)
         return True
 
     out: list[arm.Configuratie] = []

@@ -16,6 +16,7 @@ from .date_intrare import (
     E_IMPLICIT,
     ClasaDuctilitate,
     DateGrinda,
+    lungime_zona_reazem,
     valideaza,
 )
 
@@ -80,6 +81,7 @@ class RezultatForteTaietoare:
     L: float = 0.0  # m, lumina folosită la pasul 8
     Asi_eff: float = 0.0  # mm² pe fiecare direcție, din barele înclinate puse
     inclinate: tuple[int, float] | None = None  # (n pe direcție, Ø)
+    etrieri_zone: dict[str, dict[str, float]] = field(default_factory=dict)
 
     @property
     def inclinate_necesare(self) -> bool:
@@ -87,7 +89,7 @@ class RezultatForteTaietoare:
 
     @property
     def ok_inclinate(self) -> bool:
-        """Barele înclinate puse acoperă A_si,nec (etrierii s-au verificat doar pentru V_max / 2)."""
+        """Barele înclinate acoperă aria necesară la capătul cel mai solicitat unde sunt cerute."""
         return self.Asi_nec is None or self.Asi_eff >= self.Asi_nec - 1e-6
 
     @property
@@ -159,9 +161,9 @@ def momente_de_calcul(date: DateGrinda) -> dict[str, float]:
     ef = date.eforturi
     return {
         # la grinzile guvernate de seism momentul pozitiv de pe reazem poate depăși câmpul
-        "jos": max(abs(ef.M_max_0), abs(ef.M_max_L), abs(ef.M_max_camp)),
-        "st": abs(ef.M_min_0),
-        "dr": abs(ef.M_min_L),
+        "jos": max(0.0, ef.M_max_0, ef.M_max_L, ef.M_max_camp),
+        "st": max(0.0, -ef.M_min_0),
+        "dr": max(0.0, -ef.M_min_L),
     }
 
 
@@ -303,18 +305,39 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
     incl_B = zeta_B < ZETA_LIMITA and max(abs(V_B1), abs(V_B2)) > V_lim_B
 
     # pasul 11
-    V_max = max(abs(V_A1), abs(V_B1), abs(V_A2), abs(V_B2))
-    V_etr = V_max / 2 if (incl_A or incl_B) else V_max
+    V_A, V_B = max(abs(V_A1), abs(V_A2)), max(abs(V_B1), abs(V_B2))
+    V_max = max(V_A, V_B)
 
     # pasul 12
     z = 0.9 * d_min
-    V_Rd_s = sum(
+    forta_pe_arie = z * fyd * 1e-3
+    V_Rd_reazem = sum(
         arie_bare(et.ramuri, et.diametru) / et.pas for et in date.etrieri
-    ) * z * fyd * 1e-3
+    ) * forta_pe_arie
+    zone = {
+        "st": {"V_etr": V_A / 2 if incl_A else V_A, "V_Rd_s": V_Rd_reazem},
+        "dr": {"V_etr": V_B / 2 if incl_B else V_B, "V_Rd_s": V_Rd_reazem},
+    }
+    if ef.V_G_statii or any(et.pas_camp is not None for et in date.etrieri):
+        fractie = lungime_zona_reazem(date.clasa_ductilitate.value, date.h, L) / L
+        if fractie < 0.5:
+            grav_camp = [
+                max(v1, v2) for (x1, v1), (x2, v2) in zip(ef.V_G_statii, ef.V_G_statii[1:])
+                if x1 <= 1 - fractie and x2 >= fractie
+            ]
+            # Fără stații nu deducem o distribuție gravitațională din valorile de capăt: păstrăm în câmp
+            # anvelopa de calcul din capete fără reducerea aferentă diagonalelor.
+            V_camp = max(grav_camp) + max(V_M_st, V_M_dr) if grav_camp else V_max
+            V_Rd_camp = sum(arie_bare(et.ramuri, et.diametru) / (et.pas_camp or et.pas)
+                            for et in date.etrieri) * forta_pe_arie
+            zone["camp"] = {"V_etr": V_camp, "V_Rd_s": V_Rd_camp}
+    critic = max(zone.values(), key=lambda v: v["V_etr"] / v["V_Rd_s"])
+    V_etr, V_Rd_s = critic["V_etr"], critic["V_Rd_s"]
     Asw_s_nec = V_etr * 1e5 / (z * fyd)
 
     # pasul 13
-    Asi_nec = (V_max / 2) * 1e3 / (2 * fyd * math.sin(math.radians(45))) if (incl_A or incl_B) else None
+    V_inclinate = max(V_A if incl_A else 0.0, V_B if incl_B else 0.0) / 2
+    Asi_nec = V_inclinate * 1e3 / (2 * fyd * math.sin(math.radians(45))) if V_inclinate else None
     incl = date.inclinate if date.inclinate and int(date.inclinate[0]) > 0 and float(date.inclinate[1]) > 0 else None
     Asi_eff = arie_bare(int(incl[0]), float(incl[1])) if incl else 0.0
 
@@ -324,7 +347,7 @@ def _forte_taietoare(date: DateGrinda, s: dict[str, RezultatSectiune], d_min: fl
         zeta_A=zeta_A, zeta_B=zeta_B, V_lim_A=V_lim_A, V_lim_B=V_lim_B,
         inclinate_A=incl_A, inclinate_B=incl_B,
         V_max=V_max, V_etr=V_etr, V_Rd_s=V_Rd_s, Asw_s_nec=Asw_s_nec, Asi_nec=Asi_nec,
-        L=L, Asi_eff=Asi_eff, inclinate=(int(incl[0]), float(incl[1])) if incl else None,
+        L=L, Asi_eff=Asi_eff, inclinate=(int(incl[0]), float(incl[1])) if incl else None, etrieri_zone=zone,
     )
 
 

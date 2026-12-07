@@ -143,6 +143,25 @@ def test_armaturi_inclinate_la_inversare_puternica():
     assert f.Asi_nec == pytest.approx(f.V_max / 2 * 1e3 / (2 * 435 * 2**0.5 / 2))
 
 
+def test_x_la_un_singur_capat_nu_reduce_forta_celuilalt_capat_sau_a_campului():
+    d = grinda_E8(
+        eforturi=Eforturi(300, 300, -300, -300, V_G_0=3, V_G_L=240, M_max_camp=50,
+                          V_G_statii=((0, 3), (0.25, 50), (0.5, 40), (0.75, 35), (1, 240))),
+        L=3.0, etrieri=(SetEtrieri(12, 100, 2, 150),),
+    )
+    f = calculeaza(d).forte_taietoare
+    assert f.inclinate_A and not f.inclinate_B
+    assert f.etrieri_zone["st"]["V_etr"] == max(abs(f.V_A1), abs(f.V_A2)) / 2
+    assert f.etrieri_zone["dr"]["V_etr"] == max(abs(f.V_B1), abs(f.V_B2))
+    assert f.etrieri_zone["camp"]["V_etr"] == 50 + max(f.V_M_st, f.V_M_dr)
+    assert f.etrieri_zone["camp"]["V_Rd_s"] == pytest.approx(f.etrieri_zone["st"]["V_Rd_s"] * 2 / 3)
+
+
+def test_armare_introdusa_care_nu_incape_pe_latime():
+    with pytest.raises(DateInvalide, match="rândul 1 cere cel puțin"):
+        calculeaza(grinda_E8(b=300, armare_st=ArmareSectiune(6, 28)))
+
+
 def test_avertizare_cuplare_dupa_dimensiuni():
     r = calculeaza(grinda_E8(L=1.9))
     assert r.cuplare.conditie_dimensiuni and r.cuplare.activa

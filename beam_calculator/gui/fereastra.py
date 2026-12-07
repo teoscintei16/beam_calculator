@@ -11,9 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,7 +39,6 @@ from PySide6.QtWidgets import (
 )
 
 from ..etabs import lanturi
-from ..etabs.citire import lista_combinatii as citire_lista
 from ..etabs.furnizor import SetariEtabs, citeste_model
 from ..proiect import (
     EXTENSIE,
@@ -156,11 +157,10 @@ class FereastraPrincipala(QMainWindow):
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(18)
             cb.setEnabled(False)
-            cb.currentTextChanged.connect(self._combinatii_schimbate)
-        self.cb_seism.setEditable(True)  # se poate scrie și o listă „A; B; …” (înfășurătoarea se face în program)
-        self.cb_seism.setToolTip("Combinația din care se iau M max / M min (de regulă înfășurătoarea seismică), sau o "
-                                 "listă de combinații separate prin „;” – înfășurătoarea se face în program. Ultima "
-                                 "opțiune din listă = toate combinațiile seismice ale modelului.")
+            cb.activated.connect(self._combinatii_schimbate)
+        self.cb_seism.setPlaceholderText("Alege combinația pentru M")
+        self.cb_grav.setPlaceholderText("Alege combinația pentru V_G")
+        self.cb_seism.setToolTip("Combinația ETABS din care se citesc M max / M min.")
         self.cb_grav.setToolTip("Combinația din care se ia V_G (gravitațională din gruparea seismică)")
         b.addWidget(self.btn_conectare)
         b.addWidget(_spatiere(6))
@@ -298,29 +298,20 @@ class FereastraPrincipala(QMainWindow):
             self.lant.seteaza_model(None)
             self.lbl_model.setText(Path(model.fisier).name or model.fisier)
             self.lbl_model.setToolTip(model.fisier)
-            simple = [c for c in model.combinatii if c not in model.infasuratori]
-            implicit_m = _primul(model.infasuratori or model.combinatii, "SEISM")
-            if model.seismice and not any("SEISM" in c.upper() for c in model.infasuratori):
-                implicit_m = model.lista_seismica  # fără înfășurătoare seismică: cea din program
-            implicit_v = _primul(simple or model.combinatii, "GS")
-            for cb, ales, implicit in (
-                (self.cb_seism, self.proiect.combinatie_seismica or str(self.setari.value("etabs/seism", "")), implicit_m),
-                (self.cb_grav, self.proiect.combinatie_gravitationala or str(self.setari.value("etabs/grav", "")),
-                 implicit_v),
+            for cb, ales in (
+                (self.cb_seism, self.proiect.combinatie_seismica),
+                (self.cb_grav, self.proiect.combinatie_gravitationala),
             ):
                 cb.blockSignals(True)
                 cb.clear()
                 cb.addItems(model.combinatii)  # toate combinațiile modelului
-                if cb is self.cb_seism and model.seismice:
-                    cb.addItem(model.lista_seismica)
-                    cb.setItemData(cb.count() - 1, "Toate combinațiile seismice; înfășurătoarea se face în program",
-                                   Qt.ItemDataRole.ToolTipRole)
-                valabil = bool(citire_lista(ales)) and all(c in model.combinatii for c in citire_lista(ales))
-                cb.setCurrentText(ales if valabil else implicit)
+                cb.setCurrentIndex(cb.findText(ales))
                 cb.setEnabled(True)
                 cb.blockSignals(False)
-            self.proiect.combinatie_seismica = self.cb_seism.currentText()
-            self.proiect.combinatie_gravitationala = self.cb_grav.currentText()
+            are_grinzi_etabs = any(g.sursa == "etabs" for g in self.proiect.grinzi)
+            if not are_grinzi_etabs:
+                self.proiect.combinatie_seismica = self.cb_seism.currentText()
+                self.proiect.combinatie_gravitationala = self.cb_grav.currentText()
             if not self.proiect.model_etabs:
                 self.proiect.model_etabs = model.fisier
             self.proiect.etaje = list(model.etaje)  # ordinea etajelor (redistribuirea pe verticală)
@@ -332,14 +323,69 @@ class FereastraPrincipala(QMainWindow):
             conectat = True
         if conectat:
             self.incarca_schita(tacut=True)
+            if are_grinzi_etabs and self.model_lanturi is not None:
+                self._combinatii_schimbate()
 
     def _combinatii_schimbate(self) -> None:
-        if not self.cb_seism.isEnabled():
+        if not self.cb_seism.isEnabled() or self.sap is None:
             return
-        self.proiect.combinatie_seismica = self.cb_seism.currentText()
-        self.proiect.combinatie_gravitationala = self.cb_grav.currentText()
-        self.setari.setValue("etabs/seism", self.cb_seism.currentText())
-        self.setari.setValue("etabs/grav", self.cb_grav.currentText())
+        from ..etabs.citire import combinatii
+        from ..etabs.conexiune import EtabsError
+        from ..redistribuire_automata import anuleaza_pentru
+
+        proiect = self.proiect
+        vechi = SetariEtabs(proiect.combinatie_seismica, proiect.combinatie_gravitationala)
+        nou = self.setari_etabs()
+        if not nou.combinatie_seismica or not nou.combinatie_gravitationala:
+            self.statusBar().showMessage("Alege combinațiile ETABS pentru M și V_G.")
+            return
+        if nou == vechi:
+            return
+
+        grinzi = [g for g in proiect.grinzi if g.sursa == "etabs"]
+        actualizate = []
+        eroare = ""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            disponibile = set(combinatii(self.sap))
+            if not {nou.combinatie_seismica, nou.combinatie_gravitationala} <= disponibile:
+                raise EtabsError("Alege combinații existente în modelul ETABS.")
+            if grinzi and self.model_lanturi is None:
+                raise EtabsError("Așteaptă citirea geometriei modelului.")
+            if grinzi and proiect.model_etabs and Path(proiect.model_etabs) != Path(self.lbl_model.toolTip()):
+                raise EtabsError("Grinzile proiectului provin din alt model ETABS.")
+            self._sincronizeaza()
+            for g in grinzi:
+                copie = deepcopy(g)
+                lanturi.reciteste_grinda(self.sap, self.model_lanturi, copie, nou)
+                actualizate.append(copie)
+        except Exception as e:  # noqa: BLE001 – include erorile COM
+            eroare = str(e) or type(e).__name__
+        finally:
+            QApplication.restoreOverrideCursor()
+        if eroare:
+            with QSignalBlocker(self.cb_seism), QSignalBlocker(self.cb_grav):
+                self.cb_seism.setCurrentIndex(self.cb_seism.findText(vechi.combinatie_seismica))
+                self.cb_grav.setCurrentIndex(self.cb_grav.findText(vechi.combinatie_gravitationala))
+            QMessageBox.warning(self, "Combinații ETABS", eroare)
+            return
+
+        for g, actualizata in zip(grinzi, actualizate):
+            g.deschideri = actualizata.deschideri
+            g.lant_id, g.membri = actualizata.lant_id, actualizata.membri
+            g.avertizari, g.pozitie = actualizata.avertizari, actualizata.pozitie
+        anulate = anuleaza_pentru(proiect, grinzi)
+        proiect.combinatie_seismica = nou.combinatie_seismica
+        proiect.combinatie_gravitationala = nou.combinatie_gravitationala
+        self.setari.setValue("etabs/seism", nou.combinatie_seismica)
+        self.setari.setValue("etabs/grav", nou.combinatie_gravitationala)
+        self._recalculeaza({g.id: g for g in [*grinzi, *anulate]}.values())
+        self._seteaza_modificat()
+        self._actualizeaza_arbore()
+        mesaj = f"Combinații aplicate. Recalculate {len(grinzi)} grinzi din ETABS."
+        if anulate:
+            mesaj += f" Redistribuiri anulate pe {len(anulate)} grinzi."
+        self.statusBar().showMessage(mesaj)
 
     def incarca_schita(self, recitire: bool = False, tacut: bool = False) -> None:
         """Citește geometria modelului (~1 s, o dată pe conexiune) și pregătește schițele tuturor etajelor.
@@ -364,7 +410,9 @@ class FereastraPrincipala(QMainWindow):
             if self.model_lanturi is None or recitire:
                 self.statusBar().showMessage("ETABS: se citește geometria modelului…")
                 QApplication.processEvents()
-                self.model_lanturi = lanturi.citeste_model_lanturi(self.sap)
+                tol = lanturi.toleranta(self.proiect.perete_max,
+                                        doar_stalpi_pereti=self.proiect.continuitate_doar_stalpi_pereti)
+                self.model_lanturi = lanturi.citeste_model_lanturi(self.sap, tol)
             self.model_lanturi.ignorate = list(self.proiect.ignorate)
             reguli = self.proiect.reguli or self._reguli_salvate()
             self.lant.seteaza_model(self.model_lanturi, self.lant.etaj, reguli)
@@ -395,6 +443,8 @@ class FereastraPrincipala(QMainWindow):
         self.proiect.perete_max = v
         self.setari.setValue("lant/perete_max", v)
         self._seteaza_modificat()
+        if any(g.sursa == "etabs" for g in self.proiect.grinzi):
+            self.statusBar().showMessage("Pragul se aplică detecției. Recitește grinzile ETABS pentru a le actualiza.")
 
     def _ignorate_implicite(self) -> list[str]:
         try:
@@ -433,9 +483,13 @@ class FereastraPrincipala(QMainWindow):
         if self.sap is None or self.model_lanturi is None:
             QMessageBox.information(self, "ETABS", "Conectează-te întâi la ETABS.")
             return None
+        setari = self.setari_etabs()
+        if not (setari.combinatie_seismica and setari.combinatie_gravitationala):
+            self.statusBar().showMessage("Alege combinațiile ETABS pentru M și V_G înainte de citire.")
+            return None
         tab = None
         with self._lucru_etabs("Citirea grinzii din ETABS a eșuat"):
-            g = lanturi.grinda_din_lant(self.sap, self.model_lanturi, lant, self.setari_etabs(),
+            g = lanturi.grinda_din_lant(self.sap, self.model_lanturi, lant, setari,
                                         self._materiale_implicite())
             self.proiect.grinzi.append(g)
             tab = self.arata_grinda(g.id)
@@ -450,6 +504,10 @@ class FereastraPrincipala(QMainWindow):
         if self.sap is None or self.model_lanturi is None:
             QMessageBox.information(self, "ETABS", "Conectează-te întâi la ETABS.")
             return []
+        setari = self.setari_etabs()
+        if not (setari.combinatie_seismica and setari.combinatie_gravitationala):
+            self.statusBar().showMessage("Alege combinațiile ETABS pentru M și V_G înainte de citire.")
+            return []
         existente = {(g.lant_id, g.etaj) for g in self.proiect.grinzi}
         noi = [c for c in lanturi_alese if (c.id, c.story) not in existente]
         create: list[GrindaProiect] = []
@@ -457,7 +515,7 @@ class FereastraPrincipala(QMainWindow):
         if noi:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
-                setari, materiale = self.setari_etabs(), self._materiale_implicite()
+                materiale = self._materiale_implicite()
                 for k, c in enumerate(noi, 1):
                     self.statusBar().showMessage(f"ETABS: pachetele de calcul {k}/{len(noi)} "
                                                  f"({self.model_lanturi.titlu(c)} / {c.story})…")
@@ -506,6 +564,7 @@ class FereastraPrincipala(QMainWindow):
             tab.reguli_redistribuire = self._reguli_redistribuire
             tab.genereaza_raport = self._raport_pentru_tab
             tab.proiect = lambda: self.proiect
+            tab.grinzi_deschise = lambda: set(self.taburi_grinzi)
             tab.redistribuire_aplicata.connect(self._dupa_transfer_manual)
             tab.modificat.connect(self._seteaza_modificat)
             tab.stare_schimbata.connect(self._actualizeaza_arbore)
@@ -540,8 +599,12 @@ class FereastraPrincipala(QMainWindow):
             return
         r = QMessageBox.question(self, "Șterge grinda", f"Ștergi grinda {tab.g.titlu} din proiect?")
         if r == QMessageBox.StandardButton.Yes:
+            from ..redistribuire_automata import anuleaza_pentru
+            self._sincronizeaza()
+            atinse = anuleaza_pentru(self.proiect, [tab.g])
             self.proiect.grinzi = [g for g in self.proiect.grinzi if g.id != tab.g.id]
             self._inchide_tab(self.taburi.currentIndex())
+            self._recalculeaza(g for g in atinse if g is not tab.g)
             self._seteaza_modificat()
             self._actualizeaza_arbore()
 
@@ -550,9 +613,14 @@ class FereastraPrincipala(QMainWindow):
             QMessageBox.information(self, "ETABS", "Conectează-te întâi la ETABS (și așteaptă citirea geometriei).")
             return
         with self._lucru_etabs(f"Recitirea grinzii {tab.g.titlu} a eșuat"):
-            tab.sincronizeaza()
+            from ..redistribuire_automata import anuleaza_pentru
+            self._sincronizeaza()
+            intrari_vechi = [(d.intrari, d.lumina(), d.separata_de_precedenta) for d in tab.g.deschideri]
             lanturi.reciteste_grinda(self.sap, self.model_lanturi, tab.g, self.setari_etabs())
-            tab.reincarca()
+            schimbata = any((d.intrari, d.lumina(), d.separata_de_precedenta) != x
+                            for d, x in zip(tab.g.deschideri, intrari_vechi))
+            atinse = anuleaza_pentru(self.proiect, [tab.g]) if schimbata else []
+            self._recalculeaza({g.id: g for g in [tab.g, *atinse]}.values())
             self._seteaza_modificat()
             self._actualizeaza_arbore()
             self.statusBar().showMessage(f"ETABS: recitită grinda {tab.g.titlu} / {tab.g.etaj}")
@@ -682,9 +750,7 @@ class FereastraPrincipala(QMainWindow):
         self.aplica_propunerea(tab, dlg.solutie())
 
     def propune_si_calculeaza_tot(self, confirma: bool = True) -> list | None:
-        """Propunerea de armare pentru toate grinzile (regulile proiectului), calculul, apoi – unde nu ajunge –
-        redistribuirile automate (reazem → câmp, în plan, pe verticală; se aplică doar dacă ajung) și calculul final
-        (`redistribuire_automata.armeaza_tot`). Întoarce stările pe grinzi."""
+        """Propune și verifică toate grinzile plecând de la eforturile brute."""
         from .. import redistribuire_automata as ra
         from .dialog_text import DialogText
         grinzi = list(self.proiect.grinzi)
@@ -694,7 +760,7 @@ class FereastraPrincipala(QMainWindow):
         if confirma and QMessageBox.question(
                 self, "Propune și calculează tot",
                 f"Armarea propusă înlocuiește armarea introdusă pentru toate cele {len(grinzi)} grinzi ale proiectului "
-                "(etrierii inclusiv); unde propunerea nu ajunge se încearcă redistribuirile automate. Continui?"
+                "(etrierii inclusiv) și va elimina redistribuirile salvate. Continui?"
         ) != QMessageBox.StandardButton.Yes:
             return None
         self._sincronizeaza()
@@ -711,14 +777,18 @@ class FereastraPrincipala(QMainWindow):
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            stari = ra.armeaza_tot(self.proiect, grinzi, self.reguli_armare(), progres=progres)
+            ra.anuleaza_pentru(self.proiect, grinzi)
+            reguli = replace(self.reguli_armare(), redistribuire_reazem_comun=False,
+                             permite_redistribuire=False, redistribuire_camp=False)
+            stari = ra.armeaza_tot(self.proiect, grinzi, reguli, pasi=(), progres=progres,
+                                   fara_reazem_comun={g.id for g in grinzi})
         finally:
             QApplication.restoreOverrideCursor()
             prog.close()
         for t in self.taburi_grinzi.values():  # tabelele deschise: formularele din proiect, rezultatele noi
             curent = t.taburi.currentIndex()
             t.reincarca()
-            t.calculeaza_toate()
+            t.calculeaza_toate(fara_reazem_comun=True)
             t.taburi.setCurrentIndex(curent)
         self._seteaza_modificat()
         self._actualizeaza_arbore()
@@ -730,6 +800,18 @@ class FereastraPrincipala(QMainWindow):
             DialogText("Propune și calculează tot", "\n".join(L), [], self).exec()
         return stari
 
+    def _proiect_transfer(self, g: GrindaProiect) -> Proiect | None:
+        """Analiza unui transfer nou folosește doar grinzile cu tab deschis."""
+        from ..redistribuire_verticala import inregistrari
+
+        legate = {r.get("grup") for d in g.deschideri for r in inregistrari(d.intrari)}
+        inchise = [x.titlu for x in self.proiect.grinzi if x.id not in self.taburi_grinzi and
+                   any(r.get("grup") in legate for d in x.deschideri for r in inregistrari(d.intrari))]
+        if inchise:
+            self.statusBar().showMessage("Deschide grinzile din transferul existent: " + ", ".join(inchise))
+            return None
+        return replace(self.proiect, grinzi=[x for x in self.proiect.grinzi if x.id in self.taburi_grinzi])
+
     def redistribuie_vertical(self, tab: TabGrinda | None = None) -> None:
         """Redistribuirea pe verticală pentru grinda tabului: analiza (dialog), apoi aplicarea sau anularea
         transferurilor, re-armarea (din reguli) și recalculul grinzilor atinse, deschise sau nu."""
@@ -740,6 +822,9 @@ class FereastraPrincipala(QMainWindow):
             QMessageBox.information(self, "Redistribuire pe verticală", "Deschide întâi o grindă.")
             return
         self._sincronizeaza()
+        proiect_transfer = self._proiect_transfer(tab.g)
+        if proiect_transfer is None:
+            return
         reguli = self.reguli_armare()
         if not reguli.redistribuire_verticala and not rv.are_transferuri(self.proiect, tab.g):
             r = QMessageBox.question(
@@ -752,7 +837,7 @@ class FereastraPrincipala(QMainWindow):
             reguli.redistribuire_verticala = True
             self.proiect.reguli_armare = reguli.ca_dict()
             self._seteaza_modificat()
-        dlg = DialogVertical(self.proiect, tab.g, reguli, self)
+        dlg = DialogVertical(proiect_transfer, tab.g, reguli, self)
 
         def editeaza():
             r_ = self.editeaza_reguli(dlg)
@@ -788,6 +873,9 @@ class FereastraPrincipala(QMainWindow):
             QMessageBox.information(self, "Redistribuire în plan", "Deschide întâi o grindă.")
             return
         self._sincronizeaza()
+        proiect_transfer = self._proiect_transfer(tab.g)
+        if proiect_transfer is None:
+            return
         reguli = self.reguli_armare()
         if not reguli.redistribuire_plan and not rp.are_transferuri(self.proiect, tab.g):
             r = QMessageBox.question(
@@ -800,7 +888,7 @@ class FereastraPrincipala(QMainWindow):
             reguli.redistribuire_plan = True
             self.proiect.reguli_armare = reguli.ca_dict()
             self._seteaza_modificat()
-        an = rp.analizeaza(self.proiect, tab.g, reguli)
+        an = rp.analizeaza(proiect_transfer, tab.g, reguli)
         dlg = DialogText(f"Redistribuire în plan – {tab.g.titlu} · {tab.g.etaj}", rp.text(an),
                          [("aplica", "Aplică", an.aplicabil), ("anuleaza", "Anulează transferurile",
                                                                rp.are_transferuri(self.proiect, tab.g))], self)
@@ -824,9 +912,12 @@ class FereastraPrincipala(QMainWindow):
             QMessageBox.information(self, "Redistribuiri automate", "Deschide întâi o grindă.")
             return
         self._sincronizeaza()
+        proiect_transfer = self._proiect_transfer(tab.g)
+        if proiect_transfer is None:
+            return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            rez = ra.rezolva(self.proiect, tab.g, self.reguli_armare())
+            rez = ra.rezolva(proiect_transfer, tab.g, self.reguli_armare())
         finally:
             QApplication.restoreOverrideCursor()
         if rez.ok:
@@ -973,6 +1064,7 @@ class FereastraPrincipala(QMainWindow):
             return
         self._goleste_taburi()
         self.proiect = Proiect(ignorate=self._ignorate_implicite(), perete_max=self.lant.sb_perete.value(),
+                               continuitate_doar_stalpi_pereti=self.proiect.continuitate_doar_stalpi_pereti,
                                combinatie_seismica=self.cb_seism.currentText(),
                                combinatie_gravitationala=self.cb_grav.currentText(),
                                model_etabs=self.lbl_model.toolTip(),
@@ -1005,11 +1097,13 @@ class FereastraPrincipala(QMainWindow):
         self.lant.sb_perete.blockSignals(True)
         self.lant.sb_perete.setValue(p.perete_max)
         self.lant.sb_perete.blockSignals(False)
-        for cb, valoare in ((self.cb_seism, p.combinatie_seismica), (self.cb_grav, p.combinatie_gravitationala)):
-            if valoare and (cb.findText(valoare) >= 0 or (cb is self.cb_seism and cb.isEnabled())):
-                cb.setCurrentText(valoare)
+        with QSignalBlocker(self.cb_seism), QSignalBlocker(self.cb_grav):
+            for cb, valoare in ((self.cb_seism, p.combinatie_seismica), (self.cb_grav, p.combinatie_gravitationala)):
+                cb.setCurrentIndex(cb.findText(valoare))
         if self.model_lanturi is not None:
             self.model_lanturi.ignorate = list(p.ignorate)
+            self.model_lanturi.toleranta = lanturi.toleranta(p.perete_max,
+                                                            doar_stalpi_pereti=p.continuitate_doar_stalpi_pereti)
             self.lant.seteaza_model(self.model_lanturi, self.lant.etaj, p.reguli or self._reguli_salvate())
         for g in p.grinzi:
             self._deschide_cu_rezultate(g)
@@ -1101,7 +1195,11 @@ class FereastraPrincipala(QMainWindow):
             if dlg.exec() != DialogAlegeGrinzi.DialogCode.Accepted or not dlg.ids():
                 return []
             ids, dubluri = dlg.ids(), dlg.dubluri()
-        adaugate, sarite, avert = importa_grinzi(self.proiect, sursa, ids, dubluri)
+        try:
+            adaugate, sarite, avert = importa_grinzi(self.proiect, sursa, ids, dubluri)
+        except ValueError as e:
+            QMessageBox.warning(self, "Import", str(e))
+            return []
         for g in adaugate:
             vechi = self.taburi_grinzi.pop(g.id, None)  # grinda înlocuită: tabul vechi arată alt obiect
             if vechi is not None:
@@ -1130,7 +1228,8 @@ class FereastraPrincipala(QMainWindow):
             curenta = {tab.g.id} if isinstance(tab, TabGrinda) else None
             dlg = DialogAlegeGrinzi(self.proiect.grinzi, "Exportă grinzi ca proiect nou",
                                     "Proiectul nou păstrează modelul ETABS, combinațiile, regulile și datele pentru "
-                                    "raport ale proiectului deschis.", cu_dubluri=False, bifate=curenta, parent=self)
+                                    "raport. Include automat grinzile legate prin transferuri.",
+                                    cu_dubluri=False, bifate=curenta, parent=self)
             if dlg.exec() != DialogAlegeGrinzi.DialogCode.Accepted or not dlg.ids():
                 return None
             ids = dlg.ids()
@@ -1141,10 +1240,10 @@ class FereastraPrincipala(QMainWindow):
         if self.cale and Path(cale).resolve() == self.cale.resolve():
             QMessageBox.warning(self, "Export", "Alege alt fișier decât proiectul deschis.")
             return None
-        p = proiect_cu_grinzi(self.proiect, ids if ids is not None else [g.id for g in self.proiect.grinzi])
         try:
+            p = proiect_cu_grinzi(self.proiect, ids if ids is not None else [g.id for g in self.proiect.grinzi])
             cale = p.salveaza(cale)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             QMessageBox.warning(self, "Export", f"Proiectul nu a putut fi salvat:\n\n{e}")
             return None
         self.statusBar().showMessage(f"Exportate {len(p.grinzi)} grinzi în {cale}")
@@ -1235,8 +1334,3 @@ def _spatiere(px: int) -> QWidget:
     w = QWidget()
     w.setFixedWidth(px)
     return w
-
-
-def _primul(combinatii: list[str], text: str) -> str:
-    """Prima combinație care conține `text` (fără diferență între litere mari și mici), altfel prima."""
-    return next((c for c in combinatii if text.lower() in c.lower()), combinatii[0] if combinatii else "")

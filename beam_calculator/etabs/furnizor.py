@@ -70,9 +70,10 @@ class DateEtabs:
     combinatii: SetariEtabs
     capat_i: EforturiStatie  # prima stație
     capat_j: EforturiStatie  # ultima stație
-    camp: EforturiStatie  # stația cea mai apropiată de L/2 (M_max intră în M_Ed,jos)
+    camp: EforturiStatie  # stația interioară cu M3 maxim din combinația aleasă
     surse: dict[str, str] = field(default_factory=dict)
     avertizari: list[str] = field(default_factory=list)
+    diagrama_V_G: tuple[tuple[float, float], ...] = ()
 
     @property
     def eforturi(self) -> Eforturi:
@@ -81,6 +82,7 @@ class DateEtabs:
             M_min_0=self.capat_i.M_min, M_min_L=self.capat_j.M_min,
             V_G_0=self.capat_i.V_G, V_G_L=self.capat_j.V_G,
             M_max_camp=self.camp.M_max,
+            V_G_statii=self.diagrama_V_G,
         )
 
 
@@ -194,19 +196,22 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         zona_rigida_i=zona_i, zona_rigida_j=zona_j,
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
-        surse=surse, avertizari=avertizari,
+        surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(randuri_grav),
     )
 
 
 def _verifica_combinatii(sap, setari: SetariEtabs, avertizari: list[str]) -> None:
     existente = citire.combinatii(sap)
     seism = citire.lista_combinatii(setari.combinatie_seismica)
-    for nume in seism + [setari.combinatie_gravitationala]:
+    grav = citire.lista_combinatii(setari.combinatie_gravitationala)
+    if len(seism) != 1 or len(grav) != 1:
+        raise EtabsError("Alege o singură combinație ETABS pentru M și una pentru V_G.")
+    for nume in seism + grav:
         if nume not in existente:
             raise EtabsError(
                 f"Combinația „{nume}” nu există în model. Combinații disponibile: {', '.join(existente)}"
             )
-    if len(seism) == 1 and citire.tip_combinatie(sap, seism[0]) != citire.COMBINATIE_INFASURATOARE:
+    if citire.tip_combinatie(sap, seism[0]) != citire.COMBINATIE_INFASURATOARE:
         avertizari.append(
             f"Combinația „{setari.combinatie_seismica}” nu este de tip Envelope în ETABS."
         )
@@ -220,18 +225,31 @@ def _grupeaza(randuri: list[citire.RandEfort]) -> dict[float, list[citire.RandEf
     return statii
 
 
+def _diagrama_V_G(randuri: list[citire.RandEfort]) -> tuple[tuple[float, float], ...]:
+    grupate = _grupeaza(randuri)
+    inceput, sfarsit = min(grupate), max(grupate)
+    if sfarsit <= inceput:
+        return ()
+    return tuple(((s - inceput) / (sfarsit - inceput), max(abs(r.V2) for r in grupate[s]))
+                 for s in sorted(grupate))
+
+
 def _eforturi_statii(
     seism: list[citire.RandEfort],
     grav: list[citire.RandEfort],
     lungime: float,
     avertizari: list[str],
 ) -> tuple[EforturiStatie, EforturiStatie, EforturiStatie]:
-    """Capetele = prima și ultima stație; câmpul = stația cea mai apropiată de L/2."""
+    """Capetele sunt stațiile extreme. În câmp se folosește maximul din stațiile interioare."""
     s_seism, s_grav = _grupeaza(seism), _grupeaza(grav)
     statii = sorted(s_seism)
-    mijloc = min(statii, key=lambda s: abs(s - lungime / 2))
+    if len(statii) < 3:
+        raise EtabsError("Combinația pentru M nu are stații interioare pe deschidere. Adaugă stații de ieșire în ETABS "
+                         "pentru a verifica maximul din câmp.")
+    critic = max(statii[1:-1],
+                 key=lambda s: (max(r.M3 for r in s_seism[s]), -abs(s - lungime / 2)))
     rezultat = []
-    for s in (statii[0], statii[-1], mijloc):
+    for s in (statii[0], statii[-1], critic):
         m3 = [r.M3 for r in s_seism[s]]
         g = next((v for k, v in s_grav.items() if abs(k - s) <= TOLERANTA_STATIE), None)
         if g is None:

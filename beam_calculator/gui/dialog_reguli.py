@@ -61,9 +61,9 @@ class _Editor:
     def __init__(self, f, valoare):
         self.f, m = f, f.metadata
         self.tip = m.get("tip")
-        if self.tip == "lista_numere":
+        if self.tip in ("lista_numere", "lista_ordonata"):
             self.w = QLineEdit(", ".join(f"{x:g}" for x in valoare))
-            self.w.setPlaceholderText("ex. 14, 16, 18, 20, 22, 25, 28")
+            self.w.setPlaceholderText("ex. 100, 150, 200" if self.tip == "lista_ordonata" else "ex. 14, 16, 18, 20")
         elif self.tip == "tabel_latime":
             self.w = QLineEdit(", ".join(f"{b:g}:{n}" for b, n in valoare))
             self.w.setPlaceholderText("b max [mm] : bare, ex. 250:3, 350:4, 500:5, 100000:6")
@@ -84,7 +84,7 @@ class _Editor:
             self.w = QDoubleSpinBox()
             self.w.setLocale(LOCALE)
             pas = float(m.get("pas", 1))
-            self.w.setDecimals(2 if pas < 1 else 1)
+            self.w.setDecimals(len(str(pas).rstrip("0").partition(".")[2]) if pas < 1 else 1)
             self.w.setSingleStep(pas)
             self.w.setRange(float(m.get("min", 0)), float(m.get("max", 10 ** 6)))
             self.w.setValue(float(valoare))
@@ -92,7 +92,7 @@ class _Editor:
             self.w.setToolTip(m["ajutor"])
 
     def seteaza(self, v) -> None:
-        if self.tip == "lista_numere":
+        if self.tip in ("lista_numere", "lista_ordonata"):
             self.w.setText(", ".join(f"{x:g}" for x in v))
         elif self.tip == "tabel_latime":
             self.w.setText(", ".join(f"{b:g}:{n}" for b, n in v))
@@ -106,11 +106,11 @@ class _Editor:
             self.w.setValue(int(v) if isinstance(self.w, QSpinBox) else float(v))
 
     def valoare(self):
-        if self.tip == "lista_numere":
-            v = sorted(set(_numere(self.w.text())))
+        if self.tip in ("lista_numere", "lista_ordonata"):
+            v = _numere(self.w.text())
             if not v:
                 raise ValueError(f"{self.f.metadata['eticheta']}: lista e goală")
-            return v
+            return sorted(set(v)) if self.tip == "lista_numere" else v
         if self.tip == "tabel_latime":
             out = []
             for p in self.w.text().split(","):
@@ -321,6 +321,7 @@ class DialogReguli(QDialog):
         r.profile = self._profile()
         r.criterii_simpla = self.tab_simpla.criterii()
         r.criterii_continua = self.tab_continua.criterii()
+        r.valideaza_pasi_etrieri()
         return r
 
     def _ok(self) -> None:

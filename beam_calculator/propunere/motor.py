@@ -44,6 +44,7 @@ class Model:
     etichete: list[str]  # deschiderile
     zona_fetei: dict  # (deschidere, fața) → indexul zonei
     mesaje: list = field(default_factory=list)  # observații despre model (ex. reazeme separate la schimbarea lățimii)
+    reazeme_rand1: dict[int, tuple[int, int]] = field(default_factory=dict)  # j → fețele cu același rând exterior
 
     @property
     def n(self) -> int:
@@ -96,7 +97,7 @@ def redistribuire(model: Model, stare: dict) -> list[tuple[str, float, float]] |
 
 
 def reazem_comun(grinda: GrindaProiect, reguli: Reguli) -> bool:
-    if reguli.reazem_comun == "da":
+    if reguli.reazem_comun in ("da", "rand1"):
         return True
     if reguli.reazem_comun == "nu":
         return False
@@ -119,7 +120,8 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
         try:
             valideaza(dg)
         except DateInvalide as ex:  # armătura lipsește încă: o propune motorul
-            ex_ = [m for m in ex.erori if not m.startswith("armare ")]
+            ex_ = [m for m in ex.erori if not m.startswith("armare ")
+                   and not (reguli.propune_etrieri and m.startswith("etrieri"))]
             if ex_:
                 erori += [f"{et[i]}: {m}" for m in ex_]
                 continue
@@ -144,18 +146,22 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
     for j in range(1, n):
         a, b = sus[j - 1], sus[j]
         latimi = abs(a.b - b.b) > reguli.toleranta_latime
-        comun_j[j] = comun and not (latimi and reguli.reazem_separat_la_latimi_diferite)
-        if comun and latimi and reguli.reazem_separat_la_latimi_diferite:
+        separata = grinda.deschideri[j].separata_de_precedenta
+        comun_j[j] = comun and not separata and not (latimi and reguli.reazem_separat_la_latimi_diferite)
+        if separata:
+            mesaje.append(f"Reazemele {et[j - 1]} și {et[j]} aparțin unor grupuri separate. Armarea se dimensionează separat.")
+        elif comun and latimi and reguli.reazem_separat_la_latimi_diferite:
             mesaje.append(f"Reazemul {et[j - 1]}–{et[j]}: lățimi diferite ({a.b:g} / {b.b:g} mm), armătura de pe "
                           "reazem nu se continuă – fiecare parte are armarea ei.")
         elif comun and abs(a.h - b.h) > reguli.toleranta_latime:
-            mesaje.append(f"Reazemul {et[j - 1]}–{et[j]}: înălțimi diferite ({a.h:g} / {b.h:g} mm), armătura de sus "
-                          "se continuă (dimensionată pe secțiunea mai slabă), cea de jos diferă.")
+            continuitate = ("rândul 1 de sus se continuă și fiecare față are verificarea ei" if reguli.calareti_locali else
+                            "armătura de sus se continuă, dimensionată pe secțiunea mai slabă")
+            mesaje.append(f"Reazemul {et[j - 1]}–{et[j]}: înălțimi diferite ({a.h:g} / {b.h:g} mm), {continuitate}.")
     reazeme = [Zona("R0", "reazem", "Reazem stânga" if n == 1 else f"Reazem exterior stânga ({et[0]})",
                     [Parte(0, "st", sus[0], M[0]["st"])])]
     for j in range(1, n):
         a, b = Parte(j - 1, "dr", sus[j - 1], M[j - 1]["dr"]), Parte(j, "st", sus[j], M[j]["st"])
-        if comun_j[j]:
+        if comun_j[j] and not reguli.calareti_locali:
             reazeme.append(Zona(f"R{j}", "reazem", f"Reazem interior {et[j - 1]}–{et[j]}", [a, b], interior=True))
         else:
             reazeme.append(Zona(f"R{j}a", "reazem", f"Reazem {et[j - 1]} dreapta", [a], interior=True))
@@ -193,8 +199,10 @@ def construieste_model(grinda: GrindaProiect, reguli: Reguli) -> Model:
             ent.zone.append(z)
             ent.id += "=" + z.id
         entitate_zonei[k] = idx[g]
+    reazeme_rand1 = ({j: (entitate_zonei[zona_fetei[j - 1, "dr"]], entitate_zonei[zona_fetei[j, "st"]])
+                      for j, comun in comun_j.items() if comun} if reguli.calareti_locali else {})
     return Model(zone, entitati, entitate_zonei, secvente, [p for p in oglinda if similare(*p)], et, zona_fetei,
-                 mesaje)
+                 mesaje, reazeme_rand1)
 
 
 # ---------------------------------------------------------------- rezultatul
@@ -209,6 +217,7 @@ class Solutie:
     etrieri: list = field(default_factory=list)  # EtrieriDeschidere pe deschideri (gol = nepropuși)
     # redistribuirea reazem → câmp folosită (intrari["redistribuire_camp"] pe deschideri); None = nu se atinge
     redistribuire_camp: list | None = None
+    reazeme_rand1: tuple[int, ...] | None = None
 
     @property
     def ok_etrieri(self) -> bool:
@@ -243,6 +252,15 @@ class _FaraSolutie(Exception):
     pass
 
 
+def _compara_solutii(a: dict, b: dict, criterii, reguli: Reguli) -> int:
+    if "arie_rand1_la_reazeme" in a and "arie_rand1_la_reazeme" in b:
+        chei = ("reazeme_cu_calareti_pe_ambele_fete", "arie_rand1_la_reazeme", "arie_calareti_la_reazeme")
+        x, y = tuple(a[k] for k in chei), tuple(b[k] for k in chei)
+        if x != y:
+            return -1 if x < y else 1
+    return compara(a, b, criterii, reguli)
+
+
 # ---------------------------------------------------------------- căutarea
 
 
@@ -255,6 +273,13 @@ class _Cautare:
         self.valide_cache: dict = {}
         self.criterii = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua
         self.pool: dict[str, set] = {}
+        self.entitati_rand1 = {e for pereche in model.reazeme_rand1.values() for e in pereche}
+        self.vecini_rand1: dict[int, set[int]] = {}
+        for a, b in model.reazeme_rand1.values():
+            if a != b:
+                self.vecini_rand1.setdefault(a, set()).add(b)
+                self.vecini_rand1.setdefault(b, set()).add(a)
+        self.randuri_admise: dict[int, set] = {}
 
     # --- variante locale
 
@@ -267,9 +292,10 @@ class _Cautare:
     def toate(self, e: int) -> list[Varianta]:
         if e not in self.evaluate:
             ent = self.m.entitati[e]
-            cheie = (round(ent.b_min, 3), round(ent.Ow_max, 3))
+            locali = e in self.entitati_rand1
+            cheie = (round(ent.b_min, 3), round(ent.Ow_max, 3), locali)
             if cheie not in self.cand:
-                self.cand[cheie] = candidati.genereaza(self.p, self.r, ent.b_min, ent.Ow_max)
+                self.cand[cheie] = candidati.genereaza(self.p, self.r, ent.b_min, ent.Ow_max, calareti_locali=locali)
             self.evaluate[e] = [evalueaza(ent, cfg, self.r) for cfg in self.cand[cheie]]
         return self.evaluate[e]
 
@@ -286,7 +312,7 @@ class _Cautare:
         rmin = self.raport_minim(ent)
         L = [v for v in self.toate(e)
              if v.ok_rho and (As_nec <= 0 or v.As > As_nec + 1e-9) and (v.M_Ed <= 0 or v.raport >= rmin - 1e-9)]
-        if L and r.raport_maxim > 0:
+        if L and r.raport_maxim > 0 and e not in self.entitati_rand1:
             vmin = min(L, key=lambda v: (v.As, -v.raport))
             if vmin.raport > r.raport_maxim + 1e-9:  # zonă guvernată de armarea minimă: toleranța constructivă
                 L = [v for v in L if v.As <= vmin.As * (1 + r.toleranta_constructiva) + 1e-6]
@@ -330,13 +356,25 @@ class _Cautare:
                 out.append(v)
         return out
 
-    def variante(self, e: int, As_nec: float) -> list[Varianta]:
+    def variante(self, e: int, As_nec: float, stare: dict) -> list[Varianta]:
         L = self.valide(e, As_nec)
+        randuri = self.randuri_admise.get(e)
+        if randuri is not None:
+            impuse = {stare[v].cfg[0] for v in self.vecini_rand1[e] if v in stare}
+            if impuse:
+                randuri = randuri & impuse if len(impuse) == 1 else set()
+            L = [v for v in L if v.cfg[0] in randuri]
         K = max(1, int(self.r.variante_per_zona))
         top = L[:K]
         pool = self.pool.get(self.m.entitati[e].tip)
         if pool:
             top = top + [v for v in L[K:] if v.cfg in pool]
+        if randuri is not None:
+            vazute = {v.cfg[0] for v in top}
+            for v in L:
+                if v.cfg[0] not in vazute:
+                    top.append(v)
+                    vazute.add(v.cfg[0])
         return top
 
     # --- căutarea globală
@@ -361,16 +399,42 @@ class _Cautare:
     def metrici(self, stare: dict) -> dict:
         r = self.r
         perechi = [] if r.simetrie_fortata else self.m.perechi_similare
-        return metrici(self.alocare(stare), perechi, r.familii_separate_pe_tip, self.m.secvente)
+        valori = metrici(self.alocare(stare), perechi, r.familii_separate_pe_tip, self.m.secvente)
+        if self.m.reazeme_rand1:
+            ambele, continuu, suplimentar = 0, 0.0, 0.0
+            for a, b in self.m.reazeme_rand1.values():
+                fete = [stare[e].cfg for e in (a, b) if e in stare]
+                if fete:
+                    continuu += arm.arie_rand(fete[0][0])
+                    suplimentar += sum(arm.arie(cfg[1:]) for cfg in fete)
+                    ambele += len(fete) == 2 and all(len(cfg) > 1 for cfg in fete)
+            valori.update(reazeme_cu_calareti_pe_ambele_fete=ambele, arie_rand1_la_reazeme=continuu,
+                          arie_calareti_la_reazeme=suplimentar)
+        return valori
 
     def ok_redistribuire(self, stare: dict) -> bool:
         return redistribuire(self.m, stare) is not None
 
     def compara(self, a, b) -> int:
-        return compara(a[1], b[1], self.criterii, self.r)
+        return _compara_solutii(a[1], b[1], self.criterii, self.r)
 
     def cauta(self) -> list[tuple[dict, dict]]:
         m, r = self.m, self.r
+        nevazute = set(self.vecini_rand1)
+        while nevazute:
+            e = nevazute.pop()
+            grup = {e}
+            frontiera = self.vecini_rand1[e] & nevazute
+            while frontiera:
+                grup.update(frontiera)
+                nevazute.difference_update(frontiera)
+                frontiera = set().union(*(self.vecini_rand1[j] for j in frontiera)) & nevazute
+            comune = set.intersection(*({v.cfg[0] for v in self.valide(j)} for j in grup))
+            if not comune:
+                etichete = " / ".join(m.entitati[j].eticheta for j in sorted(grup))
+                raise _FaraSolutie(f"{etichete}: nicio armare comună pe rândul 1 cu suplimente admise")
+            for j in grup:
+                self.randuri_admise[j] = comune
         if r.familii_pool:
             for e, ent in enumerate(m.entitati):
                 self.pool.setdefault(ent.tip, set()).update(v.cfg for v in self.valide(e)[: max(1, r.variante_per_zona)])
@@ -383,7 +447,7 @@ class _Cautare:
             noi = []
             for stare, _ in stari:
                 As_nec = self.As_necesar(e, stare) if ent.tip == "camp" else 0.0
-                for v in self.variante(e, As_nec):
+                for v in self.variante(e, As_nec, stare):
                     s = dict(stare)
                     s[e] = v
                     noi.append((s, None))
@@ -433,7 +497,7 @@ def _solutie(model: Model, stare: dict, met: dict, ip: int) -> Solutie:
     for z in model.zone:
         for p in z.parti:
             armare[p.deschidere][p.fata] = variante[z.id].cfg
-    return Solutie(variante, met, ip, armare)
+    return Solutie(variante, met, ip, armare, reazeme_rand1=tuple(model.reazeme_rand1))
 
 
 def propune(grinda: GrindaProiect, reguli: Reguli | None = None) -> Propunere:
@@ -512,7 +576,7 @@ def _propune(grinda: GrindaProiect, reguli: Reguli, t0: float) -> Propunere:
                          timp=time.perf_counter() - t0)
 
     crit = reguli.criterii_simpla if model.n == 1 else reguli.criterii_continua
-    gasite.sort(key=cmp_to_key(lambda a, b: compara(a[0][1], b[0][1], crit, reguli) or (a[1] - b[1])))
+    gasite.sort(key=cmp_to_key(lambda a, b: _compara_solutii(a[0][1], b[0][1], crit, reguli) or (a[1] - b[1])))
     # aceeași armare poate ieși din mai multe profile (cu `oprire_la_primul_profil` oprit): o singură dată
     unice, vazute = [], set()
     for (s, met), ip in gasite:
@@ -520,7 +584,8 @@ def _propune(grinda: GrindaProiect, reguli: Reguli, t0: float) -> Propunere:
         if cheie not in vazute:
             vazute.add(cheie)
             unice.append(((s, met), ip))
-    solutii = [_solutie(model, s, met, ip) for (s, met), ip in unice[: 1 + max(0, int(reguli.alternative))]]
+    de_afisat = 1 + max(0, int(reguli.alternative))
+    solutii = [_solutie(model, s, met, ip) for (s, met), ip in unice[:de_afisat]]
     mesaje = list(model.mesaje)
     if reguli.propune_etrieri:
         for s in solutii:
@@ -535,8 +600,18 @@ def _propune(grinda: GrindaProiect, reguli: Reguli, t0: float) -> Propunere:
                               f"alternativa {k}, care are.")
                 solutii.insert(0, solutii.pop(k))
             else:
-                mesaje.append("Etrierii nu ajung pentru nicio soluție: " +
-                              "; ".join(f"{e.eticheta}: {e.motiv}" for e in solutii[0].etrieri if not e.ok))
+                for (stare, metrici), profil in unice[de_afisat:]:
+                    s = _solutie(model, stare, metrici, profil)
+                    g = deepcopy(grinda)
+                    aplica(g, s, etrieri=False)
+                    s.etrieri = propune_etrieri(g, reguli)
+                    if s.ok_etrieri:
+                        solutii = [s] + solutii[:de_afisat - 1]
+                        mesaje.append("S-a găsit o armare verificabilă la tăiere după extinderea căutării.")
+                        break
+                else:
+                    mesaje.append("Etrierii nu ajung pentru nicio soluție: " +
+                                  "; ".join(f"{e.eticheta}: {e.motiv}" for e in solutii[0].etrieri if not e.ok))
     prop = Propunere("ok", model, reguli, solutii[0], solutii[1:], mesaje=mesaje, diagnostic=diagnostic)
     prop.verificare = verifica(grinda, solutii[0], reguli)
     if rezerva:
@@ -558,6 +633,9 @@ def aplica(grinda: GrindaProiect, solutie: Solutie, etrieri: bool = True) -> Non
     for d, a in zip(grinda.deschideri, solutie.armare):
         for k, cfg in a.items():
             seteaza_configuratie(d.intrari, k, cfg)
+    if solutie.reazeme_rand1 is not None:
+        for i, d in enumerate(grinda.deschideri):
+            d.rand1_comun_cu_precedenta = i in solutie.reazeme_rand1
     if solutie.redistribuire_camp is not None:
         for d, v in zip(grinda.deschideri, solutie.redistribuire_camp):
             d.intrari["redistribuire_camp"] = deepcopy(v)
@@ -606,6 +684,8 @@ def verifica(grinda: GrindaProiect, solutie: Solutie, reguli: Reguli | None = No
                 prob.append(f"{nume[k]}: ρ = {s.rho:.4f} < ρmin = {s.rho_min:.4f}")
         if not r.ok_completare:
             prob.append("câmp: As sub 50 % din armătura reazemelor (7.3)")
+        if any(not v["ok"] for v in r.ductilitate):
+            prob.extend(m for m in r.mesaje if "ductilitate insuficientă" in m)
         if not r.forte_taietoare.ok_etrieri:
             prob.append(f"etrierii nu mai sunt suficienți: VRd,s = {r.forte_taietoare.V_Rd_s:.1f} < "
                         f"Vetr = {r.forte_taietoare.V_etr:.1f} kN (forța tăietoare crește cu MRd)")

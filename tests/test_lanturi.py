@@ -162,7 +162,7 @@ def test_export_schita_png_si_svg(app, tmp_path):
 # ---------------------------------------------------------------- perete între grinzi, unghi, reguli
 
 
-def perete_intre_grinzi(etaje=("S1",)):
+def perete_intre_grinzi(etaje=("S1",), lungime_perete=1.80, acoperire=None):
     """Pe fiecare etaj: stâlpi la x = 0 și 14.5; grinzile B28 (0–6.35) și B48 (8.15–14.5), legate prin bara
     B47 de peste un perete de 1.80 m (6.35–8.15), ca în modelul real (B47 = „dummy40”). Aceleași etichete pe
     toate etajele, nume unice diferite."""
@@ -170,20 +170,24 @@ def perete_intre_grinzi(etaje=("S1",)):
 
     b = Builder()
     bare = {}
+    fata_dr = 6.35 + lungime_perete
+    capat = fata_dr + 6.35
     for k, et in enumerate(etaje):
         z = 3.0 * (k + 1)
-        for x in (0, 14.5):
+        for x in (0, capat):
             b.n += 1
             top, bot = b.pt(x, 0, z), b.pt(x, 0, z - 3)
             b.md.frames[str(b.n)] = Frame(str(b.n), f"C{b.n}", et, "C40x60", bot, top, (x, 0, z - 3), (x, 0, z),
                                           orientation=COLUMN)
             b.md.node_frames.setdefault(top, []).append(str(b.n))
-        for et_, (x0, x1) in (("B28", (0, 6.35)), ("B47", (6.35, 8.15)), ("B48", (8.15, 14.5))):
+        for et_, (x0, x1) in (("B28", (0, 6.35)), ("B47", (6.35, fata_dr)), ("B48", (fata_dr, capat))):
             n = b.beam((x0, 0, z), (x1, 0, z), story=et)
             b.md.frames[n].label = et_
             bare[et, et_] = n
-        b.wall(f"W{et}", (6.35, 0, z - 3), (8.15, 0, z))
-        b.md.walls[f"W{et}"].story = et
+        L_perete = lungime_perete if acoperire is None else acoperire
+        if L_perete > 0:
+            b.wall(f"W{et}", (6.35, 0, z - 3), (6.35 + L_perete, 0, z))
+            b.md.walls[f"W{et}"].story = et
     return ModelLanturi(b.finish()), bare
 
 
@@ -201,11 +205,65 @@ def test_grinzile_despartite_de_un_perete_scurt_sunt_continue():
 
 def test_peretele_mai_lung_decat_limita_desparte_grinzile():
     ml, bare = perete_intre_grinzi()
-    ml.schimba_perete_max(1.5)
+    ml.schimba_perete_max(1.80)
+    assert len(lant_care_contine(detecteaza(ml, "S1"), bare["S1", "B28"]).spans) == 2
+    ml.schimba_perete_max(1.79)
     assert lant_care_contine(detecteaza(ml, "S1"), bare["S1", "B28"]).id == bare["S1", "B28"]
-    with pytest.raises(EtabsError, match="perete de 1.80 m, mai lung decât limita de 1.50 m"):
+    with pytest.raises(EtabsError, match="perete de 1.80 m, mai lung decât limita de 1.79 m"):
         lant_din_bare(ml, [bare["S1", "B28"], bare["S1", "B48"]])
 
+
+def test_pragul_poate_fi_mai_mic_decat_lungimea_standard_a_unui_perete():
+    ml, bare = perete_intre_grinzi(lungime_perete=0.60)
+    ml.schimba_perete_max(0.50)
+    c = lant_care_contine(detecteaza(ml, "S1"), bare["S1", "B28"])
+    assert c.id == bare["S1", "B28"]
+
+
+@pytest.mark.parametrize("acoperire, mesaj", [(0, "fără perete"), (1.2, "nu este acoperită integral")])
+def test_dummy_ignorat_fara_acoperire_integrala_separa_lantul(acoperire, mesaj):
+    ml, bare = perete_intre_grinzi(lungime_perete=2.0, acoperire=acoperire)
+    a, punte, b = [bare["S1", n] for n in ("B28", "B47", "B48")]
+    ml.ignorate = []
+    assert len(detecteaza(ml, "S1")) == 1
+    ml.ignorate.append("B47")
+    assert [ml.etichete(c) for c in detecteaza(ml, "S1")] == [["B28"], ["B48"]]
+    with pytest.raises(EtabsError, match=mesaj):
+        lant_din_bare(ml, [a, punte, b])
+    c = lant_din_bare(ml, [a, b], fortat=True)
+    assert [d.grup_continuu for d in c.spans] == [0, 1]
+    assert all(punte not in r.elements for r in c.supports)
+    if not acoperire:
+        assert all(r.kind in ("column", "free") for r in c.supports)
+
+
+@pytest.mark.parametrize("lungime, n", [(0.99, 1), (1.0, 2)])
+def test_modul_strict_trece_doar_peste_pereti_sub_un_metru(lungime, n):
+    from beam_calculator.etabs.lanturi import toleranta
+
+    ml, _ = perete_intre_grinzi(lungime_perete=lungime)
+    ml.ignorate = ["B47"]
+    ml.toleranta = toleranta(1.0, doar_stalpi_pereti=True)
+    assert len(detecteaza(ml, "S1")) == n
+
+
+def test_modul_strict_separa_continuitatea_la_reazemul_pe_grinda():
+    from beam_calculator.etabs.lanturi import toleranta
+
+    b = Builder()
+    b.column(0, 0)
+    b.column(10, 0)
+    st = b.beam((0, 0, 3), (5, 0, 3))
+    dr = b.beam((5, 0, 3), (10, 0, 3))
+    b.beam((5, -4, 3), (5, 0, 3))
+    b.beam((5, 0, 3), (5, 4, 3))
+    ml = ModelLanturi(b.finish())
+    assert lant_care_contine(detecteaza(ml), st) is lant_care_contine(detecteaza(ml), dr)
+    ml.toleranta = toleranta(1, doar_stalpi_pereti=True)
+    a = lant_care_contine(detecteaza(ml), st)
+    c = lant_care_contine(detecteaza(ml), dr)
+    assert a is not c
+    assert (a.supports[-1].kind, c.supports[0].kind) == ("beam", "beam")
 
 def _doua_bare_cu_unghi(grade: float):
     b = Builder()
@@ -320,6 +378,7 @@ def test_lant_fortat_peste_peretele_lung_pastreaza_golul():
     c = lant_din_bare(ml, [bare["S1", "B28"], bare["S1", "B48"]], fortat=True)
     assert c.forced and [m.frame for m in c.members] == [bare["S1", "B28"], bare["S1", "B48"]]
     assert [round(d.s0, 2) for d in c.spans] == [0.0, 8.15] and c.length == pytest.approx(14.5)
+    assert [d.grup_continuu for d in c.spans] == [0, 1]
     assert any("Gol de 1.80 m" in w for w in c.warnings)
     assert any("mai lung decât limita" in w for w in c.warnings)
 

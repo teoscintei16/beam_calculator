@@ -29,16 +29,16 @@ from .continuitate.continuity import (
     Span,
     Support,
     _belt_on_wall,
-    _build_member_chains,
-    _make_chain,
     _pair_at_nodes,
     _seq_ends,
     _split_on_wall,
     build_all,
+    construieste_portiuni,
+    secvente_cu_punti,
 )
 from .continuitate.geometry import end_on_beam_hits
 from .continuitate.models import ModelData, Tolerances
-from .furnizor import DateEtabs, SetariEtabs, _eforturi_statii, _verifica_combinatii
+from .furnizor import DateEtabs, SetariEtabs, _diagrama_V_G, _eforturi_statii, _verifica_combinatii
 from ..date_intrare import ClasaDuctilitate
 
 TOLERANTA_ZONA = 0.01  # m, diferență semnalată între zona rigidă ETABS și cea din detecție
@@ -47,10 +47,11 @@ PERETE_TRAVERSAT_MAX = 3.0  # m: un perete mai lung între două grinzi le despa
 IGNORATE_IMPLICIT = ("dummy*",)  # bare de modelare (centuri peste pereți): legături, nu grinzi de calculat
 
 
-def toleranta(perete_max: float = PERETE_TRAVERSAT_MAX) -> Tolerances:
+def toleranta(perete_max: float = PERETE_TRAVERSAT_MAX, *, doar_stalpi_pereti: bool = False) -> Tolerances:
     """Toleranțele detecției pentru calculul grinzilor: coliniaritate până la ±45° (clădiri curbe),
     continuitate peste pereții de cel mult `perete_max` m dintre două grinzi."""
-    return Tolerances(angle_deg=UNGHI_MAX, wall_max_cross=perete_max)
+    return Tolerances(angle_deg=UNGHI_MAX, wall_max_cross=perete_max,
+                      columns_and_short_walls_only=doar_stalpi_pereti)
 
 TIPURI_REAZEM = {
     "column": "stâlp", "wall": "perete", "column+wall": "stâlp + perete", "restraint": "reazem",
@@ -66,13 +67,13 @@ class ModelLanturi:
     fisier: str = ""
     toleranta: Tolerances = field(default_factory=toleranta)
     ignorate: list[str] = field(default_factory=lambda: list(IGNORATE_IMPLICIT))
-    _detectate: list[Chain] | None = None
+    _detectate: tuple | None = None
     _context: tuple | None = None
     _dupa_eticheta: dict | None = None
 
     def ignorata(self, bara: str) -> bool:
         """Bară de modelare (ex. „dummy”): șablonul se potrivește cu secțiunea sau cu eticheta.
-        Rămâne în lanț ca legătură (de exemplu peste un perete), dar nu e grindă de calculat."""
+        Poate apărea ca punte peste un perete confirmat; nu intră în calcul și nu este reazem."""
         f = self.model.frames.get(bara)
         if f is None or not self.ignorate:
             return False
@@ -129,9 +130,12 @@ def citeste_model_lanturi(sap, tol: Tolerances | None = None) -> ModelLanturi:
 
 def detecteaza(ml: ModelLanturi, etaj: str | None = None) -> list[Chain]:
     """Lanțurile detectate automat (calculate o dată, apoi din cache), opțional doar pe un etaj."""
-    if ml._detectate is None:
-        ml._detectate, _, _ = build_all(ml.model, ml.toleranta)
-    return [c for c in ml._detectate if etaj is None or c.story == etaj]
+    cheie = ml.toleranta, tuple(ml.ignorate)
+    if ml._detectate is None or ml._detectate[0] != cheie:
+        excluse = {n for n in ml.model.beam_names if ml.ignorata(n)} | set(ml.model.belt_names)
+        lanturi, _, _ = build_all(ml.model, ml.toleranta, excluse=excluse)
+        ml._detectate = cheie, lanturi
+    return [c for c in ml._detectate[1] if etaj is None or c.story == etaj]
 
 
 def lant_din_bare(ml: ModelLanturi, bare: list[str], fortat: bool = False) -> Chain:
@@ -149,6 +153,9 @@ def lant_din_bare(ml: ModelLanturi, bare: list[str], fortat: bool = False) -> Ch
     necunoscute = [b for b in bare if b not in md.beam_names]
     if necunoscute:
         raise EtabsError(f"Nu sunt grinzi: {', '.join(ml.eticheta(b) if b in md.frames else b for b in necunoscute)}")
+    bare = [b for b in bare if not ml.ignorata(b)]
+    if not bare:
+        raise EtabsError("Selecția nu conține grinzi de calculat.")
     if len({md.frames[b].story for b in bare}) > 1:
         raise EtabsError("Grinzile selectate sunt pe etaje diferite.")
     alese = list(dict.fromkeys(bare))
@@ -162,18 +169,16 @@ def lant_din_bare(ml: ModelLanturi, bare: list[str], fortat: bool = False) -> Ch
 
 def _lant_strict(ml: ModelLanturi, alese: list[str]) -> Chain:
     md, tol = ml.model, ml.toleranta
-    toate = alese + _punti_peste_pereti(ml, alese)
-    _, pereche = _pair_at_nodes(md, toate, tol)
-    secvente, bucle = _build_member_chains(toate, pereche)
+    secvente, bucle, avertizari = secvente_cu_punti(md, alese, _punti_peste_pereti(ml, alese), tol)
+    explicatii = list(dict.fromkeys(w for b in alese for w in avertizari.get(b, ())))
     if bucle:
         raise EtabsError("Grinzile selectate formează o buclă închisă.")
-    secvente = [_fara_punti_la_capete(s, set(alese)) for s in secvente]
-    secvente = [s for s in secvente if s]
     if len(secvente) != 1:
         grupuri = [" + ".join(ml.eticheta(b) for b, _ in s) for s in secvente]
         raise EtabsError(
             "Grinzile selectate nu formează o singură grindă continuă (legate cap la cap, sau printr-un perete, "
             f"sub un unghi de cel mult ±{tol.angle_deg:g}°): " + " | ".join(grupuri)
+            + (" " + " ".join(explicatii) if explicatii else "")
         )
     seq = secvente[0]
     p0, p1 = _seq_ends(md, seq)
@@ -193,7 +198,11 @@ def _lant_strict(ml: ModelLanturi, alese: list[str]) -> Chain:
         raise EtabsError(f"Grinzile {', '.join(ml.eticheta(b) for b in lipsa)} sunt în întregime peste un perete.")
 
     incident, partener, tee, tee_centuri = _context(ml)
-    lant = _make_chain(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri)
+    parti = construieste_portiuni(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri)
+    if len(parti) != 1:
+        raise EtabsError("Grinzile selectate traversează un reazem unde continuitatea nu este permisă.")
+    lant = parti[0]
+    lant.warnings.extend(explicatii)
     lant.id = "+".join(m.frame for m in lant.members)
     return lant
 
@@ -207,17 +216,12 @@ def _lant_fortat(ml: ModelLanturi, alese: list[str], motiv: str) -> Chain:
     continuu și fiecare legătură forțată apar în avertizări."""
     md, tol = ml.model, ml.toleranta
     alese_set = set(alese)
-    toate = alese + _punti_peste_pereti(ml, alese)
-    _, pereche = _pair_at_nodes(md, toate, tol)
-    secvente, bucle = _build_member_chains(toate, pereche)
+    secvente, bucle, _ = secvente_cu_punti(md, alese, _punti_peste_pereti(ml, alese), tol)
     in_bucle = {m for bucla in bucle for m in bucla}
     grupuri: list[tuple[list, frozenset]] = []
     for seq in secvente:
         if {b for b, _ in seq} & in_bucle:
             continue  # buclele se rup în bare izolate
-        seq = _fara_punti_la_capete(seq, alese_set)
-        if not seq:
-            continue
         portiuni, _ = _split_on_wall(md, seq, tol)
         grupuri += [(p, f) for p, f in portiuni if any(b in alese_set for b, _ in p)]
     acoperite = {b for p, _ in grupuri for b, _ in p}
@@ -245,8 +249,11 @@ def _lant_fortat(ml: ModelLanturi, alese: list[str], motiv: str) -> Chain:
     orientate.sort(key=lambda g: g[0])
 
     incident, partener, tee, tee_centuri = _context(ml)
-    lanturi_grup = [(_make_chain(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri), p0, p1)
-                    for _, seq, fortate, p0, p1 in orientate]
+    lanturi_grup = []
+    for _, seq, fortate, _, _ in orientate:
+        for lant in construieste_portiuni(md, seq, incident, partener, tol, "beam", True, fortate, tee, tee_centuri):
+            traseu = [(m.frame, m.reversed) for m in lant.members]
+            lanturi_grup.append((lant, *_seq_ends(md, traseu)))
     avert = [f"Grindă compusă forțat: {motiv}"]
     if len(lanturi_grup) > 1:
         avert.append("Grupuri puse cap la cap: " + " | ".join(
@@ -261,7 +268,7 @@ def _uneste(ml: ModelLanturi, grupuri: list, avert: list[str]) -> Chain:
     plus golul (distanța în spațiu) până la el."""
     membri, noduri, statii, reazeme, deschideri, zone = [], [], [], [], [], []
     decalaj, capat_anterior = 0.0, None
-    for c, p0, p1 in grupuri:
+    for grup, (c, p0, p1) in enumerate(grupuri):
         if capat_anterior is not None:
             gol = math.dist(capat_anterior, p0)
             if gol > 1e-3:
@@ -274,7 +281,8 @@ def _uneste(ml: ModelLanturi, grupuri: list, avert: list[str]) -> Chain:
         reazeme += [replace(r, station=r.station + decalaj) for r in c.supports]
         for d in c.spans:
             deschideri.append(replace(d, index=len(deschideri) + 1, s0=d.s0 + decalaj, s1=d.s1 + decalaj,
-                                      face_s0=d.face_s0 + decalaj, face_s1=d.face_s1 + decalaj))
+                                      face_s0=d.face_s0 + decalaj, face_s1=d.face_s1 + decalaj,
+                                      grup_continuu=grup))
         zone += [{**z, "a": z["a"] + decalaj, "b": z["b"] + decalaj} for z in c.wall_zones]
         avert += [w for w in c.warnings if w not in avert]
         decalaj += c.length
@@ -285,17 +293,15 @@ def _uneste(ml: ModelLanturi, grupuri: list, avert: list[str]) -> Chain:
 
 def _context(ml: ModelLanturi):
     """Perechile din noduri și grinzile traversate, pentru tot modelul (calculate o dată)."""
-    if ml._context is None or ml._context[0] is not ml.toleranta:
+    cheie = ml.toleranta, tuple(ml.ignorate)
+    if ml._context is None or ml._context[0] != cheie:
         md, tol = ml.model, ml.toleranta
-        incident, partener = _pair_at_nodes(md, md.beam_names, tol)
+        reale = [n for n in md.beam_names if not ml.ignorata(n)]
+        incident, partener = _pair_at_nodes(md, reale, tol)
         tee: dict[str, list[str]] = defaultdict(list)
-        for _f, p, g in end_on_beam_hits(md, md.beam_names):
+        for _f, p, g in end_on_beam_hits(md, reale):
             tee[p].append(g)
-        tee_centuri: dict[str, list[str]] = defaultdict(list)
-        if md.belt_names:
-            for _f, p, g in end_on_beam_hits(md, md.beam_names, targets=md.belt_names):
-                tee_centuri[p].append(g)
-        ml._context = (ml.toleranta, (incident, partener, tee, tee_centuri))
+        ml._context = cheie, (incident, partener, tee, {})
     return ml._context[1]
 
 
@@ -312,19 +318,14 @@ def _punti_peste_pereti(ml: ModelLanturi, alese: list[str]) -> list[str]:
         gasit = False
         for b in candidati:
             f = md.frames[b]
-            if b in punti or not ({f.p1, f.p2} & noduri) or not _belt_on_wall(md, b, tol):
+            if b in punti or not ({f.p1, f.p2} & noduri):
+                continue
+            if not ml.ignorata(b) and b not in md.belt_names and not _belt_on_wall(md, b, tol):
                 continue
             punti.append(b)
             noduri |= {f.p1, f.p2}
             gasit = True
     return punti
-
-
-def _fara_punti_la_capete(seq, alese: set[str]):
-    """Scoate punțile de la capetele secvenței (rămân doar cele dintre două bare alese)."""
-    idx = [i for i, (b, _) in enumerate(seq) if b in alese]
-    return seq[idx[0]: idx[-1] + 1] if idx else []
-
 
 def deschideri_de_calcul(ml: ModelLanturi, lant: Chain) -> list[Span]:
     """Deschiderile care au cel puțin o grindă de calculat (nu doar bare ignorate)."""
@@ -399,7 +400,10 @@ def citeste_deschidere(
     if d is None:
         raise EtabsError(f"Lanțul {lant.id} nu are deschiderea {index}.")
     membri = membri_deschidere(lant, d)
-    reali = [m for m in membri if not ml.ignorata(m.frame)] or membri
+    reali = [m for m in membri if not ml.ignorata(m.frame) and m.frame not in ml.model.belt_names]
+    if len(reali) != len(membri):
+        excluse = ", ".join(ml.eticheta(m.frame) for m in membri if m not in reali)
+        raise EtabsError(f"Deschiderea {index} include bare excluse din calcul ({excluse}). Verifică poziția pereților.")
     eticheta = "+".join(ml.eticheta(m.frame) for m in reali)
     avertizari: list[str] = []
     surse: dict[str, str] = {}
@@ -411,9 +415,6 @@ def citeste_deschidere(
         avertizari.append(
             f"Secțiunea se schimbă în deschidere ({', '.join(sectiuni)}); s-a folosit secțiunea primei bare."
         )
-    if len(reali) < len(membri):
-        avertizari.append("Deschiderea conține bare ignorate (" + ", ".join(
-            ml.eticheta(m.frame) for m in membri if m not in reali) + "); eforturile lor sunt incluse.")
 
     with unitati(sap):
         primul = citire.obiect_frame(sap, reali[0].frame)
@@ -468,7 +469,7 @@ def citeste_deschidere(
         zona_rigida_i=zi, zona_rigida_j=zj,
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
-        surse=surse, avertizari=avertizari,
+        surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(grav),
     )
 
 
@@ -496,6 +497,7 @@ def grinda_din_lant(sap, ml: ModelLanturi, lant: Chain, setari: SetariEtabs = Se
     from ..proiect import MATERIALE_IMPLICITE, DeschidereProiect, GrindaProiect, date_etabs_ca_dict, intrari_din_etabs
 
     deschideri = []
+    grup_anterior = None
     for k, d in enumerate(deschideri_de_calcul(ml, lant), start=1):
         de = citeste_deschidere(sap, ml, lant, d.index, setari)
         st, dr = reazeme_deschidere(lant, d)
@@ -503,7 +505,9 @@ def grinda_din_lant(sap, ml: ModelLanturi, lant: Chain, setari: SetariEtabs = Se
             index=k, eticheta=de.eticheta, nume=de.nume, intrari=intrari_din_etabs(de),
             reazem_st=_reazem_proiect(st, "after"), reazem_dr=_reazem_proiect(dr, "before"),
             s0=round(d.s0, 4), etabs=date_etabs_ca_dict(de),
+            separata_de_precedenta=grup_anterior is not None and grup_anterior != d.grup_continuu,
         ))
+        grup_anterior = d.grup_continuu
     if not deschideri:
         raise EtabsError(f"Lanțul {ml.titlu(lant)} nu are deschideri de calculat (doar bare ignorate).")
     return GrindaProiect(
@@ -562,6 +566,9 @@ def reciteste_grinda(sap, ml: ModelLanturi, g, setari: SetariEtabs = SetariEtabs
     for vechi, d in zip(g.deschideri, nou.deschideri):
         vechi.intrari = intrari_din_etabs(_DateDinDict(d.etabs), vechi.intrari)
         vechi.etabs, vechi.reazem_st, vechi.reazem_dr, vechi.s0 = d.etabs, d.reazem_st, d.reazem_dr, d.s0
+        vechi.separata_de_precedenta = d.separata_de_precedenta
+        if vechi.separata_de_precedenta:
+            vechi.rand1_comun_cu_precedenta = False
         vechi.eticheta, vechi.nume, vechi.rezultat = d.eticheta, d.nume, None
     g.lant_id, g.membri, g.avertizari, g.pozitie = nou.lant_id, nou.membri, nou.avertizari, nou.pozitie
 
@@ -573,6 +580,7 @@ class _DateDinDict:
         from types import SimpleNamespace as NS
         self.b, self.h, self.L = d["b"], d["h"], d["L"]
         self.surse = d.get("surse", {})
+        self.diagrama_V_G = d.get("diagrama_V_G", ())
         self.capat_i, self.capat_j, self.camp = (NS(**{k: v for k, v in d[c].items() if k in ("statie", "M_max", "M_min", "V_G")})
                                                  for c in ("capat_i", "capat_j", "camp"))
         dc = d.get("clasa_ductilitate")

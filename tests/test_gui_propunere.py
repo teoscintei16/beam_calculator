@@ -58,6 +58,37 @@ def test_editorul_regulilor_intoarce_aceleasi_reguli(app):
     assert [c.cheie for c in dlg.reguli().criterii_simpla][:2] == ["diametru_max", "randuri"]
 
 
+def test_calareti_locali_implicit_si_dezactivare_salvata(app, tmp_path):
+    dlg = DialogReguli(Reguli())
+    assert dlg.editori["calareti_locali"].w.isChecked()
+    dlg.editori["calareti_locali"].w.setChecked(False)
+    cale = tmp_path / "reguli.json"
+    dlg.reguli().salveaza(cale)
+    assert not Reguli.incarca(cale).calareti_locali
+    vechi = Reguli.din_dict({"reazem_comun": "rand1"})
+    assert vechi.reazem_comun == "da" and vechi.calareti_locali
+
+
+def test_perechile_de_pasi_din_interfata_ajung_in_propunere(app, tmp_path):
+    from beam_calculator.propunere.etrieri import propune_etrieri
+    from tests.test_propunere import grinda
+
+    dlg = DialogReguli(Reguli())
+    dlg.editori["etrieri_pasuri_reazem"].w.setText("100, 80")
+    dlg.editori["etrieri_pasuri_camp"].w.setText("150, 150")
+    dlg.editori["etrieri_seturi_max"].w.setValue(1)
+    dlg.editori["etrieri_permite_rezerva"].w.setChecked(False)
+    cale = tmp_path / "reguli.json"
+    dlg.reguli().salveaza(cale)
+    r = Reguli.incarca(cale)
+    assert r.etrieri_pasuri_reazem == [100, 80] and r.etrieri_pasuri_camp == [150, 150]
+    e = propune_etrieri(grinda(1, [(50, 50, 50)]), r)[0]
+    assert e.ok and len(e.seturi) == 1 and e.seturi[0][1:] == [100, 2, 150]
+    dlg.editori["etrieri_pasuri_camp"].w.setText("150")
+    with pytest.raises(ValueError, match="același număr"):
+        dlg.reguli()
+
+
 def test_editorul_semnaleaza_valorile_gresite(app):
     dlg = DialogReguli(Reguli())
     dlg.profile.item(0, 1).setText("abc")
@@ -69,7 +100,8 @@ def test_dialogul_propunerii_si_alternativele(app):
     g = grinda(2, [(80, 90, 200), (190, 70, 85)])
     dlg = DialogPropunere(g, Reguli())
     assert dlg.p.ok and dlg.btn_aplica.isEnabled()
-    assert dlg.tabel.rowCount() == len(dlg.p.model.zone) == 5
+    assert dlg.tabel.rowCount() == len(dlg.p.model.zone) == 6
+    assert "rândul 1 comun, călăreți locali" in dlg.lbl_info.text()
     assert dlg.cb_solutie.count() == 1 + Reguli().alternative
     dlg.cb_solutie.setCurrentIndex(2)
     assert dlg.solutie() is dlg.p.alternative[1]
@@ -217,6 +249,8 @@ def test_butonul_redistribuirii_verticale_activeaza_aplica_si_anuleaza(fereastra
     from beam_calculator.gui.dialog_vertical import DialogVertical
     fereastra.proiect = _proiect_vertical()
     tinta = fereastra.proiect.grinzi[1]
+    for g in fereastra.proiect.grinzi:
+        fereastra.arata_grinda(g.id)
     tab = fereastra.arata_grinda(tinta.id)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
@@ -283,6 +317,8 @@ def test_redistribuirile_automate_si_in_plan_din_fereastra(fereastra, monkeypatc
     M = min(cap["jos"], cap["dr"])
     fereastra.proiect = _stiva(M, 1.09)
     tinta = next(x for x in fereastra.proiect.grinzi if x.titlu == "B1" and x.etaj == "E3")
+    for g in fereastra.proiect.grinzi:
+        fereastra.arata_grinda(g.id)
     tab = fereastra.arata_grinda(tinta.id)
     texte = []
     monkeypatch.setattr(DialogText, "exec", lambda dlg: texte.append(dlg.text.toPlainText()) or 0)
@@ -362,6 +398,9 @@ def test_schita_interactiva_editare_delta_si_transfer(fereastra):
     paralela = next(x for x in fereastra.proiect.grinzi if x.titlu == "B2" and x.etaj == "E3")
     assert {tinta.id, sus.id} <= gid and paralela.id not in gid
     assert {t.i for t in p.vedere._index if t.rol != "transfer"} == {0}
+    assert p.transfer(Tinta("raport", tinta.id, 0, "dr"), Tinta("raport", sus.id, 0, "dr"), executa=False) is None
+    fereastra.arata_grinda(sus.id)
+    fereastra.arata_grinda(tinta.id)
     dlg = p.transfer(Tinta("raport", tinta.id, 0, "dr"), Tinta("raport", sus.id, 0, "dr"), executa=False)
     assert dlg is not None and len(dlg.bife) == 1
     dlg.sb.setValue(2.0)
@@ -377,6 +416,8 @@ def test_schita_interactiva_editare_delta_si_transfer(fereastra):
     p.seteaza_mod("plan")
     gid = {t.gid for t in p.vedere._index}
     assert {tinta.id, paralela.id} <= gid and sus.id not in gid
+    fereastra.arata_grinda(paralela.id)
+    fereastra.arata_grinda(tinta.id)
     dlg2 = p.transfer(Tinta("raport", tinta.id, 0, "dr"), Tinta("raport", paralela.id, 0, "dr"), executa=False)
     assert dlg2 is not None and len(dlg2.bife) == 2 and dlg2.sb.value() == pytest.approx(2.0)
     p.anuleaza_grup(transfer[0].i)
@@ -413,7 +454,7 @@ def test_schita_interactiva_reazem_spre_reazem(fereastra):
 def test_schita_interactiva_etrieri(fereastra):
     from PySide6.QtCore import QPoint
     from beam_calculator.gui.schita_interactiva import parseaza_etrieri, parseaza_inclinate
-    assert parseaza_etrieri("Ø8/150 (2 ram.) + 10/100 x4") == [[8, 150.0, 2], [10, 100.0, 4]]
+    assert parseaza_etrieri("Ø8/150 (2 ram.) + 10/100 x4") == [[8, 150.0, 2], [10, 100.0, 2], [10, 100.0, 2]]
     assert parseaza_inclinate("2Ø16") == [2, 16] and parseaza_inclinate("") is None
     with pytest.raises(ValueError):
         parseaza_etrieri("Ø7/150")
@@ -426,13 +467,14 @@ def test_schita_interactiva_etrieri(fereastra):
     rez = p.propune_etrierii([0])
     assert rez and tab.g.deschideri[0].intrari["etrieri"]
     pop = p.editeaza_etrieri(0, QPoint(0, 0))
-    sd, ss, sn = pop.w_etr[0]
+    sd, ss, sn, sc = pop.w_etr[0]
     sd.setCurrentIndex(sd.findData(10))
     ss.setValue(100)
     sn.setValue(2)
+    sc.setValue(150)
     pop.sn_i.setValue(0)
     pop.aplica()
-    assert tab.g.deschideri[0].intrari["etrieri"] == [[10, 100.0, 2]]
+    assert tab.g.deschideri[0].intrari["etrieri"] == [[10, 100.0, 2, 150.0]]
     assert tab.g.deschideri[0].intrari["inclinate"] is None
     pop._adauga()
     pop.aplica()

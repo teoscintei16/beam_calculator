@@ -102,7 +102,8 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
     (combinații, **+ grupă**, cel mult 3: n × Ø), sau textul scris direct („2Ø25 + 2Ø20 / 2Ø20”); pe un reazem comun
     se schimbă ambele fețe;
   - **click pe etrieri / barele înclinate** (în Ansamblu, eticheta „etrieri …” sub fiecare câmp) → rândurile de etrieri
-    (Ø, pas, ramuri; **+ rând de etrieri**), barele înclinate (n × Ø, 0 = fără), pasul maxim din DC, **Propune** (motorul);
+    (Ø, pas la reazeme, pas în câmp; **+ set de etrieri** adaugă două ramuri), barele înclinate (n × Ø, 0 = fără),
+    pasul maxim din DC și **Propune** (motorul);
   - **click pe M_Rd / M_Ed** → valorile secțiunii; pe un reazem și δ reazem → câmp (cu δ necesar și limita);
   - modificările se aplică **pe loc, fără Enter** (la ~0.25 s după ultima schimbare): deschiderile atinse se
     recalculează cu calculul clasic, schița și valorile din fereastra mică se actualizează, fereastra rămâne deschisă;
@@ -112,14 +113,14 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
       (prag MRd / MEd ≥ 0.9, surplus suficient); fețele aceluiași reazem interior se redistribuie automat;
     - în vederea **Pe verticală** (aceeași grindă – în tabul unei deschideri doar acea deschidere – pe ±2 etaje) sau
       **În plan** (grinda și grinzile paralele de pe etaj) spre reazemul altei grinzi → transferul momentului din seism
-      (de unde → unde; cât, în dialog, cu limitele din reguli);
+      (de unde → unde; cât, în dialog, cu limitele din reguli). Deschide taburile grinzilor participante înainte
+      de transfer;
   - săgețile existente se desenează (δ, reazem → reazem cu ΔM, transferuri, „seism × k” lângă reazeme); click sau
     click dreapta pe o săgeată → anulare;
   - verificările complete rămân în „Rezultate” și în raport.
-- **Propune și calculează tot** (bara de sus, *Grindă*, Ctrl+Shift+R): propunerea de armare pentru toate grinzile
-  proiectului (regulile proiectului); unde nu ajunge, redistribuirile automate (se aplică doar dacă ajung); apoi
-  calculul tuturor grinzilor și un rezumat pe grinzi (✔ / ✘ și ce s-a folosit). Cere confirmare: armarea introdusă
-  se înlocuiește.
+- **Propune și calculează tot** (bara de sus, *Grindă*, Ctrl+Shift+R) pornește de la eforturile brute și verifică
+  armarea tuturor grinzilor. Confirmarea menționează înlocuirea armării și eliminarea redistribuirilor salvate.
+  Redistribuirile se pot cere ulterior din tabul grinzii.
 
 ## Propunerea de armare și raportul
 

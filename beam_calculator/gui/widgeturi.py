@@ -33,15 +33,21 @@ def intreg(minim: int, maxim: int, valoare: int = 0) -> QSpinBox:
     return w
 
 
-def diametru(optional: bool = False, valoare: int = 0) -> QComboBox:
+def diametru(optional: bool = False, valoare: float = 0) -> QComboBox:
     """Diametre standard; cu `optional`, primul element „—” înseamnă 0 (fără grupa a doua)."""
     w = QComboBox()
     if optional:
         w.addItem("—", 0)
     for d in DIAMETRE:
         w.addItem(f"Ø{d}", d)
-    seteaza_combo(w, valoare)
+    seteaza_diametru(w, valoare)
     return w
+
+
+def seteaza_diametru(w: QComboBox, valoare: float) -> None:
+    if valoare > 0 and w.findData(valoare) < 0:
+        w.addItem(f"Ø{valoare:g}", valoare)
+    seteaza_combo(w, valoare)
 
 
 def seteaza_combo(w: QComboBox, data) -> None:

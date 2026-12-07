@@ -95,8 +95,8 @@ class PanouLant(QWidget):
         self.sb_perete.setSuffix(" m")
         self.sb_perete.setValue(PERETE_TRAVERSAT_MAX)
         self.sb_perete.setToolTip(
-            "Două grinzi despărțite de un perete cel mult atât de lung rămân continue (armarea trece prin perete).\n"
-            "Un perete mai lung le desparte. Bare care se întâlnesc sub un unghi de peste ±45° nu sunt niciodată continue."
+            "Lungimea maximă parcursă de grindă peste perete pentru a păstra continuitatea armării.\n"
+            "Peste prag, fiecare parte are reazemul și armarea ei."
         )
         sus = QHBoxLayout()
         for w in (QLabel("Etaj:"), self.cb_etaj, self.btn_sus, self.btn_jos):
@@ -105,7 +105,7 @@ class PanouLant(QWidget):
         for w in (self.rb_manual, self.rb_auto, self.btn_pachete):
             sus.addWidget(w)
         sus.addSpacing(12)
-        sus.addWidget(QLabel("Perete traversat ≤"))
+        sus.addWidget(QLabel("Traversare perete ≤"))
         sus.addWidget(self.sb_perete)
         sus.addStretch()
         self.txt_cauta = QLineEdit()

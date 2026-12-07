@@ -1,6 +1,6 @@
 """Test rapid pe ETABS-ul deschis: afișează ce se extrage pentru o grindă.
 
-    python -m beam_calculator.etabs <eticheta> <etaj> [--enve ENVE] [--gs GS]
+    python -m beam_calculator.etabs <eticheta> <etaj> --enve <combinație> --gs <combinație>
 
 Păstrat pentru compatibilitate; aceeași comandă e și în CLI-ul general:
 `python -m beam_calculator etabs grinda <eticheta> <etaj> [--seism ENVE] [--grav GS] [--json]`.
@@ -11,29 +11,24 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .conexiune import EtabsError, ataseaza
-from .furnizor import SetariEtabs, citeste_grinda
-
 
 def main(argv: list[str] | None = None) -> int:
-    for flux in (sys.stdout, sys.stderr):  # consola Windows redirecționată nu e UTF-8
-        if hasattr(flux, "reconfigure"):
-            flux.reconfigure(encoding="utf-8", errors="replace")
-    p =argparse.ArgumentParser(prog="python -m beam_calculator.etabs", description=__doc__.splitlines()[0])
+    from ..cli import main as cli
+
+    p = argparse.ArgumentParser(prog="python -m beam_calculator.etabs", description=__doc__.splitlines()[0])
     p.add_argument("eticheta", help="eticheta grinzii, ex. B12")
     p.add_argument("etaj", help="numele etajului, ex. Story3")
-    p.add_argument("--enve", default=SetariEtabs.combinatie_seismica, help="înfășurătoarea seismică (implicit ENVE)")
-    p.add_argument("--gs", default=SetariEtabs.combinatie_gravitationala, help="combinația gravitațională (implicit GS)")
+    p.add_argument("--enve", help="combinația ETABS pentru M")
+    p.add_argument("--gs", help="combinația gravitațională")
+    p.add_argument("--json", action="store_true", help="rezultat JSON")
     a = p.parse_args(argv)
-
-    try:
-        d = citeste_grinda(ataseaza(), a.eticheta, a.etaj, SetariEtabs(a.enve, a.gs))
-    except EtabsError as e:
-        print(f"EROARE: {e}", file=sys.stderr)
-        return 1
-
-    print(afiseaza(d))
-    return 0
+    args = ["etabs", "grinda", a.eticheta, a.etaj]
+    for optiune, valoare in (("--seism", a.enve), ("--grav", a.gs)):
+        if valoare is not None:
+            args.extend((optiune, valoare))
+    if a.json:
+        args.append("--json")
+    return cli(args)
 
 
 def afiseaza(d) -> str:
@@ -47,9 +42,10 @@ def afiseaza(d) -> str:
     out.append(f"  {'':5} {'stație [m]':>10} {'M max':>10} {'M min':>10} {'V_G':>10}")
     for nume, s in (("I", d.capat_i), ("câmp", d.camp), ("J", d.capat_j)):
         out.append(f"  {nume:5} {s.statie:10.3f} {s.M_max:10.2f} {s.M_min:10.2f} {s.V_G:10.2f}")
-    loc, M = max((("I", d.capat_i.M_max), ("câmp", d.camp.M_max), ("J", d.capat_j.M_max)), key=lambda x: abs(x[1]))
-    out.append(f"  M_Ed,jos = max(|M max| la I, câmp, J) = {abs(M):.2f} kNm  (guvernează: {loc})")
-    out.append(f"Câmp: stația {d.camp.statie:.3f} m, cea mai apropiată de L/2 = {d.L / 2:.3f} m. Rândurile ETABS:")
+    loc, M = max((("I", d.capat_i.M_max), ("câmp", d.camp.M_max), ("J", d.capat_j.M_max),
+                  ("fără M pozitiv", 0.0)), key=lambda x: x[1])
+    out.append(f"  M_Ed,jos = max(0, M max la I, câmp, J) = {M:.2f} kNm  (guvernează: {loc})")
+    out.append(f"Câmp: maximul M3 pe stațiile interioare, la {d.camp.statie:.3f} m. Rândurile ETABS:")
     out += _detaliu(d.camp)
     out.append("Surse:")
     for k, v in d.surse.items():

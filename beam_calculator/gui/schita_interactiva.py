@@ -51,11 +51,15 @@ from .. import redistribuire_camp as rc
 from .. import redistribuire_manuala as rm
 from .. import redistribuire_plan as rp
 from .. import redistribuire_verticala as rv
+from ..date_intrare import SetEtrieri, etrieri_din_liste
 from ..formatare import raport as fmt_raport
-from ..proiect import RANDURI_MAXIM, abateri_reguli, configuratie, seteaza_configuratie
-from .armare_schita import GRINDA, MARCAJ, TEXT_MIC, VedereDesen, _Desen, deseneaza_ansamblu, deseneaza_deschidere
+from ..proiect import RANDURI_MAXIM, abateri_reguli, configuratie, fata_vecina, seteaza_configuratie
+from ..propunere.etrieri import etrier_text
+from .armare_schita import (
+    GRINDA, MARCAJ, TEXT_MIC, VedereDesen, _Desen, deseneaza_ansamblu, deseneaza_deschidere, fete_rand1_continuu,
+)
 from .tema import tema
-from .widgeturi import DIAMETRE
+from .widgeturi import DIAMETRE, numar, seteaza_diametru
 
 Tinta = namedtuple("Tinta", "rol gid i cheie")
 NUME = {"st": "reazem stânga", "dr": "reazem dreapta", "jos": "câmp (jos)"}
@@ -119,7 +123,7 @@ _GRUPA = re.compile(r"^\s*(\d+)\s*(?:Ø|Φ|φ|ø|fi)\s*(\d+(?:[.,]\d+)?)\s*$", r
 
 
 def text_etrieri(etrieri) -> str:
-    return " + ".join(f"Ø{float(d):g}/{float(s):g} ({int(n)} ram.)" for d, s, n in etrieri or [])
+    return " + ".join(etrier_text(e) for e in etrieri_din_liste(etrieri or []))
 
 
 def _num(d: float):
@@ -142,7 +146,7 @@ def parseaza_etrieri(s: str) -> list[list]:
         out.append([_num(d), pas, n])
     if not out:
         raise ValueError("cel puțin un rând de etrieri")
-    return out
+    return [e.ca_lista() for e in etrieri_din_liste(out)]
 
 
 def parseaza_inclinate(s: str):
@@ -377,8 +381,7 @@ def _combo_diametru(valori, d) -> QComboBox:
     cb = QComboBox()
     for x in valori:
         cb.addItem(f"Ø{x:g}", x)
-    k = min(range(len(valori)), key=lambda j: abs(valori[j] - float(d)))
-    cb.setCurrentIndex(k)
+    seteaza_diametru(cb, float(d))
     return cb
 
 
@@ -436,9 +439,11 @@ class EditorArmare(_EditorLive):
         self.camp.setMinimumWidth(320)
         self.camp.textEdited.connect(self._text_scris)
         self.l.addWidget(self.camp)
-        comun = [j for j, c_ in ((i - 1, "st"), (i + 1, "dr")) if c_ == cheie and 0 <= j < len(g.deschideri)]
-        if comun and g.armare_continua:
-            self.eticheta(f"Reazem comun cu D{comun[0] + 1}: armătura se schimbă pe ambele fețe.", True)
+        vecina = fata_vecina(g, i, cheie)
+        if vecina and (g.armare_continua or vecina[2]):
+            j, _, doar_rand1 = vecina
+            text = "Rândul 1 se schimbă pe ambele fețe." if doar_rand1 else "Armătura se schimbă pe ambele fețe."
+            self.eticheta(f"Reazem comun cu D{j + 1}. {text}", True)
         self.info = self.eticheta("")
         self.err = self.eticheta("")
         self.err.setStyleSheet(f"color: {tema().c['eroare']}")
@@ -582,7 +587,7 @@ class EditorEtrieri(_EditorLive):
         super().__init__(panou, f"D{d.index} – etrieri și bare înclinate")
         self.i = i
         x = d.intrari
-        self.etr = [list(e) for e in (x.get("etrieri") or [[8, 150, 2]])]
+        self.etr = [e.ca_lista() for e in etrieri_din_liste(x.get("etrieri") or [[8, 150, 2]])]
         incl = x.get("inclinate")
         self.incl = [int(incl[0]), float(incl[1])] if incl and int(incl[0]) > 0 else [0, 16.0]
         self.corp = QWidget()
@@ -606,26 +611,29 @@ class EditorEtrieri(_EditorLive):
     def _construieste(self) -> None:
         _goleste(self.l_corp)
         self.w_etr = []
-        for k, (dw, s, n) in enumerate(self.etr):
+        for k, e in enumerate(etrieri_din_liste(self.etr)):
             lr = QHBoxLayout()
-            lr.addWidget(QLabel("etrieri" if k == 0 else "+"))
-            sd = _combo_diametru(DIAMETRE, dw)
-            ss = _spin(50, 400, int(float(s)), 5, " mm")
-            sn = _spin(2, 8, int(n), 1, " ram.")
-            for w_ in (sd, ss, sn):
+            lr.addWidget(QLabel(f"Set {k + 1}"))
+            sd = _combo_diametru(DIAMETRE, e.diametru)
+            ss = numar(1, 1000, 2, "mm", e.pas)
+            sn = _spin(2, max(2, e.ramuri), e.ramuri, 1, " ram.")
+            sc = numar(0, 1000, 2, "mm", e.pas_camp or 0)
+            sc.setSpecialValueText("Ca la reazem")
+            for w_ in (sd, QLabel("reazem"), ss, QLabel("câmp"), sc, sn):
                 lr.addWidget(w_)
             sd.currentIndexChanged.connect(self._din_widgeturi)
             ss.valueChanged.connect(self._din_widgeturi)
             sn.valueChanged.connect(self._din_widgeturi)
+            sc.valueChanged.connect(self._din_widgeturi)
             if len(self.etr) > 1:
                 b = QToolButton()
                 b.setText("×")
                 b.clicked.connect(lambda _=False, k=k: self._sterge(k))
                 lr.addWidget(b)
             lr.addStretch(1)
-            self.w_etr.append((sd, ss, sn))
+            self.w_etr.append((sd, ss, sn, sc))
             self.l_corp.addLayout(lr)
-        b = QPushButton("+ rând de etrieri")
+        b = QPushButton("+ set de etrieri")
         b.setAutoDefault(False)
         b.setToolTip("Etrieri suplimentari (ex. un etrier interior pentru mai multe ramuri)")
         b.clicked.connect(self._adauga)
@@ -635,7 +643,7 @@ class EditorEtrieri(_EditorLive):
         self.l_corp.addLayout(lb)
         li = QHBoxLayout()
         li.addWidget(QLabel("bare înclinate / direcție:"))
-        self.sn_i = _spin(0, 8, self.incl[0])
+        self.sn_i = _spin(0, 12, self.incl[0])
         self.sd_i = _combo_diametru(DIAM_BARE, self.incl[1])
         self.sn_i.valueChanged.connect(self._din_widgeturi)
         self.sd_i.currentIndexChanged.connect(self._din_widgeturi)
@@ -647,12 +655,14 @@ class EditorEtrieri(_EditorLive):
         self.adjustSize()
 
     def _din_widgeturi(self, *_) -> None:
-        self.etr = [[sd.currentData(), float(ss.value()), sn.value()] for sd, ss, sn in self.w_etr]
+        self.etr = [SetEtrieri(sd.currentData(), ss.value(), sn.value(), sc.value() or None).ca_lista()
+                    for sd, ss, sn, sc in self.w_etr]
         self.incl = [self.sn_i.value(), self.sd_i.currentData()]
         self.schimbat()
 
     def _adauga(self) -> None:
-        self.etr.append(list(self.etr[-1]))
+        e = SetEtrieri.din_lista(self.etr[-1])
+        self.etr.append(SetEtrieri(e.diametru, e.pas, 2, e.pas_camp).ca_lista())
         self._construieste()
         self.schimbat()
 
@@ -663,9 +673,9 @@ class EditorEtrieri(_EditorLive):
 
     def aplica(self) -> None:
         x = self.panou.tab.sincronizeaza().deschideri[self.i].intrari
-        etr = [[_num(d), float(s), int(n)] for d, s, n in self.etr]
+        etr = [e.ca_lista() for e in etrieri_din_liste(self.etr)]
         inc = [int(self.incl[0]), _num(self.incl[1])] if self.incl[0] > 0 else None
-        if etr != [[_num(d), float(s), int(n)] for d, s, n in x.get("etrieri") or []] or inc != x.get("inclinate"):
+        if etr != [e.ca_lista() for e in etrieri_din_liste(x.get("etrieri") or [])] or inc != x.get("inclinate"):
             x["etrieri"], x["inclinate"] = etr, inc
             self.panou.tab.recalculeaza([self.i])
         self._info()
@@ -674,7 +684,7 @@ class EditorEtrieri(_EditorLive):
         self._timer.stop()
         self.panou.propune_etrierii([self.i])
         x = self.panou.tab.g.deschideri[self.i].intrari
-        self.etr = [list(e) for e in (x.get("etrieri") or [[8, 150, 2]])]
+        self.etr = [e.ca_lista() for e in etrieri_din_liste(x.get("etrieri") or [[8, 150, 2]])]
         incl = x.get("inclinate")
         self.incl = [int(incl[0]), float(incl[1])] if incl and int(incl[0]) > 0 else [0, 16.0]
         self._construieste()
@@ -811,7 +821,8 @@ class DesenSchita:
         if self._o_deschidere:
             i = self.indici[0]
             d = g.deschideri[i]
-            deseneaza_deschidere(s, d, g.materiale, c, self.titlu_deschidere(d), d.rezultat, i=i)
+            deseneaza_deschidere(s, d, g.materiale, c, self.titlu_deschidere(d), d.rezultat, i=i,
+                                 rand1_continuu=fete_rand1_continuu(g, i))
         else:
             deseneaza_ansamblu(s, g, c, g.titlu + (f" · etaj {g.etaj}" if g.etaj else ""))
         for it in s.items():
@@ -1276,13 +1287,14 @@ class SchitaInteractiva(QWidget):
         g = self.tab.sincronizeaza()
         seteaza_configuratie(g.deschideri[i].intrari, cheie, cfg)
         atinse = [i]
-        if g.armare_continua:
-            if cheie == "st" and i > 0:
-                seteaza_configuratie(g.deschideri[i - 1].intrari, "dr", cfg)
-                atinse.append(i - 1)
-            elif cheie == "dr" and i + 1 < len(g.deschideri):
-                seteaza_configuratie(g.deschideri[i + 1].intrari, "st", cfg)
-                atinse.append(i + 1)
+        vecina = fata_vecina(g, i, cheie)
+        if vecina and (g.armare_continua or vecina[2]):
+            j, fata, doar_rand1 = vecina
+            intrari = g.deschideri[j].intrari
+            if doar_rand1:
+                cfg = arm.normalizeaza(cfg)[:1] + configuratie(intrari, fata)[1:]
+            seteaza_configuratie(intrari, fata, cfg)
+            atinse.append(j)
         self.tab.recalculeaza(atinse)
 
     def propune_etrierii(self, indici) -> list:
@@ -1315,7 +1327,10 @@ class SchitaInteractiva(QWidget):
         if red.fete_comune(g, cedeaza, preia):
             return ("Fețele aceluiași reazem interior: redistribuirea între ele e automată (galben ⇄ pe schiță), "
                     "nu trebuie trasă.")
-        red.seteaza_manual(g, cedeaza, preia)
+        try:
+            red.seteaza_manual(g, cedeaza, preia)
+        except ValueError as e:
+            return str(e)
         self.tab.recalculeaza([cedeaza[0], preia[0]])
         t = self._transfer_reazem(cedeaza)
         if t is None:
@@ -1365,8 +1380,18 @@ class SchitaInteractiva(QWidget):
         gs, gd = self._grinda(src.gid), self._grinda(dst.gid)
         if pr is None or gs is None or gd is None:
             return None
+        deschise = self.tab.grinzi_deschise()
+        if not {gs.id, gd.id} <= deschise:
+            self.lbl.setText("Deschide taburile ambelor grinzi înainte de transfer.")
+            return None
         sens, sens_d = SENS[src.cheie], SENS[dst.cheie]
+        gr = rm.grup(gs, src.i, sens)
+        if any(x.id not in deschise and any(r.get("grup") == gr for d in x.deschideri
+                                            for r in rv.inregistrari(d.intrari)) for x in pr.grinzi):
+            self.lbl.setText("Deschide și grinzile din transferul existent înainte de a-l modifica.")
+            return None
         tinta_, cand = rm.candidati(pr, gs, src.i, sens, self._reguli())
+        cand = [k for k in cand if k.membru.grinda.id in deschise]
         c = next((k for k in cand if k.membru.grinda is gd and k.membru.j == dst.i and k.membru.sens == sens_d), None)
         if c is None:
             alte = [k for k in cand if k.membru.grinda is gd]
@@ -1380,7 +1405,6 @@ class SchitaInteractiva(QWidget):
                 msg = f"Pe verticală preia doar aceeași deschidere: D{src.i + 1}."
             self.lbl.setText(msg)
             return None
-        gr = rm.grup(gs, src.i, sens)
         deja, reducere = set(), 0.0
         for x in pr.grinzi:
             for j, d in enumerate(x.deschideri):
@@ -1404,6 +1428,10 @@ class SchitaInteractiva(QWidget):
         return dlg
 
     def aplica_transfer(self, gs, j: int, sens: str, tinta_, cand) -> None:
+        deschise = self.tab.grinzi_deschise()
+        if gs.id not in deschise or any(c.ales and c.membru.grinda.id not in deschise for c in cand):
+            self.lbl.setText("Deschide taburile grinzilor participante înainte de transfer.")
+            return
         atinse = rm.aplica(self.proiect(), gs, j, sens, tinta_, cand)
         self.tab.dupa_redistribuire(atinse)
         self.lbl.setText(f"Transfer aplicat: {len(atinse)} grinzi modificate și recalculate.")

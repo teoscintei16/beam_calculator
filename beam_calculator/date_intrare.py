@@ -39,7 +39,8 @@ class Eforturi:
     M_min_L: float  # kNm, ENVE, capăt drept
     V_G_0: float  # kN, GS, capăt stâng
     V_G_L: float  # kN, GS, capăt drept
-    M_max_camp: float  # kNm, ENVE, câmp (stația cea mai apropiată de L/2)
+    M_max_camp: float  # kNm, maxim în interiorul deschiderii, din combinația aleasă
+    V_G_statii: tuple[tuple[float, float], ...] = ()  # poziția relativă și |V_G| [kN]
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,32 @@ class SetEtrieri:
     diametru: float  # Øw, mm
     pas: float  # s, mm
     ramuri: int = 2  # nr
+    pas_camp: float | None = None  # s separată în câmp; None = același pas în deschidere
+
+    @classmethod
+    def din_lista(cls, lista) -> "SetEtrieri":
+        d, s, n, *camp = lista
+        return cls(float(d), float(s), int(n), float(camp[0]) if camp and camp[0] is not None else None)
+
+    def ca_lista(self) -> list:
+        return [self.diametru, self.pas, self.ramuri] + ([self.pas_camp] if self.pas_camp is not None else [])
+
+
+def etrieri_din_liste(liste) -> tuple[SetEtrieri, ...]:
+    """Compatibilitate cu seturile vechi cu un număr par de ramuri, la aceeași arie pe pas."""
+    out = []
+    for lista in liste:
+        s = SetEtrieri.din_lista(lista)
+        if s.ramuri > 2 and s.ramuri % 2 == 0:
+            out.extend([SetEtrieri(s.diametru, s.pas, 2, s.pas_camp)] * (s.ramuri // 2))
+        else:
+            out.append(s)
+    return tuple(out)
+
+
+def lungime_zona_reazem(dc: str, h: float, lumina: float) -> float:
+    """Lungimea [m] a unei zone de reazem, limitată la jumătate din lumină."""
+    return min(lumina / 2, h / 1000 * (1.5 if dc == "DCH" else 1.0))
 
 
 @dataclass(frozen=True)
@@ -172,8 +199,27 @@ def valideaza(date: DateGrinda) -> None:
             erori.append(f"etrieri setul {j}: diametrul trebuie să fie > 0")
         if not s.pas > 0:
             erori.append(f"etrieri setul {j}: pasul trebuie să fie > 0")
-        if not s.ramuri >= 1:
-            erori.append(f"etrieri setul {j}: numărul de ramuri trebuie să fie ≥ 1")
+        if s.ramuri != 2:
+            erori.append(f"etrieri setul {j}: un set are două ramuri; refă configurația transversală")
+        if s.pas_camp is not None and not s.pas_camp > 0:
+            erori.append(f"etrieri setul {j}: pasul în câmp trebuie să fie > 0")
+
+    if date.etrieri and date.b > 0 and not any(m.startswith(("etrieri ", "armare ")) for m in erori):
+        diam_etrier = max(s.diametru for s in date.etrieri)
+        for k in ("jos", "st", "dr"):
+            for i, rand in enumerate(date.armare(k).configuratie(), start=1):
+                liber = max(20.0, _arm.diametru_max_rand(rand))
+                latime = 2 * (C_MIN + diam_etrier) + sum(n * d for n, d in rand) + (_arm.bare_rand(rand) - 1) * liber
+                if latime > date.b + 1e-9:
+                    erori.append(f"armare {k}: rândul {i} cere cel puțin {latime:g} mm, b = {date.b:g} mm")
+
+    if (date.etrieri and not any(m.startswith("etrieri ") for m in erori)
+            and date.clasa_ductilitate is ClasaDuctilitate.DCH
+            and date.L_lumina > 3 * date.h / 1000):
+        intensitate_reazem = sum(s.ramuri * s.diametru ** 2 / s.pas for s in date.etrieri)
+        intensitate_camp = sum(s.ramuri * s.diametru ** 2 / (s.pas_camp or s.pas) for s in date.etrieri)
+        if intensitate_camp + 1e-9 < 0.5 * intensitate_reazem:
+            erori.append("etrieri: pentru DCH, în câmp este necesar cel puțin jumătate din Asw/s de la reazem")
 
     if erori:
         raise DateInvalide(erori)

@@ -26,8 +26,8 @@ from PySide6.QtWidgets import (
 from ..calcul import RezultatGrinda, calculeaza
 from ..date_intrare import DateInvalide
 from .. import redistribuire as red
-from ..proiect import GrindaProiect, abateri_reguli, date_deschidere, rezumat
-from .armare_schita import VedereDesen, exporta, scena_ansamblu, scena_deschidere
+from ..proiect import GrindaProiect, abateri_reguli, date_deschidere, fata_vecina, rezumat
+from .armare_schita import VedereDesen, exporta, fete_rand1_continuu, scena_ansamblu, scena_deschidere
 from ..formatare import raport as fmt_raport
 from .panou_deschidere import PanouDeschidere, PanouMateriale
 from .rezultate import PanouRezultate
@@ -99,6 +99,7 @@ class TabGrinda(QWidget):
         self.rezultate: dict[int, RezultatGrinda] = {}  # index deschidere → ultimul calcul (în memorie)
         # (pragul, activă) pentru redistribuirea pe reazemele comune; fereastra o leagă de regulile de armare
         self.reguli_redistribuire = lambda: (red.PRAG_IMPLICIT, True)
+        self.grinzi_deschise = lambda: {self.g.id}
         self.transferuri: list[red.Transfer] = []
         self._redesenare = QTimer(self)
         self._redesenare.setSingleShot(True)
@@ -314,16 +315,19 @@ class TabGrinda(QWidget):
             self.modificat.emit()
 
     def _sincronizeaza_armare(self, i: int, cheie: str) -> None:
-        """Armătura comună pe reazemele interioare: „dr” al deschiderii i = „st” al deschiderii i+1."""
-        if not self.materiale.armare_continua:
+        """Păstrează armătura comună peste reazem, inclusiv în modul cu călăreți locali."""
+        vecina = fata_vecina(self.g, i, cheie)
+        if vecina is None:
             return
-        sursa = self.deschideri[i].formular
-        if cheie == "dr" and i + 1 < len(self.deschideri):
-            self.deschideri[i + 1].formular.seteaza_configuratie("st", sursa.configuratie("dr"))
-            self._modificat_deschidere(i + 1)
-        elif cheie == "st" and i > 0:
-            self.deschideri[i - 1].formular.seteaza_configuratie("dr", sursa.configuratie("st"))
-            self._modificat_deschidere(i - 1)
+        j, fata, doar_rand1 = vecina
+        if not (doar_rand1 or self.materiale.armare_continua):
+            return
+        cfg = self.deschideri[i].formular.configuratie(cheie)
+        dest = self.deschideri[j].formular
+        if doar_rand1:
+            cfg = cfg[:1] + dest.configuratie(fata)[1:]
+        dest.seteaza_configuratie(fata, cfg)
+        self._modificat_deschidere(j)
 
     # ------------------------------------------------------------ calcul
 
@@ -357,21 +361,21 @@ class TabGrinda(QWidget):
         return ((d.etabs or {}).get("avertizari", []) + [f"Lanț: {a}" for a in self.g.avertizari]
                 + abateri_reguli(d.intrari))
 
-    def aplica_redistribuirea(self) -> None:
+    def aplica_redistribuirea(self, fara_reazem_comun: bool = False) -> None:
         """Marchează redistribuirea pe reazemele comune în rezultate și reafișează panourile calculate."""
         try:
             prag, activ = self.reguli_redistribuire()
         except Exception:  # regulile proiectului nu se pot citi: pragul implicit
             prag, activ = red.PRAG_IMPLICIT, True
-        self.transferuri = red.aplica(self.g, prag, activ)
+        self.transferuri = red.aplica(self.g, prag, activ and not fara_reazem_comun)
         for i, r in self.rezultate.items():
             if i < len(self.deschideri):
                 self.deschideri[i].rezultate.afiseaza(r, self._avertizari(i), self.g.deschideri[i].rezultat)
 
-    def calculeaza_toate(self) -> None:
+    def calculeaza_toate(self, *, fara_reazem_comun: bool = False) -> None:
         for i in range(len(self.deschideri)):
             self.calculeaza_deschiderea(i, arata=False, dupa=False)
-        self._dupa_calcul()
+        self._dupa_calcul(fara_reazem_comun)
         self.taburi.setCurrentIndex(0)
 
     def calculeaza_curent(self) -> None:
@@ -382,8 +386,8 @@ class TabGrinda(QWidget):
         else:
             self.calculeaza_deschiderea(i)
 
-    def _dupa_calcul(self) -> None:
-        self.aplica_redistribuirea()
+    def _dupa_calcul(self, fara_reazem_comun: bool = False) -> None:
+        self.aplica_redistribuirea(fara_reazem_comun)
         self._actualizeaza_taburi()
         self.actualizeaza_desene()
         self._rapoarte_invechite()
@@ -461,8 +465,9 @@ class TabGrinda(QWidget):
         c = tema().c
         titlu = self.g.titlu + (f" · etaj {self.g.etaj}" if self.g.etaj else "")
         self.desen_ansamblu.seteaza(scena_ansamblu(self.g, c, titlu), pastreaza_vederea=True)
-        for t, d in zip(self.deschideri, self.g.deschideri):
-            t.desen.seteaza(scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat),
+        for i, (t, d) in enumerate(zip(self.deschideri, self.g.deschideri)):
+            t.desen.seteaza(scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat,
+                                            rand1_continuu=fete_rand1_continuu(self.g, i)),
                             pastreaza_vederea=True)
 
     def _nume_fisier(self, i: int) -> str:
@@ -523,5 +528,6 @@ class TabGrinda(QWidget):
             scena = scena_ansamblu(self.g, c, titlu)
         else:
             d = self.g.deschideri[i]
-            scena = scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat)
+            scena = scena_deschidere(d, self.g.materiale, c, self._titlu_deschidere(d), d.rezultat,
+                                     rand1_continuu=fete_rand1_continuu(self.g, i))
         exporta(scena, cale, fundal=c["desen_fundal"])

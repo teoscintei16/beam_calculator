@@ -188,10 +188,26 @@ def tip_combinatie(sap, nume: str) -> int:
     return int(ok(sap.RespCombo.GetTypeCombo(nume), f"GetTypeCombo({nume})")[0])
 
 
+def detalii_combinatii(sap, nume_combinatii: list[str]) -> list[dict]:
+    detalii = []
+    citeste_componente = getattr(sap.RespCombo, "GetCaseList", None)
+    for nume in nume_combinatii:
+        componente = None
+        if citeste_componente is not None:
+            rezultat = citeste_componente(nume)
+            if rezultat[-1] == 0:
+                componente = [
+                    {"nume": str(nume_componenta), "tip": "combinatie" if int(tip) == 1 else "caz",
+                     "factor": float(factor)}
+                    for tip, nume_componenta, factor in zip(rezultat[1], rezultat[2], rezultat[3])
+                ]
+        detalii.append({"nume": nume, "tip_etabs": tip_combinatie(sap, nume), "componente": componente})
+    return detalii
+
+
 @contextmanager
 def selectie_iesire(sap, combinatie: str):
-    """Selectează doar `combinatie` (sau lista „A; B; …”) pentru ieșirea API și restaurează la final selecția
-    anterioară.
+    """Selectează combinația cerută pentru ieșirea API și restaurează la final selecția anterioară.
 
     Opțiunea MultiValuedCombo (înfășurători ca Max/Min) e setată doar dacă versiunea ETABS o
     suportă: ETABS 22 întoarce cod 1 la Get/Set, dar dă oricum rândurile Max/Min."""
@@ -203,8 +219,8 @@ def selectie_iesire(sap, combinatie: str):
     optiune = r[0] if r[-1] == 0 else None
     try:
         ok(setup.DeselectAllCasesAndCombosForOutput(), "DeselectAllCasesAndCombosForOutput")
-        for c in lista_combinatii(combinatie):
-            ok(setup.SetComboSelectedForOutput(c, True), f"SetComboSelectedForOutput({c})")
+        nume = combinatie.strip()
+        ok(setup.SetComboSelectedForOutput(nume, True), f"SetComboSelectedForOutput({nume})")
         if optiune is not None:
             setup.SetOptionMultiValuedCombo(ENVELOPES)
         yield

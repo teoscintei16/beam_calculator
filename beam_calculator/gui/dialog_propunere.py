@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..proiect import GrindaProiect
-from ..propunere import Propunere, Reguli, propune
+from ..propunere import Propunere, Reguli, propune, verifica
 from .tema import tema
 
 COLOANE = ("Zona", "MEd [kNm]", "Armare propusă", "As [mm²]", "MRd [kNm]", "MRd/MEd", "Actual")
@@ -129,7 +129,6 @@ class DialogPropunere(QDialog):
                                         f"{m['familii']} familii, As {m['arie']:.0f} mm²{et}", k)
         self.cb_solutie.blockSignals(False)
         self.cb_solutie.setEnabled(p.ok)
-        self.btn_aplica.setEnabled(p.ok)
         self.btn_verticala.setVisible(p.status == "insuficient" and bool(self.reguli.redistribuire_verticala))
         self.btn_camp.setVisible(p.status == "insuficient" and not self.reguli.redistribuire_camp)
         self.btn_automat.setVisible(p.status == "insuficient")
@@ -144,13 +143,12 @@ class DialogPropunere(QDialog):
             self.lbl_info.setText("Nicio soluție în profilele definite. Schimbă secțiunea, betonul, oțelul sau regulile "
                                   "(de exemplu redistribuirea sau un profil suplimentar).")
         else:
-            ok = all(v["ok"] for v in p.verificare)
-            self.lbl_stare.setText(("✔ " if ok else "⚠ ") + f"Profil {p.profil.nume}")
-            self.lbl_stare.setStyleSheet(f"color: {c['ok'] if ok else c['atentie']}")
             n = p.model.n
+            reazem = ("rândul 1 comun, călăreți locali" if p.model.reazeme_rand1 else
+                      "comun" if any(z.interior and len(z.parti) == 2 for z in p.model.zone) else "separat")
             self.lbl_info.setText(
                 f"{n} {'deschidere' if n == 1 else 'deschideri'}, {len(p.model.zone)} zone · "
-                f"reazem interior {'comun' if any(z.interior and len(z.parti) == 2 for z in p.model.zone) else 'separat'}"
+                f"reazem interior {reazem}"
                 f" · MRd: {self.reguli.metoda_Mrd} · {p.timp * 1000:.0f} ms"
                 + (" · simetrie forțată" if self.reguli.simetrie_fortata else "")
                 + (" · redistribuire permisă" if self.reguli.permite_redistribuire else ""))
@@ -183,7 +181,14 @@ class DialogPropunere(QDialog):
         p, s = self.p, self.solutie()
         c = tema().c
         self.tabel.setRowCount(0)
+        verificari = []
+        ok = False
         if s is not None:
+            verificari = p.verificare if s is p.solutie else verifica(self.g, s, self.reguli)
+            ok = s.ok_etrieri and bool(verificari) and all(v["ok"] for v in verificari)
+            profil = p.reguli.profile[s.profil].nume
+            self.lbl_stare.setText(("✔ " if ok else "⚠ ") + f"Profil {profil}")
+            self.lbl_stare.setStyleSheet(f"color: {c['ok'] if ok else c['atentie']}")
             actual = self._armare_actuala()
             for z in p.model.zone:
                 v = s.variante[z.id]
@@ -209,7 +214,8 @@ class DialogPropunere(QDialog):
                                           "(toleranța constructivă).")
                             it.setForeground(tema().culoare("estompat"))
                     self.tabel.setItem(i, j, it)
-        self.detalii.setHtml(self._html(c))
+        self.btn_aplica.setEnabled(ok)
+        self.detalii.setHtml(self._html(c, verificari))
         self._diagrame(s)
 
     def _diagrame(self, s) -> None:
@@ -241,14 +247,14 @@ class DialogPropunere(QDialog):
                 out[(i, k)] = arm.text(configuratie(d.intrari, k))
         return out
 
-    def _html(self, c: dict) -> str:
+    def _html(self, c: dict, verificari: list) -> str:
         p = self.p
         h = []
         if p.mesaje:
             h.append("<p>" + "<br>".join(f"<span style='color:{c['atentie']}'>⚠ {m}</span>" for m in p.mesaje) + "</p>")
-        if p.verificare:
+        if verificari:
             h.append("<b>Verificarea deschiderilor cu armarea propusă</b><ul>")
-            for v in p.verificare:
+            for v in verificari:
                 culoare = c["ok"] if v["ok"] else c["eroare"]
                 txt = "toate verificările OK" if v["ok"] else "; ".join(v["probleme"])
                 av = ("; " + "; ".join(v["avertizari"])) if v["avertizari"] else ""

@@ -8,8 +8,8 @@ Comenzile (detalii: `python -m beam_calculator <comandă> -h`, documentație: do
     grinda  nou | arata | seteaza | sterge
     calcul                             verificarea grinzilor (nucleul de calcul)
     propune                            motorul de propunere a armării (opțional --aplica)
-    armeaza                            propune și calculează tot: propunerea pe toate grinzile (sau --etaj),
-                                       redistribuirile automate unde nu ajunge, calculul
+    armeaza                            propune și verifică armarea fără redistribuiri, cu opțiune explicită
+                                       pentru redistribuirile automate
     manual  arata | reazem | delta | transfer   redistribuirile alese (ca săgețile din „Schiță interactivă”)
     schita                             schița armării ca în program (cu redistribuirile), PNG / SVG / PDF
     raport                             raportul de calcul (HTML sau PDF)
@@ -29,14 +29,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
-from dataclasses import fields
+from copy import deepcopy
+from dataclasses import fields, replace
 from pathlib import Path
 
 from . import armare as arm
+from .date_intrare import SetEtrieri, etrieri_din_liste
 from .formatare import raport as fmt_raport
+from .propunere.etrieri import etrier_text
 from .proiect import (
+    _json_sigur,
     abateri_reguli,
     CAPETE,
     EFORTURI,
@@ -53,6 +58,11 @@ from .proiect import (
 
 class EroareCli(Exception):
     """Eroare de utilizare (fișier, grindă negăsită, valoare greșită): mesaj și cod 1."""
+
+
+class ParserCli(argparse.ArgumentParser):
+    def error(self, message):
+        raise EroareCli(message)
 
 
 # ---------------------------------------------------------------- utilitare
@@ -139,9 +149,12 @@ def _deschideri(g: GrindaProiect, sel: str | None) -> list[int]:
 
 def _float(v: str, cheie: str) -> float:
     try:
-        return float(str(v).replace(",", "."))
+        numar = float(str(v).replace(",", "."))
     except ValueError as e:
         raise EroareCli(f"{cheie}: „{v}” nu e un număr") from e
+    if not math.isfinite(numar):
+        raise EroareCli(f"{cheie}: „{v}” trebuie să fie un număr finit")
+    return numar
 
 
 def _atribuiri(perechi: list[str]) -> list[tuple[str, str]]:
@@ -234,6 +247,9 @@ def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
                     f"{'ok' if r['ok_inclinate'] else 'NU'}" if r["inclinate"] else "")
                  + (f"; grindă scurtă (cuplare), L₀ = {r['L0']:g} m" if r["cuplare"] else "")
                  + ("" if r["ok_completare"] else "; câmp sub 50 % din reazeme (7.3)"))
+        for k, v in r["etrieri_zone"].items():
+            zona = {"st": "stânga", "dr": "dreapta", "camp": "câmp"}[k]
+            L.append(f"      {zona}: Vetr {v['V_etr']:.1f} kN, VRd,s {v['V_Rd_s']:.1f} kN")
         for m in r["mesaje"]:
             L.append(f"    · {m}")
         for m in r["avertizari"]:
@@ -323,9 +339,17 @@ def cmd_proiect_exporta(a) -> tuple[dict, str]:
         raise EroareCli("Alege alt fișier decât proiectul sursă.")
     if tinta.exists() and not a.suprascrie:
         raise EroareCli(f"{tinta} există deja (folosește --suprascrie)")
-    nou = proiect_cu_grinzi(pr, [g.id for g in _grinzi(pr, a.grinzi)])
+    ids = {g.id for g in _grinzi(pr, a.grinzi)}
+    try:
+        nou = proiect_cu_grinzi(pr, list(ids))
+    except ValueError as e:
+        raise EroareCli(str(e)) from e
     cale = _salveaza(nou, str(tinta))
-    return {"fisier": cale, "grinzi": len(nou.grinzi)}, f"Exportate {len(nou.grinzi)} grinzi în {cale}."
+    legate = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj} for g in nou.grinzi if g.id not in ids]
+    return {"fisier": cale, "grinzi": len(nou.grinzi), "incluse_prin_transferuri": legate}, (
+        f"Exportate {len(nou.grinzi)} grinzi în {cale}."
+        + (f" {len(legate)} incluse pentru a păstra transferurile." if legate else "")
+    )
 
 
 def cmd_grinda_nou(a) -> tuple[dict, str]:
@@ -369,7 +393,7 @@ def cmd_grinda_arata(a) -> tuple[dict, str]:
         for c in CAPETE:
             L.append(f"    {c:5} M_max {ef[c]['M_max']:9.2f}  M_min {ef[c]['M_min']:9.2f}  V_G {ef[c]['V_G']:9.2f}")
         L.append(f"    armare: jos {x['armare']['jos']}, st {x['armare']['st']}, dr {x['armare']['dr']};  etrieri "
-                 + ", ".join(f"Ø{e[0]:g}/{e[1]:g} × {e[2]}" for e in x["etrieri"])
+                 + ", ".join(etrier_text(e) for e in etrieri_din_liste(x["etrieri"]))
                  + (f";  înclinate {x['inclinate'][0]}Ø{x['inclinate'][1]:g} / direcție" if x["inclinate"] else ""))
     return d, "\n".join(L)
 
@@ -391,6 +415,8 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
             g.materiale["e"] = None
         else:
             g.materiale[cheie] = _float(v, cheie)
+        for d in g.deschideri:
+            d.rezultat = None
         return
     if cheie in ("titlu", "etaj"):
         setattr(g, cheie, v)
@@ -424,19 +450,24 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str) -> Non
                 seteaza_configuratie(x, cheie, arm.parseaza(v))
             except ValueError as e:
                 raise EroareCli(f"{cheie}: {e}") from e
-        elif cheie == "etrieri":  # „8/100/2” sau „8/100/2; 10/150/4”
+        elif cheie == "etrieri":  # „8/100/2/150; 10/100/2/150”
             seturi = []
             for s in v.replace(";", " ").split():
                 parti = s.split("/")
-                if len(parti) not in (2, 3):
-                    raise EroareCli(f"etrieri: „{s}” nu e de forma Ø/pas/ramuri (ex. 8/100/2)")
-                seturi.append([_float(parti[0], "Ø"), _float(parti[1], "pas"), int(parti[2]) if len(parti) == 3 else 2])
+                if len(parti) not in (2, 3, 4) or (len(parti) >= 3 and parti[2] != "2"):
+                    raise EroareCli(f"etrieri: „{s}” trebuie să fie Ø/pas_reazem/2/pas_câmp (ex. 8/100/2/150)")
+                diam, pas = _float(parti[0], "Ø"), _float(parti[1], "pas reazem")
+                camp = _float(parti[3], "pas câmp") if len(parti) == 4 else None
+                if min(diam, pas, camp if camp is not None else pas) <= 0:
+                    raise EroareCli("etrieri: diametrul și pașii trebuie să fie pozitivi")
+                seturi.append(SetEtrieri(diam, pas, 2, camp).ca_lista())
             if not seturi:
                 raise EroareCli("etrieri: cel puțin un set")
             x["etrieri"] = seturi
         elif "." in cheie and cheie.split(".", 1)[0] in CAPETE and cheie.split(".", 1)[1] in EFORTURI:
             c, e = cheie.split(".", 1)
             x["eforturi"][c][e] = _float(v, cheie)
+            x["surse"].pop(cheie, None)
         else:
             raise EroareCli(f"cheie necunoscută „{cheie}”. Chei: {', '.join(CHEI_MATERIALE)}, titlu, etaj, "
                             "armare_continua; pe deschidere: b, h, L, L0, dc, eticheta, jos, st, dr, etrieri, "
@@ -457,22 +488,33 @@ def cmd_grinda_seteaza(a) -> tuple[dict, str]:
 
 
 def cmd_grinda_sterge(a) -> tuple[dict, str]:
+    from .redistribuire_automata import anuleaza_pentru
+
     pr = _incarca(a.fisier)
     g = _grinda(pr, a.grinda)
+    atinse = anuleaza_pentru(pr, [g])
     pr.grinzi.remove(g)
-    _salveaza(pr, a.fisier)
+    _recalculeaza_salveaza(pr, (x for x in atinse if x is not g), a.fisier)
     return {"id": g.id, "titlu": g.titlu}, f"Grinda {g.titlu} a fost scoasă din proiect."
 
 
-def cmd_calcul(a) -> tuple[dict, str]:
+def cmd_calcul(a) -> tuple[dict, str, int]:
     pr = _incarca(a.fisier)
     grinzi = _grinzi(pr, a.grinda, a.etaj)
-    rez = {g.id: calculeaza_grinda(g, *_prag(pr)) for g in grinzi}
+    if not grinzi:
+        raise EroareCli("Nu există grinzi de verificat în selecție.")
+    if a.fara_redistribuiri:
+        from .redistribuire_automata import anuleaza_pentru
+        anuleaza_pentru(pr, grinzi)
+    prag, reazem_comun = _prag(pr)
+    rez = {g.id: calculeaza_grinda(g, prag, reazem_comun and not a.fara_redistribuiri) for g in grinzi}
     if a.salveaza:
         _salveaza(pr, a.fisier)
-    ok = all(r["ok"] for v in rez.values() for r in v)
-    d = {"ok": ok, "grinzi": [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "deschideri": rez[g.id]} for g in grinzi]}
-    t = "\n\n".join(_text_calcul(g, rez[g.id]) for g in grinzi) or "Proiectul nu are grinzi."
+    out = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "ok": bool(rez[g.id]) and all(r["ok"] for r in rez[g.id]),
+            "deschideri": rez[g.id]} for g in grinzi]
+    ok = all(g["ok"] for g in out)
+    d = {"ok": ok, "fara_redistribuiri": a.fara_redistribuiri, "grinzi": out}
+    t = "\n\n".join(_text_calcul(g, rez[g.id]) for g in grinzi)
     return d, t, (0 if ok else 2)
 
 
@@ -503,10 +545,11 @@ def _solutie_dict(prop, s) -> dict:
                      "armare": v.text, "As": round(v.As, 1), "M_Rd": round(v.M_Rd, 2), "raport": round(v.raport, 3)})
     return {"profil": prop.reguli.profile[s.profil].nume, "zone": zone,
             "armare": [{k: arm.text(c) for k, c in x.items()} for x in s.armare],
+            "reazeme_rand1_comun": list(s.reazeme_rand1 or ()),
             "etrieri": [{"deschidere": e.deschidere + 1, "eticheta": e.eticheta, "ok": e.ok, "diametru": e.diametru,
                          "pas": e.pas, "ramuri": e.ramuri, "text": e.text, "V_etr": round(e.V_etr, 2),
                          "V_Rd_s": round(e.V_Rd_s, 2), "s_max": round(e.s_max, 1), "motiv": e.motiv,
-                         "inclinate": list(e.inclinate) if e.inclinate else None,
+                         "seturi": e.seturi, "zone": e.zone, "inclinate": list(e.inclinate) if e.inclinate else None,
                          "Asi_nec": None if e.Asi_nec is None else round(e.Asi_nec, 1)}
                         for e in s.etrieri],
             "metrici": {k: v for k, v in s.metrici.items() if isinstance(v, (int, float, str))}}
@@ -528,15 +571,31 @@ def cmd_propune(a) -> tuple[dict, str, int]:
     sol = [prop.solutie] + prop.alternative
     d["solutie"] = _solutie_dict(prop, prop.solutie)
     d["alternative"] = [_solutie_dict(prop, s) for s in prop.alternative]
-    d["verificare"] = prop.verificare
+    k = a.aplica if a.aplica is not None else 0
+    if not 0 <= k < len(sol):
+        raise EroareCli(f"--aplica {k}: sunt {len(sol) - 1} alternative (0 = soluția recomandată)")
+    candidata = deepcopy(g)
+    aplica(candidata, sol[k])
+    calcul = calculeaza_grinda(candidata, *_prag(pr))
+    ok = bool(calcul) and all(v["ok"] for v in calcul) and sol[k].ok_etrieri
+    d["verificare_calcul"] = calcul
+    d["verificare"] = prop.verificare if k == 0 else [
+        {"eticheta": v["eticheta"], "ok": bool(v["ok"]), "probleme": v.get("erori", []), "avertizari": []}
+        for v in calcul
+    ]
     L.append(f"  profil {d['solutie']['profil']}")
+    for j in d["solutie"]["reazeme_rand1_comun"]:
+        L.append(f"  reazem {prop.model.etichete[j - 1]}–{prop.model.etichete[j]}: rândul 1 comun, călăreți locali")
     for z in d["solutie"]["zone"]:
         L.append(f"  {z['eticheta']:42} {z['armare']:22} As {z['As']:7.0f}  MEd {z['M_Ed']:8.1f}  "
                  f"MRd {z['M_Rd']:8.1f}  {fmt_raport(z['raport'], 2, 5)}")
     for e in d["solutie"]["etrieri"]:
         incl = (f", înclinate {e['inclinate'][0]}Ø{e['inclinate'][1]:g} / direcție" if e["inclinate"] else "")
         L.append(f"  etrieri {e['eticheta']}: {e['text']}{incl} {'' if e['ok'] else '– NU AJUNG '}({e['motiv']})")
-    for v in prop.verificare:
+    for v, c in zip(d["verificare"], calcul):
+        if v["ok"] and not c["ok"]:
+            v["probleme"].append("Verificarea armării aplicate nu trece. Vezi rezultatul calculului deschiderii.")
+        v["ok"] = bool(c["ok"])
         L.append(f"  verificare {v['eticheta']}: {'OK' if v['ok'] else 'NU TRECE'}"
                  + "".join(f"\n    - {p}" for p in v["probleme"]) + "".join(f"\n    · {w}" for w in v["avertizari"]))
     for m in prop.mesaje:
@@ -548,12 +607,12 @@ def cmd_propune(a) -> tuple[dict, str, int]:
                      + ("; etrieri " + ", ".join(e["text"] for e in alt["etrieri"]) if alt["etrieri"] else ""))
     elif prop.alternative:
         L.append(f"  ({len(prop.alternative)} alternative: --alternative le arată)")
+    if not ok:
+        d["status"] = "insuficient"
+        L.append("Armarea aleasă nu trece verificarea completă.")
+        return d, "\n".join(L), 2
     if a.aplica is not None:
-        k = a.aplica
-        if not 0 <= k < len(sol):
-            raise EroareCli(f"--aplica {k}: sunt {len(sol) - 1} alternative (0 = soluția recomandată)")
-        aplica(g, sol[k])
-        calculeaza_grinda(g, *_prag(pr))
+        g.deschideri = candidata.deschideri
         cale = _salveaza(pr, a.iesire or a.fisier)
         d["aplicata"] = k
         d["salvat"] = cale
@@ -565,8 +624,7 @@ def cmd_propune(a) -> tuple[dict, str, int]:
 
 
 def cmd_armeaza(a) -> tuple[dict, str, int]:
-    """Ca „Propune și calculează tot” din program: propunerea pe grinzile alese, calculul, redistribuirile automate pe
-    cele insuficiente, calculul final al proiectului; salvează."""
+    """Propune și verifică grinzile alese. Redistribuirile automate se cer explicit."""
     import time
 
     from . import redistribuire_automata as ra
@@ -576,35 +634,42 @@ def cmd_armeaza(a) -> tuple[dict, str, int]:
     if not grinzi:
         raise EroareCli("nicio grindă aleasă")
     reguli, sursa = reguli_pentru(a, pr)
-    pasi = () if a.fara_redistribuiri else tuple(p for p in ra.PASI if p not in (a.fara or []))
-    if a.de_la_zero:  # fără redistribuirile anterioare: δ, săgețile reazem → reazem, transferurile din seism
-        ids = {g.id for g in grinzi}
-        grupuri = {r.get("grup") for x in pr.grinzi for d in x.deschideri for r in rv.inregistrari(d.intrari)
-                   if any(r.get("grup") == r2.get("grup") for g in grinzi for d2 in g.deschideri
-                          for r2 in rv.inregistrari(d2.intrari))}
-        for x in pr.grinzi:
-            for d in x.deschideri:
-                v = rv.inregistrari(d.intrari)
-                rest = [r for r in v if r.get("grup") not in grupuri]
-                if len(rest) != len(v):
-                    d.intrari["redistribuire_verticala"] = rest or None
-                if x.id in ids:
-                    d.intrari["redistribuire_camp"] = None
-                    d.intrari["redistribuire_reazeme"] = None
+    if a.fara_redistribuiri and a.fara is not None:
+        raise EroareCli("Alege --fara-redistribuiri sau --fara pentru a exclude numai pașii indicați.")
+    cu_redistribuiri = a.cu_redistribuiri or a.fara is not None
+    pasi = tuple(p for p in ra.PASI if p not in (a.fara or ())) if cu_redistribuiri else ()
+    if cu_redistribuiri:
+        if "camp" not in pasi:
+            reguli = replace(reguli, redistribuire_camp=False)
+    else:
+        reguli = replace(reguli, redistribuire_reazem_comun=False, permite_redistribuire=False,
+                        redistribuire_camp=False, redistribuire_plan=False, redistribuire_verticala=False)
+        if not a.de_la_zero and any(
+            d.intrari.get("redistribuire_camp") or d.intrari.get("redistribuire_reazeme")
+            or rv.inregistrari(d.intrari) for g in grinzi for d in g.deschideri
+        ):
+            raise EroareCli("Selecția are redistribuiri deja salvate. Folosește --de-la-zero cu -o pentru o copie "
+                            "fără ele, sau --cu-redistribuiri pentru a le păstra.")
+    if a.de_la_zero:
+        ra.anuleaza_pentru(pr, grinzi)
     t0 = time.time()
 
     def progres(k, n, text):
-        if a.progres and not a.json:
+        if a.progres:
             print(f"[{k}/{n}] {text}", file=sys.stderr, flush=True)
         return True
 
-    stari = ra.armeaza_tot(pr, grinzi, reguli, pasi, progres)
+    fara_reazem = {g.id for g in grinzi} if not cu_redistribuiri else ()
+    stari = ra.armeaza_tot(pr, grinzi, reguli, pasi, progres, fara_reazem_comun=fara_reazem)
     cale = _salveaza(pr, a.iesire or a.fisier)
     ok = sum(st.ok for st in stari)
-    d = {"reguli": sursa, "pasi": list(pasi), "timp": round(time.time() - t0, 1), "salvat": cale,
+    d = {"reguli": sursa, "cu_redistribuiri": cu_redistribuiri, "pasi": list(pasi),
+         "timp": round(time.time() - t0, 1), "salvat": cale,
          "grinzi": [{"id": st.grinda.id, "titlu": st.grinda.titlu, "etaj": st.grinda.etaj, "stare": st.stare,
                      "ok": st.ok, "folosite": st.rezolvare.folosite if st.rezolvare else [], "mesaj": st.mesaj,
-                     "jurnal": st.rezolvare.pasi if st.rezolvare and a.jurnal else None} for st in stari]}
+                     "jurnal": st.rezolvare.pasi if st.rezolvare and a.jurnal else None,
+                     "verificari": [{"deschidere": d.index, "eticheta": d.eticheta, "rezultat": d.rezultat}
+                                    for d in st.grinda.deschideri]} for st in stari]}
     L = [f"Propune și calculează tot (reguli {sursa}; redistribuiri: "
          f"{', '.join(ra.NUME[p] for p in pasi) or 'niciuna'}): {len(stari)} grinzi, {time.time() - t0:.0f} s"]
     for st in stari:
@@ -1130,9 +1195,11 @@ def cmd_reguli_seteaza(a) -> tuple[dict, str]:
     setate = {}
     for k, v in _atribuiri(a.valori):
         setattr(r, k, _valoare_regula(r, k, v))
-        setate[k] = getattr(r, k) if not isinstance(getattr(r, k), list) else v
+        setate[k] = v
+    reguli = r.ca_dict()
+    Reguli.din_dict(reguli)
     if pr is not None:
-        pr.reguli_armare = r.ca_dict()
+        pr.reguli_armare = reguli
         _salveaza(pr, a.proiect)
         unde = a.proiect
     else:
@@ -1150,41 +1217,65 @@ def _sap():
 
 
 def _setari(a, pr: Proiect | None = None):
+    from .etabs.citire import lista_combinatii
     from .etabs.furnizor import SetariEtabs
-    s = a.seism or (pr.combinatie_seismica if pr else "") or SetariEtabs.combinatie_seismica
-    g = a.grav or (pr.combinatie_gravitationala if pr else "") or SetariEtabs.combinatie_gravitationala
-    return SetariEtabs(s, g)
+    seism = lista_combinatii(a.seism if a.seism is not None else pr.combinatie_seismica if pr else "")
+    grav = lista_combinatii(a.grav if a.grav is not None else pr.combinatie_gravitationala if pr else "")
+    if len(seism) != 1 or len(grav) != 1:
+        raise EroareCli("Alege o singură combinație ETABS pentru fiecare dintre --seism și --grav, "
+                        "sau folosește selecția salvată în proiect. Vezi `etabs model --json`.")
+    return SetariEtabs(seism[0], grav[0])
+
+
+def _combinatii_schimbate(pr: Proiect, setari) -> bool:
+    from .etabs.citire import lista_combinatii
+    return (set(lista_combinatii(pr.combinatie_seismica)) !=
+            set(lista_combinatii(setari.combinatie_seismica))
+            or pr.combinatie_gravitationala.strip() != setari.combinatie_gravitationala)
 
 
 def _model_lanturi(sap, a, pr: Proiect | None = None):
-    from .etabs.lanturi import citeste_model_lanturi
-    ml = citeste_model_lanturi(sap)
+    from .etabs.lanturi import citeste_model_lanturi, toleranta
+    doar_stalpi_pereti = bool(getattr(a, "doar_stalpi_pereti", False)
+                             or (pr and pr.continuitate_doar_stalpi_pereti))
+    ml = citeste_model_lanturi(sap, toleranta(doar_stalpi_pereti=doar_stalpi_pereti))
     ign = a.ignorate if getattr(a, "ignorate", None) is not None else (pr.ignorate if pr else None)
     if ign is not None:
         ml.ignorate = [x for x in ign if x]
-    perete = getattr(a, "perete_max", None) or (pr.perete_max if pr else None)
-    if perete:
-        ml.schimba_perete_max(float(perete))
+    perete = getattr(a, "perete_max", None)
+    if perete is None and pr is not None:
+        perete = pr.perete_max
+    if perete is not None:
+        limita = _float(perete, "perete-max")
+        if limita < 0:
+            raise EroareCli("perete-max trebuie să fie ≥ 0 m")
+        ml.schimba_perete_max(limita)
     return ml
 
 
 def _lant_dict(ml, lant, din_regula: bool = False) -> dict:
+    from dataclasses import asdict
     from .etabs.lanturi import deschideri_de_calcul, descriere_reazem
     calc = deschideri_de_calcul(ml, lant)
     return {"id": lant.id, "titlu": ml.titlu(lant), "etaj": lant.story, "etichete": ml.etichete(lant),
             "ignorate": [ml.eticheta(m.frame) for m in lant.members if ml.ignorata(m.frame)],
             "lungime": round(lant.length, 3), "fortat": lant.forced, "din_regula": din_regula,
-            "deschideri": [{"index": s.index, "L": round(s.length, 3), "consola": s.cantilever,
+            "deschideri": [{"index": s.index, "L": round(s.length, 3), "L0": round(s.clear_length, 3),
+                            "consola": s.cantilever,
                             "bare": [ml.eticheta(b) for b in s.members]} for s in calc],
-            "reazeme": [descriere_reazem(s) for s in lant.supports], "avertizari": list(lant.warnings)}
+            "reazeme": [descriere_reazem(s) for s in lant.supports],
+            "reazeme_detalii": [asdict(s) for s in lant.supports], "avertizari": list(lant.warnings)}
 
 
 def cmd_etabs_model(a) -> tuple[dict, str]:
+    from .etabs import citire
     from .etabs.furnizor import citeste_model
     sap = _sap()
     m = citeste_model(sap)
     d = {"fisier": m.fisier, "etaje": m.etaje, "combinatii": m.combinatii, "infasuratori": m.infasuratori,
          "seismice": m.seismice}
+    if a.json:
+        d["detalii_combinatii"] = citire.detalii_combinatii(sap, m.combinatii)
     return d, (f"Model: {m.fisier}\n  etaje: {', '.join(m.etaje)}\n  înfășurători: {', '.join(m.infasuratori) or '—'}"
                f"\n  combinații seismice (pentru --seism \"A; B; …\", înfășurătoare în program): "
                f"{m.lista_seismica or '—'}"
@@ -1195,8 +1286,8 @@ def cmd_etabs_grinda(a) -> tuple[dict, str] | int:
     from dataclasses import asdict
 
     from .etabs.furnizor import citeste_grinda
-    from .proiect import _json_sigur
-    d = citeste_grinda(_sap(), a.eticheta, a.etaj, _setari(a))
+    setari = _setari(a)
+    d = citeste_grinda(_sap(), a.eticheta, a.etaj, setari)
     if a.json:
         return _json_sigur(asdict(d)), ""
     from .etabs.__main__ import afiseaza
@@ -1258,9 +1349,18 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
     from .etabs.lanturi import grinda_din_lant, lanturi_etaj
     from .etabs.furnizor import citeste_model
     pr = _incarca(a.fisier)
+    setari = _setari(a, pr)
+    if any(g.sursa == "etabs" for g in pr.grinzi):
+        if _combinatii_schimbate(pr, setari):
+            raise EroareCli("Combinațiile diferă de cele ale grinzilor importate. Folosește `etabs reciteste` pe "
+                            "întregul proiect înainte de a importa alte grinzi.")
+        if a.perete_max is not None and a.perete_max != pr.perete_max:
+            raise EroareCli("Pentru o altă limită a peretelui traversat, creează un proiect nou și importă toate "
+                            "grinzile cu noua limită.")
+        if a.doar_stalpi_pereti and not pr.continuitate_doar_stalpi_pereti:
+            raise EroareCli("Pentru schimbarea regulii de continuitate, importă într-un proiect nou.")
     sap = _sap()
     ml = _model_lanturi(sap, a, pr)
-    setari = _setari(a, pr)
     if a.toate:
         lanturi, _ = lanturi_etaj(ml, a.etaj, pr.reguli)
     elif a.etichete:
@@ -1287,6 +1387,8 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
         pr.model_etabs = pr.model_etabs or model.fisier
         pr.etaje = list(model.etaje)
         pr.combinatie_seismica, pr.combinatie_gravitationala = setari.combinatie_seismica, setari.combinatie_gravitationala
+        pr.perete_max = ml.toleranta.wall_max_cross
+        pr.continuitate_doar_stalpi_pereti = ml.toleranta.columns_and_short_walls_only
         _salveaza(pr, a.fisier)
     L = [f"{len(adaugate)} grinzi adăugate în {a.fisier}"]
     L += [f"  {x['nr']}. {x['titlu']} / {x['etaj']}: {x['deschideri']} deschideri" +
@@ -1298,19 +1400,47 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
 
 def cmd_etabs_reciteste(a) -> tuple[dict, str]:
     from .etabs.lanturi import reciteste_grinda
+    from .redistribuire_automata import anuleaza_pentru
     pr = _incarca(a.fisier)
+    setari = _setari(a, pr)
+    grinzi = [g for g in _grinzi(pr, a.grinda) if g.sursa == "etabs"]
+    if not grinzi:
+        raise EroareCli("Selecția nu conține grinzi ETABS de recitit.")
+    combinatii_noi = _combinatii_schimbate(pr, setari)
+    mod_nou = a.doar_stalpi_pereti and not pr.continuitate_doar_stalpi_pereti
+    prag_nou = a.perete_max is not None and a.perete_max != pr.perete_max
+    if (combinatii_noi or prag_nou or mod_nou) and {g.id for g in grinzi} != {g.id for g in pr.grinzi if g.sursa == "etabs"}:
+        raise EroareCli("La schimbarea combinațiilor sau a pragului de traversare recitește toate grinzile ETABS, "
+                        "fără selecție de grinzi.")
     sap = _sap()
     ml = _model_lanturi(sap, a, pr)
-    setari = _setari(a, pr)
-    out = []
-    for g in _grinzi(pr, a.grinda):
-        if g.sursa != "etabs":
-            continue
+    schimbate = []
+    chei = ("eforturi", "statii", "b", "h", "L", "dc", "diagrama_V_G")
+
+    def semnatura(g):
+        return [(tuple(d.intrari.get(k) for k in chei), d.lumina(), d.separata_de_precedenta)
+                for d in g.deschideri]
+
+    for g in grinzi:
+        inainte = semnatura(g)
         reciteste_grinda(sap, ml, g, setari)
+        if combinatii_noi or inainte != semnatura(g):
+            schimbate.append(g)
+    anulate = anuleaza_pentru(pr, schimbate)
+    pr.combinatie_seismica = setari.combinatie_seismica
+    pr.combinatie_gravitationala = setari.combinatie_gravitationala
+    if prag_nou:
+        pr.perete_max = ml.toleranta.wall_max_cross
+    if mod_nou:
+        pr.continuitate_doar_stalpi_pereti = True
+    for g in {g.id: g for g in [*grinzi, *anulate]}.values():
         calculeaza_grinda(g, *_prag(pr))
-        out.append({"id": g.id, "titlu": g.titlu, "etaj": g.etaj})
     _salveaza(pr, a.fisier)
-    return {"recitite": out}, f"{len(out)} grinzi recitite din ETABS și recalculate."
+    out = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj,
+            "ok": all((d.rezultat or {}).get("ok") for d in g.deschideri)} for g in grinzi]
+    return {"recitite": out, "redistribuiri_anulate": [g.id for g in anulate]}, (
+        f"{len(out)} grinzi recitite din ETABS și recalculate. Redistribuiri șterse pe {len(anulate)} grinzi."
+    )
 
 
 # ---------------------------------------------------------------- argparse
@@ -1319,9 +1449,8 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
 def parser() -> argparse.ArgumentParser:
     comun = argparse.ArgumentParser(add_help=False)
     comun.add_argument("--json", action="store_true", help="rezultatul ca JSON pe stdout")
-    p = argparse.ArgumentParser(prog="python -m beam_calculator", description=__doc__.splitlines()[0],
-                                formatter_class=argparse.RawDescriptionHelpFormatter,
-                                epilog="\n".join(__doc__.splitlines()[4:]))
+    p = ParserCli(prog="python -m beam_calculator", description=__doc__.splitlines()[0],
+                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog="\n".join(__doc__.splitlines()[4:]))
     sub = p.add_subparsers(dest="comanda", required=True, metavar="comanda")
 
     def cmd(parinte, nume, functie, ajutor):
@@ -1390,7 +1519,10 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("fisier")
     x.add_argument("grinda", nargs="*", help="implicit toate")
     x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje (ex. --etaj E3 E11)")
-    x.add_argument("--salveaza", action="store_true", help="scrie rezultatele în proiect")
+    mod_calcul = x.add_mutually_exclusive_group()
+    mod_calcul.add_argument("--salveaza", action="store_true", help="scrie rezultatele în proiect")
+    mod_calcul.add_argument("--fara-redistribuiri", action="store_true",
+                           help="verifică armarea existentă pe eforturile brute, fără a scrie în proiect")
 
     # propune
     x = cmd(sub, "propune", cmd_propune, "propunerea automată a armării pentru o grindă")
@@ -1403,15 +1535,16 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("-o", "--iesire", help="salvează proiectul în alt fișier (cu --aplica)")
 
     # propune și calculează tot
-    x = cmd(sub, "armeaza", cmd_armeaza, "propune și calculează tot: propunerea pe grinzile alese (implicit toate), "
-                                         "calculul, redistribuirile automate pe cele insuficiente, calculul final; "
-                                         "salvează (ca butonul „Propune și calculează tot”)")
+    x = cmd(sub, "armeaza", cmd_armeaza, "propune și verifică armarea fără redistribuiri, cu opțiune explicită "
+                                         "pentru redistribuiri automate; salvează proiectul")
     x.add_argument("fisier")
     x.add_argument("grinda", nargs="*", help="implicit toate (sau cele de pe --etaj)")
     x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje")
     x.add_argument("--reguli", help="fișier de reguli (implicit: regulile proiectului sau cele implicite)")
     x.add_argument("--fara", nargs="*", choices=["camp", "plan", "verticala"], help="redistribuirile care nu se încearcă")
-    x.add_argument("--fara-redistribuiri", action="store_true", help="doar propunerea (fără redistribuiri automate)")
+    mod_armare = x.add_mutually_exclusive_group()
+    mod_armare.add_argument("--cu-redistribuiri", action="store_true", help="activează și redistribuirile automate")
+    mod_armare.add_argument("--fara-redistribuiri", action="store_true", help="folosește eforturile brute (implicit)")
     x.add_argument("--de-la-zero", action="store_true",
                    help="șterge întâi redistribuirile grinzilor alese (δ, reazem → reazem, transferurile din seism "
                         "în care sunt implicate)")
@@ -1536,11 +1669,14 @@ def parser() -> argparse.ArgumentParser:
     # etabs
     s = grupa("etabs", "citire din ETABS-ul deschis")
     combinatii = argparse.ArgumentParser(add_help=False)
-    combinatii.add_argument("--seism", help="înfășurătoarea seismică (implicit a proiectului, apoi ENVE)")
-    combinatii.add_argument("--grav", help="combinația gravitațională (implicit a proiectului, apoi GS)")
+    combinatii.add_argument("--seism", help="o combinație etalon pentru M, de regulă o înfășurătoare ETABS")
+    combinatii.add_argument("--grav", help="o combinație gravitațională (ori selecția proiectului)")
     geom = argparse.ArgumentParser(add_help=False)
     geom.add_argument("--ignorate", nargs="*", help="șabloanele barelor ignorate (implicit ale proiectului / dummy*)")
-    geom.add_argument("--perete-max", type=float, help="peretele traversat maxim [m] (implicit 3.0)")
+    geom.add_argument("--perete-max", type=float,
+                      help="lungimea maximă [m] parcursă peste perete cu armare continuă (implicit 3.0)")
+    geom.add_argument("--doar-stalpi-pereti", action="store_true",
+                      help="continuitate doar peste stâlpi sau pereți strict sub lungimea dată cu --perete-max")
 
     def cmd_e(nume, functie, ajutor, *parinti):
         x = s.add_parser(nume, parents=[comun, *parinti], help=ajutor, description=ajutor)
@@ -1582,21 +1718,23 @@ def main(argv: list[str] | None = None) -> int:
     for flux in (sys.stdout, sys.stderr):  # consola Windows redirecționată nu e UTF-8
         if hasattr(flux, "reconfigure"):
             flux.reconfigure(encoding="utf-8", errors="replace")
-    a = parser().parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    json_cerut = "--json" in argv[:argv.index("--")] if "--" in argv else "--json" in argv
     from .date_intrare import DateInvalide
     from .etabs.conexiune import EtabsError
     try:
+        a = parser().parse_args(argv)
         rez = a.functie(a)
     except (EroareCli, EtabsError, DateInvalide, OSError) as e:
         mesaj = "; ".join(e.erori) if isinstance(e, DateInvalide) else str(e)
-        if a.json:
+        if json_cerut:
             print(json.dumps({"eroare": mesaj}, ensure_ascii=False))
         else:
             print(f"EROARE: {mesaj}", file=sys.stderr)
         return 1
     d, text, *cod = rez
     if a.json:
-        print(json.dumps(d, ensure_ascii=False, indent=1, default=str))
+        print(json.dumps(_json_sigur(d), ensure_ascii=False, indent=1, default=str, allow_nan=False))
     elif text:
         print(text)
     return cod[0] if cod else 0
