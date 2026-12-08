@@ -65,6 +65,7 @@ python -m beam_calculator raport E3_armat.grinzi --etaj E3 -o raport_E3.pdf
 
 Selectează combinațiile din inventarul ETABS. Armarea se verifică întâi fără redistribuiri.
 `armeaza --cu-redistribuiri` activează etapa de redistribuire. Toate comenzile sunt în [docs/cli.md](docs/cli.md).
+Aceleași comenzi, ca unelte MCP pentru un asistent AI: [docs/mcp.md](docs/mcp.md).
 
 ## Ce face
 
@@ -148,6 +149,7 @@ $env:QT_QPA_PLATFORM = "offscreen"; python -m pytest -q
 | [Algoritm_grinzi_simple.md](Algoritm_grinzi_simple.md) | algoritmul de verificare, pașii 1–14, cu formulele |
 | [docs/interfata.md](docs/interfata.md) | interfața grafică, fluxul, schița interactivă, scurtături |
 | [docs/cli.md](docs/cli.md) | toate comenzile CLI |
+| [docs/mcp.md](docs/mcp.md) | serverul MCP: comenzile CLI ca unelte pentru un asistent AI (Claude Code / Desktop) |
 | [docs/motor_armare.md](docs/motor_armare.md) | motorul de propunere, etrierii, toate redistribuirile, regulile |
 | [docs/plan_redistribuire.md](docs/plan_redistribuire.md) | deciziile pentru redistribuiri (04.12.2026) |
 | [docs/grinzi_continue.md](docs/grinzi_continue.md) | detecția grinzilor continue |

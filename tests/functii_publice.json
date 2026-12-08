@@ -528,6 +528,11 @@
  "beam_calculator.materiale:Beton.fcd": true,
  "beam_calculator.materiale:Beton.fctd": true,
  "beam_calculator.materiale:Otel.din_fyk": false,
+ "beam_calculator.mcp_unelte:Unealta.ca_dict": true,
+ "beam_calculator.mcp_unelte:apeleaza": true,
+ "beam_calculator.mcp_unelte:argv_pentru": true,
+ "beam_calculator.mcp_unelte:unealta": true,
+ "beam_calculator.mcp_unelte:unelte": true,
  "beam_calculator.pachete:formeaza": true,
  "beam_calculator.proiect:DeschidereProiect.lumina": true,
  "beam_calculator.proiect:GrindaProiect.lungime": true,
@@ -732,5 +737,8 @@
  "beam_calculator.schite_redistribuire:randuri_proiect": true,
  "beam_calculator.schite_redistribuire:svg_camp": true,
  "beam_calculator.schite_redistribuire:svg_elevatie": true,
+ "beam_calculator.server_mcp:main": true,
+ "beam_calculator.server_mcp:ruleaza": true,
+ "beam_calculator.server_mcp:server": true,
  "beam_calculator.studiu_redistribuire:studiu": true
 }

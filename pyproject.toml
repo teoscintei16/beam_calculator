@@ -9,9 +9,11 @@ test = ["pytest", "numpy"]
 etabs = ["comtypes", "pandas", "numpy"]  # pandas/numpy: citirea geometriei pentru grinzi continue
 gui = ["PySide6", "matplotlib"]  # matplotlib: formulele din raportul de calcul
 chestionar = ["PySide6", "numpy", "matplotlib"]
+mcp = ["mcp>=1.10"]  # serverul MCP: python -m beam_calculator.server_mcp
 
 [project.scripts]
 grinzi-cli = "beam_calculator.cli:main"
+grinzi-mcp = "beam_calculator.server_mcp:main"
 
 [project.gui-scripts]
 grinzi = "beam_calculator.gui.__main__:main"

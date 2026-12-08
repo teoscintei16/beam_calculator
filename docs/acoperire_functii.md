@@ -2,7 +2,7 @@
 
 Generat de `python -X utf8 tests/acoperire_functii.py` (toate testele, inclusiv cele pe instantaneele ETABS locale; fără testele live, care cer `--etabs-live`). Funcție publică = funcție de modul sau metodă a unei clase de modul, fără „_” la început. „Atinsă” = apelată măcar o dată de un test; nu spune că rezultatul ei e verificat.
 
-Testele au ieșit cu codul 0. Funcții publice atinse: **664 / 734** (90 %).
+Testele au ieșit cu codul 0. Funcții publice atinse: **672 / 742** (91 %).
 
 | modul | atinse | total | neatinse |
 |---|---:|---:|---|
@@ -67,6 +67,7 @@ Testele au ieșit cu codul 0. Funcții publice atinse: **664 / 734** (90 %).
 | `beam_calculator.gui.vedere_raport` | 3 | 5 | `VedereRaport.showEvent`, `VedereRaport.in_browser` |
 | `beam_calculator.gui.widgeturi` | 12 | 13 | `tema_inchisa` |
 | `beam_calculator.materiale` | 3 | 4 | `Otel.din_fyk` |
+| `beam_calculator.mcp_unelte` | 5 | 5 | — |
 | `beam_calculator.pachete` | 1 | 1 | — |
 | `beam_calculator.proiect` | 27 | 27 | — |
 | `beam_calculator.propunere.candidati` | 4 | 4 | — |
@@ -84,4 +85,5 @@ Testele au ieșit cu codul 0. Funcții publice atinse: **664 / 734** (90 %).
 | `beam_calculator.redistribuire_plan` | 14 | 14 | — |
 | `beam_calculator.redistribuire_verticala` | 39 | 39 | — |
 | `beam_calculator.schite_redistribuire` | 5 | 5 | — |
+| `beam_calculator.server_mcp` | 3 | 3 | — |
 | `beam_calculator.studiu_redistribuire` | 1 | 1 | — |
