@@ -361,17 +361,16 @@ class Reguli:
     etrieri_seturi_max: int = _p(2, "Număr maxim de seturi suprapuse", "Etrieri",
                                  "Fiecare set are două ramuri (un etrier). Un set nou se adaugă abia când primul set, "
                                  "cu diametrul cel mai mare și pasul cel mai des, nu mai ajunge.", min=1, max=6)
-    etrieri_pas_treapta: float = _p(25.0, "Treapta pașilor încercați [mm]", "Etrieri",
-                                    "Pașii la reazem se încearcă de la pasul maxim din zona critică (rotunjit în jos "
-                                    "la treaptă) până la pasul cel mai des, din treaptă în treaptă.", min=5, max=100)
-    etrieri_pas_cel_mai_des: float = _p(100.0, "Pasul cel mai des la reazem [mm]", "Etrieri",
-                                        "Ordinea: Φ mic la toți pașii, apoi Φ următor la toți pașii … ; după Φ maxim la "
-                                        "acest pas se adaugă un set (iar de la Φ mic), cu același pas.", min=40, max=300)
-    etrieri_camp_factor: float = _p(2.0, "Pasul în câmp = factor × pasul la reazem", "Etrieri",
+    etrieri_pasi: list = _p([100.0, 150.0, 200.0], "Pașii permiși [mm]", "Etrieri",
+                            "Singurii pași folosiți, la reazem și în câmp (implicit 100, 150, 200). La reazem se "
+                            "încearcă pașii ≤ pasul maxim din zona critică, de la cel mai rar: Φ mic la toți pașii, "
+                            "apoi Φ următor …; după Φ maxim la pasul cel mai des se adaugă un set (iar de la Φ mic), "
+                            "cu același pas. Dacă pasul maxim e sub cel mai des pas permis (ex. 7·Φ14 = 98 mm), se "
+                            "folosește totuși cel mai des pas permis, cu avertisment.", tip="lista_numere")
+    etrieri_camp_factor: float = _p(2.0, "Pasul în câmp ≤ factor × pasul la reazem", "Etrieri",
                                     "Aceleași seturi în câmp, mai rar (P 100-1: în câmp cel puțin jumătate din "
-                                    "Asw/s de la reazem, deci factor ≤ 2). Pasul din câmp se micșorează din treaptă în "
-                                    "treaptă dacă nu preia forța din câmp și nu depășește 0.75·d.", min=1, max=2,
-                                    pas=0.25)
+                                    "Asw/s de la reazem, deci factor ≤ 2): cel mai rar pas permis ≤ factor × reazem "
+                                    "și ≤ 0.75·d, mai des dacă nu preia forța din câmp.", min=1, max=2, pas=0.25)
     etrieri_pas_max_DCH: float = _p(150.0, "Pas maxim în zona critică, DCH [mm]", "Etrieri",
                                     "s ≤ min(h/4, această valoare, k·Φl,min). Valorile implicite (DCH: 150 mm, 7Φl; "
                                     "DCM: 200 mm, 8Φl) sunt de verificat cu P100-1, §5.3.4.1.2.", min=50, max=400)

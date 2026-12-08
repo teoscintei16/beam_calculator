@@ -547,6 +547,7 @@
  "beam_calculator.propunere.etrieri:ordinea_etrierilor": true,
  "beam_calculator.propunere.etrieri:pas_maxim": true,
  "beam_calculator.propunere.etrieri:pasi_camp": true,
+ "beam_calculator.propunere.etrieri:pasi_permisi": true,
  "beam_calculator.propunere.etrieri:pasi_reazem": true,
  "beam_calculator.propunere.etrieri:propune_deschidere": true,
  "beam_calculator.propunere.etrieri:propune_etrieri": true,

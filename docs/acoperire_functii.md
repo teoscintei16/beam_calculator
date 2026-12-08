@@ -2,7 +2,7 @@
 
 Generat de `python -X utf8 tests/acoperire_functii.py` (toate testele, inclusiv cele pe instantaneele ETABS locale; fără testele live, care cer `--etabs-live`). Funcție publică = funcție de modul sau metodă a unei clase de modul, fără „_” la început. „Atinsă” = apelată măcar o dată de un test; nu spune că rezultatul ei e verificat.
 
-Testele au ieșit cu codul 0. Funcții publice atinse: **638 / 709** (90 %).
+Testele au ieșit cu codul 0. Funcții publice atinse: **639 / 710** (90 %).
 
 | modul | atinse | total | neatinse |
 |---|---:|---:|---|
@@ -68,7 +68,7 @@ Testele au ieșit cu codul 0. Funcții publice atinse: **638 / 709** (90 %).
 | `beam_calculator.proiect` | 27 | 27 | — |
 | `beam_calculator.propunere.candidati` | 4 | 4 | — |
 | `beam_calculator.propunere.criterii` | 3 | 3 | — |
-| `beam_calculator.propunere.etrieri` | 11 | 12 | `EtrieriDeschidere.ca_lista` |
+| `beam_calculator.propunere.etrieri` | 12 | 13 | `EtrieriDeschidere.ca_lista` |
 | `beam_calculator.propunere.motor` | 13 | 13 | — |
 | `beam_calculator.propunere.reguli` | 9 | 10 | `Reguli.trepte` |
 | `beam_calculator.propunere.zone` | 16 | 17 | `Sectiune.As_min` |

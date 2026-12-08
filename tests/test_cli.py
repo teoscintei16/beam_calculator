@@ -239,11 +239,14 @@ def test_propunere_cauta_etrieri_dincolo_de_lista_afisata(tmp_path, capsys):
 
     g = grinda(1, [(173, 168, 211)], b=400, h=500, L=3, dc="DCH")
     eforturi = g.deschideri[0].intrari["eforturi"]
-    eforturi["I"]["V_G"], eforturi["J"]["V_G"] = 660, -660
+    # 600 kN: abia Φ12/100 + Φ12/100 ajunge (pașii doar 100 / 150 / 200, decizia din 08.12.2026; la 660 kN
+    # soluția de dinainte folosea 75 mm, acum exclus)
+    eforturi["I"]["V_G"], eforturi["J"]["V_G"] = 600, -600
     p = tmp_path / "etrieri.grinzi"
     Proiect(grinzi=[g], reguli_armare=Reguli(alternative=0).ca_dict()).salveaza(p)
     cod, d = rulez(capsys, "propune", p, "1")
     assert cod == 0 and not d["alternative"] and d["verificare_calcul"][0]["ok"]
+    assert d["solutie"]["etrieri"][0]["seturi"] == [[12.0, 100.0, 2, 100.0]] * 2
 
     eforturi["I"]["V_G"], eforturi["J"]["V_G"] = 1500, -1500
     Proiect(grinzi=[g]).salveaza(p)

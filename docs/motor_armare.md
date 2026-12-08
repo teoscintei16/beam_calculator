@@ -59,17 +59,20 @@ verifică la ρmin cu Φw cel mai mic (acoperitor în ambele sensuri).
 ### Etrierii
 
 Pentru fiecare deschidere, cu armarea longitudinală propusă, motorul alege etrierii în ordinea cerută de proiectant
-(07.12.2026). **Un set are mereu două ramuri**; un set suplimentar adaugă încă două.
+(07–08.12.2026). **Un set are mereu două ramuri**; un set suplimentar adaugă încă două. **Pașii folosiți sunt doar
+cei permiși, implicit 100, 150 și 200 mm** (fără 75, 125 …), la reazem și în câmp.
 
-1. Primul set: Φ8 la toți pașii, de la pasul maxim admis (rotunjit în jos la 25 mm) până la 100 mm; apoi Φ10 la
-   toți pașii; apoi Φ12. Exemplu la DCH cu s_max = 150: 8/150, 8/125, 8/100, 10/150, …, 12/100.
+1. Primul set: Φ8 la toți pașii permiși ≤ pasul maxim, de la cel mai rar; apoi Φ10; apoi Φ12. Exemplu la DCH cu
+   s_max = 150: 8/150, 8/100, 10/150, 10/100, 12/150, 12/100. Cu s_max = h/4 = 137 mm rămâne doar 100.
 2. Când nici Φ12/100 nu ajunge, se adaugă al doilea set, iar de la Φ8, cu pasul primului set: 12/100 + 8/100,
    12/100 + 10/100, 12/100 + 12/100. La fel pentru un al treilea set, dacă `etrieri_seturi_max` îl permite și
    rândul 1 are cel puțin 2 bare pentru fiecare ramură.
-3. Dacă pasul maxim e sub 100 mm (ex. 7·Φ14 = 98 mm), se încearcă doar el, rotunjit în jos la 25 mm (75 mm).
-4. În câmp: pasul de la reazem × `etrieri_camp_factor` (implicit 2: cel puțin jumătate din Asw/s de la capete,
-   DCH), cel mult 0.75·d, rotunjit în jos la 25 mm; dacă forța din câmp nu e preluată, tot mai des, până la pasul
-   de la reazem. Astfel 8/100 la capete → 8/200 în câmp; 12/100 × 2 seturi → 12/200 × 2.
+3. Dacă pasul maxim e sub 100 mm (ex. 7·Φ14 = 98 mm), se folosește tot 100 mm (decizia proiectantului: mai bine
+   Φ10/100 + Φ10/100 decât Φ10/75). Propunerea scrie explicit „ATENȚIE: pasul 100 mm depășește pasul maxim din
+   zona critică”; un Φl,min mai mare (Φ16 la DCH: 7·16 = 112 mm) face pasul admis.
+4. În câmp: cel mai rar pas permis ≤ `etrieri_camp_factor` × reazem (implicit 2: cel puțin jumătate din Asw/s de
+   la capete, DCH) și ≤ 0.75·d; dacă forța din câmp nu e preluată, următorul pas permis, până la pasul de la reazem.
+   Astfel 8/100 la capete → 8/200 în câmp; 12/100 × 2 seturi → 12/200 × 2; 8/150 → 8/200.
 
 Prima configurație care acoperă forța de calcul la ambele capete și în câmp e cea propusă. Proiectele vechi cu
 seturi de 4 ramuri se citesc ca două seturi de câte două ramuri, cu același pas.
@@ -80,7 +83,7 @@ seturi de 4 ramuri se citesc ca două seturi de câte două ramuri, cu același 
 | DCM | min(h/4, 200 mm, 8·Φl,min) |
 | DCL | min(0.75·d, 300 mm) |
 
-Numărul de seturi, diametrele, treapta pașilor (25 mm), pasul cel mai des (100 mm), factorul pentru câmp și
+Numărul de seturi, diametrele, pașii permiși (`etrieri_pasi`, implicit 100, 150, 200), factorul pentru câmp și
 uniformizarea se configurează în grupul „Etrieri” (în interfață și cu `reguli seteaza` în CLI). Forța tăietoare din capacitate folosește lumina $L_0$. Zonele de reazem încep la fețele reazemelor,
 pe $1.5h$ la DCH și $h$ la DCM. La DCL, $h$ este lungimea folosită de aplicație pentru împărțirea pe zone.
 În câmp se folosește o estimare acoperitoare din stațiile lui V_G și contribuția din capacitate. Când lipsesc
@@ -287,7 +290,7 @@ scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "pla
 | redistribuire ≥ 0.9, doar momente negative, deficitul preluat de alte reazeme | `permite_redistribuire` (nu), `raport_minim_redistribuire` (0.9), `redistribuire_reazeme` („toate”) |
 | pe reazemul comun, fața slabă (≥ 0.9) e acoperită de fața vecină (decizie 04.12.2026) | `redistribuire_reazem_comun` (da), același prag `raport_minim_redistribuire` |
 | reazem separat la schimbarea lățimii | `reazem_separat_la_latimi_diferite` (da), `toleranta_latime` (1 mm) |
-| etrieri | grupul „Etrieri”: `propune_etrieri`, `etrieri_diametre`, `etrieri_seturi_max`, `etrieri_pas_treapta`, `etrieri_pas_cel_mai_des`, `etrieri_camp_factor`, `etrieri_uniformi` |
+| etrieri | grupul „Etrieri”: `propune_etrieri`, `etrieri_diametre`, `etrieri_seturi_max`, `etrieri_pasi`, `etrieri_camp_factor`, `etrieri_uniformi` |
 | număr maxim de familii | `max_familii` (0 = oricâte), `familii_separate_pe_tip` |
 | zone similare | `toleranta_similaritate` (15 %) |
 | profilele 0–4 | tabelul `profile` (editabil: se pot adăuga, șterge, reordona, marca „rezervă”) |

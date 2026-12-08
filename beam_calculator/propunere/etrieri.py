@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -83,13 +82,17 @@ def propune_inclinate(Asi_nec: float, reguli: Reguli) -> tuple[int, float] | Non
     return None
 
 
+def pasi_permisi(reguli: Reguli) -> list[float]:
+    """Pașii permiși de proiectant (implicit 100, 150, 200), de la cel mai rar la cel mai des."""
+    return sorted({float(p) for p in reguli.etrieri_pasi if p > 0}, reverse=True)
+
+
 def pasi_reazem(s_max: float, reguli: Reguli) -> list[float]:
-    """Pașii încercați la reazem, de la cel mai rar la cel mai des: s_max rotunjit în jos la treaptă, apoi din treaptă
-    în treaptă până la pasul cel mai des. Dacă s_max e sub pasul cel mai des (ex. 7·Φ12 = 84 mm), doar s_max rotunjit."""
-    treapta = float(reguli.etrieri_pas_treapta)
-    sus = math.floor(s_max / treapta + 1e-9) * treapta
-    pasi = [sus - k * treapta for k in range(int((sus - reguli.etrieri_pas_cel_mai_des) / treapta + 1e-9) + 1)]
-    return pasi or ([sus] if sus > 0 else [])
+    """Pașii încercați la reazem, de la cel mai rar la cel mai des: pașii permiși ≤ s_max. Dacă s_max e sub cel mai
+    des pas permis (ex. 7·Φ14 = 98 mm < 100), doar cel mai des pas permis (decizia proiectantului, 08.12.2026: mai
+    bine Φ10/100 + Φ10/100 decât Φ10/75); propunerea o semnalează."""
+    pasi = pasi_permisi(reguli)
+    return [p for p in pasi if p <= s_max + 1e-9] or pasi[-1:]
 
 
 def ordinea_etrierilor(reguli: Reguli, bare1: int, diam_min: float, s_max: float) -> list[tuple[tuple[float, ...], float]]:
@@ -113,12 +116,10 @@ def ordinea_etrierilor(reguli: Reguli, bare1: int, diam_min: float, s_max: float
 
 
 def pasi_camp(s: float, s_camp_max: float, reguli: Reguli) -> list[float]:
-    """Pașii încercați în câmp: factor × pasul la reazem (≤ 0.75·d), rotunjit în jos la treaptă, apoi tot mai deși,
-    până la pasul de la reazem."""
-    treapta = float(reguli.etrieri_pas_treapta)
-    sus = max(s, math.floor(min(reguli.etrieri_camp_factor * s, s_camp_max) / treapta + 1e-9) * treapta)
-    out = [sus - k * treapta for k in range(int((sus - s) / treapta + 1e-9) + 1)]
-    return out if out and abs(out[-1] - s) < 1e-9 else out + [s]
+    """Pașii încercați în câmp, de la cel mai rar: pașii permiși între pasul de la reazem și min(factor × reazem,
+    0.75·d); pasul de la reazem e mereu ultimul."""
+    sus = min(reguli.etrieri_camp_factor * s, s_camp_max) + 1e-9
+    return [p for p in pasi_permisi(reguli) if s + 1e-9 < p <= sus] + [s]
 
 
 def propune_deschidere(intrari: dict, materiale: dict, eticheta: str, reguli: Reguli, i: int = 0,
@@ -137,6 +138,9 @@ def propune_deschidere(intrari: dict, materiale: dict, eticheta: str, reguli: Re
                               min(s[1] for s in liste), 2 * len(liste), f.V_etr, f.V_Rd_s, s_max,
                               f"V_etr = {f.V_etr:.1f} kN, V_Rd,s = {f.V_Rd_s:.1f} kN; pas maxim la reazem {expl}",
                               seturi=liste, zone=f.etrieri_zone)
+        if e.pas > s_max + 1e-9:
+            e.motiv += (f"; ATENȚIE: pasul {e.pas:g} mm depășește pasul maxim din zona critică ({s_max:.0f} mm), "
+                        "ales de proiectant în locul unui pas mai des; un Φl,min mai mare îl face admis")
         _cu_inclinate(e, f, reguli)
         return e
 
@@ -182,7 +186,7 @@ def propune_deschidere(intrari: dict, materiale: dict, eticheta: str, reguli: Re
                 continue
             if ec.ok:
                 if c < pasi_camp(s, s_camp_max, reguli)[0]:
-                    ec.motiv += f"; în câmp pas {c:g} mm (pasul {reguli.etrieri_camp_factor:g} × reazem nu ajunge)"
+                    ec.motiv += f"; în câmp pas {c:g} mm (pașii mai rari nu preiau forța din câmp)"
                 return ec
     return EtrieriDeschidere(i, eticheta, False, s_max=s_max,
                              motiv=f"nici {' + '.join(f'Φ{d:g}' for d in ordine[-1][0])}/{ordine[-1][1]:g} "

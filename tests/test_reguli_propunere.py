@@ -153,9 +153,8 @@ def test_etrierii_respecta_regulile(armat):
         for o, s, _, c in seturi:
             if o not in {float(v) for v in r.etrieri_diametre} or o < r.etrieri_raport_dbL * dl_max:
                 erori.append(f"{et}: Ø{o:g} etrier pentru Φl,max {dl_max:g}")
-            # pașii încercați: s_max rotunjit în jos la 25 mm, apoi din 25 în 25 până la 100 (sub 100 doar s_max rotunjit)
-            sus = math.floor(s_max / 25 + 1e-9) * 25
-            if s > s_max + 1e-9 or s % 25 or s < min(100, sus):
+            # doar 100 / 150 / 200, ≤ s_max; sub s_max = 100 (ex. 7·Φ14 = 98) tot 100, cu avertisment (08.12.2026)
+            if s not in (100, 150, 200) or s > max(s_max, 100) + 1e-9:
                 erori.append(f"{et}: pas {s:g} nu e unul încercat (s_max {s_max:.0f})")
         rez = _r(g, d)
         f = rez.forte_taietoare
@@ -179,7 +178,7 @@ def test_preferintele_proiectantului(armat):
             if arm.bare_rand(configuratie(x, k)[0]) < 4:
                 erori.append(f"{d.eticheta} {k}: mai puțin de 4 bare în rândul 1")
         for o, s, _, c in x["etrieri"]:
-            if s % 25 or c % 25 or not 75 <= s <= 150 or not s <= c <= 300:
+            if s not in (100, 150) or c not in (100, 150, 200) or c < s:
                 erori.append(f"{d.eticheta}: etrieri Ø{o:g}/{s:g}/{c:g}")
     assert not erori, "\n".join(erori)
 
@@ -206,8 +205,8 @@ def test_pasul_din_camp_e_salvat_si_respecta_limitele(armat):
                 erori.append(f"{d.eticheta}: pas câmp {c:g} față de reazem {s:g}")
             elif c > 0.75 * d_min:  # SR EN 1992-1-1, 9.2.2(6)
                 erori.append(f"{d.eticheta}: pas câmp {c:g} > 0.75 d = {0.75 * d_min:.0f}")
-            elif c % 25:
-                erori.append(f"{d.eticheta}: pas câmp {c:g} nu e multiplu de 25 mm")
+            elif c not in (100, 150, 200):
+                erori.append(f"{d.eticheta}: pas câmp {c:g} nu e 100 / 150 / 200 mm")
     assert cu_camp > 0
     assert not erori, "\n".join(erori)
 
@@ -354,8 +353,12 @@ def _mica(phi=14.0):
 def test_pasul_propus_respecta_7_phi_l_min():
     from beam_calculator.propunere.etrieri import propune_deschidere
     e = propune_deschidere(_mica(), MAT, "F14", Reguli(), L0=2.8)
-    # P 100-1/2013: 7·Φ14 = 98 mm < pasul cel mai des (100) → se încearcă doar 98 rotunjit în jos la 25 mm = 75
-    assert e.ok and all(s[1] == 75 for s in e.seturi)
+    # P 100-1/2013: 7·Φ14 = 98 mm < 100. Proiectantul (08.12.2026): tot 100 mm, nu 75, cu avertisment explicit
+    assert e.ok and all(s[1] == 100 for s in e.seturi)
+    assert "depășește pasul maxim din zona critică (98 mm)" in e.motiv
+    x = _mica(16.0)  # 7·Φ16 = 112 ≥ 100: fără avertisment
+    e = propune_deschidere(x, MAT, "F16", Reguli(), L0=2.8)
+    assert e.ok and "ATENȚIE" not in e.motiv
 
 
 def test_motorul_nu_pune_in_camp_mai_mult_de_dublul_pasului_de_reazem():
@@ -366,7 +369,7 @@ def test_motorul_nu_pune_in_camp_mai_mult_de_dublul_pasului_de_reazem():
     d = calculeaza(date_grinda(x, MAT, "F16", 8.0)).forte_taietoare.d_min
     e = propune_deschidere(x, MAT, "F16", r, L0=8.0)
     # câmp ≤ 2 × reazem (DCH: cel puțin jumătate din Asw/s de la reazem) și ≤ 0.75·d
-    assert e.ok and all(c <= 2 * s and c <= 0.75 * d and c % 25 == 0 for _, s, _, c in e.seturi)
+    assert e.ok and all(c <= 2 * s and c <= 0.75 * d and c in (100, 150, 200) for _, s, _, c in e.seturi)
     r.etrieri_camp_factor = 1.0  # proiectantul vrea același pas în câmp
     e = propune_deschidere(x, MAT, "F16", r, L0=8.0)
     assert e.ok and all(c == s for _, s, _, c in e.seturi)
@@ -390,5 +393,5 @@ def test_valorile_implicite_ale_regulilor_hard():
     assert (r.etrieri_pas_max_DCH, r.etrieri_k_dbL_DCH, r.etrieri_pas_max_DCM, r.etrieri_k_dbL_DCM) == (150, 7, 200, 8)
     assert r.randuri_maxim == 2 and r.rand_superior_max_bare_rand1 and r.rand_superior_diametru_max_rand1
     assert r.diametru_minim == 14 and r.spatiu_vibrare == 50 and r.procent_camp == 0.5 and r.raport_minim == 1.0
-    assert r.etrieri_pas_cel_mai_des == 100 and r.etrieri_pas_treapta == 25 and r.etrieri_camp_factor == 2
+    assert r.etrieri_pasi == [100, 150, 200] and r.etrieri_camp_factor == 2
     assert r.etrieri_raport_dbL == 0.25 and r.etrieri_seturi_max == 2

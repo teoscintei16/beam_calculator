@@ -74,19 +74,23 @@ def test_pasii_etrierilor_din_interfata_ajung_in_propunere(app, tmp_path):
     from tests.test_propunere import grinda
 
     dlg = DialogReguli(Reguli())
-    for nume in ("etrieri_pasuri_reazem", "etrieri_pasuri_camp", "etrieri_permite_rezerva", "etrieri_ordine"):
-        assert nume not in dlg.editori  # regulile vechi de pași au fost înlocuite (07.12.2026)
-    dlg.editori["etrieri_pas_cel_mai_des"].w.setValue(125)
+    for nume in ("etrieri_pasuri_reazem", "etrieri_pasuri_camp", "etrieri_permite_rezerva", "etrieri_ordine",
+                 "etrieri_pas_treapta", "etrieri_pas_cel_mai_des"):
+        assert nume not in dlg.editori  # regulile vechi de pași au fost înlocuite (07–08.12.2026)
+    assert dlg.editori["etrieri_pasi"].w.text() == "100, 150, 200"
+    dlg.editori["etrieri_pasi"].w.setText("200, 100, 150")
     dlg.editori["etrieri_camp_factor"].w.setValue(1.5)
     dlg.editori["etrieri_seturi_max"].w.setValue(1)
     cale = tmp_path / "reguli.json"
     dlg.reguli().salveaza(cale)
     r = Reguli.incarca(cale)
-    assert (r.etrieri_pas_cel_mai_des, r.etrieri_camp_factor, r.etrieri_seturi_max) == (125, 1.5, 1)
+    assert (r.etrieri_pasi, r.etrieri_camp_factor, r.etrieri_seturi_max) == ([100, 150, 200], 1.5, 1)
     e = propune_etrieri(grinda(1, [(50, 50, 50)]), r)[0]
     o, s, n, c = e.seturi[0]
-    # s_max = h/4 = 137.5 → singurul pas încercat 125 (≥ pasul cel mai des); câmp: 1.5 × 125 = 187.5 → 175
-    assert e.ok and len(e.seturi) == 1 and n == 2 and s == 125 and c == 175
+    # s_max = h/4 = 137.5 → singurul pas permis 100 (125 nu e permis); câmp ≤ 1.5 × 100: 150 nu preia forța
+    # (Φ8/150 dă 2/3 din V_Rd,s de la 100), deci tot 100
+    assert e.ok and len(e.seturi) == 1 and n == 2 and s == 100 and c == 100
+    assert e.zone["camp"]["V_Rd_s"] * 100 / 150 < e.zone["camp"]["V_etr"]
 
 
 def test_editorul_semnaleaza_valorile_gresite(app):
