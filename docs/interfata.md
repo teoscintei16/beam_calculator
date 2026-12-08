@@ -17,6 +17,20 @@
   - **Schița etajului** (fix): alegerea grinzilor simple sau continue, detalii în [grinzi_continue.md](grinzi_continue.md);
   - câte un tab pentru fiecare **grindă** deschisă (se închide cu × sau Ctrl+W; grinda rămâne în proiect).
 
+## Previzualizarea înainte de suprascriere
+
+Înainte ca programul să înlocuiască ceva deja introdus, arată ce se schimbă (aceeași comparație ca `--simulare`
+din CLI: grinzi adăugate / șterse / înlocuite, armare, etrieri, bare înclinate, eforturi, redistribuiri, verdict
+recalculat) și aplică doar la „Aplică”; „Închide” lasă proiectul neschimbat:
+
+- o grindă citită din schiță care cuprinde grinzi importate separat („Înlocuiește”; armarea lor se pierde);
+- **Creează pachetele de calcul**, când unele lanțuri ar înlocui grinzi importate separat: „Înlocuiește” sau
+  „Creează doar grinzile fără înlocuiri” (lista arată armarea care s-ar pierde);
+- **Propune armarea** (Ctrl+R): după alegerea soluției, ce se schimbă față de armarea grinzii;
+- **Propune și calculează tot** (Ctrl+Shift+R): propunerea se calculează pe o copie a proiectului; previzualizarea
+  arată verdictul fiecărei grinzi și schimbările, apoi „Aplică” le preia;
+- **Importă grinzi din alt proiect**, când grinzi cu același nume se înlocuiesc.
+
 ## Fluxul
 
 1. **Conectează la ETABS** – combinațiile se completează (implicit înfășurătoarea care conține „SEISM” și combinația simplă care conține „GS”; dacă nu există o înfășurătoare seismică, lista tuturor combinațiilor seismice „A; B; …”, cu înfășurătoarea făcută în program – câmpul seismic se poate și edita), geometria se citește (~1.5 s) și se pregătesc schițele tuturor etajelor.
@@ -120,7 +134,8 @@ Lungimile barelor sunt schematice; ancorarea, înnădirile și zonele critice nu
     click dreapta pe o săgeată → anulare;
   - verificările complete rămân în „Rezultate” și în raport.
 - **Propune și calculează tot** (bara de sus, *Grindă*, Ctrl+Shift+R) pornește de la eforturile brute și verifică
-  armarea tuturor grinzilor. Confirmarea menționează înlocuirea armării și eliminarea redistribuirilor salvate.
+  armarea tuturor grinzilor, pe o copie a proiectului. Previzualizarea arată verdictul fiecărei grinzi și ce se schimbă
+  (armarea înlocuită, redistribuirile salvate eliminate); „Aplică” preia rezultatul.
   Redistribuirile se pot cere ulterior din tabul grinzii.
 
 ## Propunerea de armare și raportul

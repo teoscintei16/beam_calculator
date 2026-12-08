@@ -298,6 +298,9 @@ def test_schita_elevatiei_analiza_proiect_cli_si_raport(M_max, tmp_path):
     (tmp_path / "s").mkdir()
     assert main(["diagrama", str(f), g.id, "-o", str(tmp_path / "s" / "B1")]) == 0
     assert (tmp_path / "s" / "B1_elevatie.svg").exists()
+    inainte = f.read_bytes()  # --simulare: nici proiectul, nici schița
+    assert main(["vertical", str(f), g.id, "--permite", "--schita", str(tmp_path / "sim.svg"), "--simulare"]) in (0, 2)
+    assert f.read_bytes() == inainte and not (tmp_path / "sim.svg").exists()
     assert main(["vertical", str(f), g.id, "--permite", "--schita", str(tmp_path / "v.svg")]) in (0, 2)
     assert (tmp_path / "v.svg").read_text(encoding="utf-8").startswith("<svg")
 

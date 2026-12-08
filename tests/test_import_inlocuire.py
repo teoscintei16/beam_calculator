@@ -172,7 +172,15 @@ def test_interfata_inlocuieste_la_fel_ca_cli(inst, tmp_path, monkeypatch):
         ml = _model_lanturi(sap, argparse.Namespace(doar_stalpi_pereti=True, perete_max=1.0), f.proiect)
         f.model_lanturi = ml
         f.lant.seteaza_model(ml, etaj)
-        create = f.creeaza_pachete([c for c in f.lant.lanturi_pachete(toate=True) if c.story == etaj])
+        alese = [c for c in f.lant.lanturi_pachete(toate=True) if c.story == etaj]
+        f.previzualizare_automata = False  # „Creează doar grinzile fără înlocuiri”: B127 rămâne
+        sarite = f.creeaza_pachete(alese)
+        assert vechi in f.proiect.grinzi and vechi.id in f.taburi_grinzi and not mesaje
+        assert [x[1] for x in f.ultima_previzualizare["inlocuite"]] == [["B127"]]
+        for g in sarite:
+            f.proiect.grinzi.remove(g)
+        f.previzualizare_automata = True  # „Înlocuiește”
+        create = f.creeaza_pachete(alese)
         assert vechi.id not in f.taburi_grinzi and vechi not in f.proiect.grinzi
         assert len(mesaje) == 1 and r["inlocuite"][0]["text"] in mesaje[0], mesaje[-1][:3000]
         assert "au înlocuit grinzi importate separat" in f.statusBar().currentMessage()

@@ -12,7 +12,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt
@@ -51,6 +51,7 @@ from ..proiect import (
     inlocuieste_grinzi,
     proiect_cu_grinzi,
     suprapuneri_lant,
+    text_suprascris,
 )
 from ..propunere import Reguli, aplica
 from . import setari_program as sp
@@ -81,6 +82,9 @@ class FereastraPrincipala(QMainWindow):
         self.cale: Path | None = None
         self.modificat = False
         self.intreaba_la_inchidere = True  # testele o opresc
+        # previzualizarea înainte de suprascriere: testele dau răspunsul (True / False) fără dialog
+        self.previzualizare_automata: bool | None = None
+        self.ultima_previzualizare: dict | None = None
         self.taburi_grinzi: dict[str, TabGrinda] = {}
 
         self.lant = PanouLant()
@@ -529,15 +533,49 @@ class FereastraPrincipala(QMainWindow):
         with self._lucru_etabs("Citirea grinzii din ETABS a eșuat"):
             g = lanturi.grinda_din_lant(self.sap, self.model_lanturi, lant, setari,
                                         self._materiale_implicite())
+            if vechi and not self._previzualizeaza_inlocuirea(g, vechi):
+                self.statusBar().showMessage(f"{g.titlu} / {g.etaj} nu s-a citit: grinzile existente au rămas "
+                                             "neschimbate.")
+                return None
             inlocuire = self._adauga_din_lant(g, vechi)
             tab = self.arata_grinda(g.id)
             self._seteaza_modificat()
             self._actualizeaza_arbore()
-            self.statusBar().showMessage(f"ETABS: citită grinda {g.titlu} / {g.etaj}, "
-                                         f"{len(g.deschideri)} deschideri")
-            if inlocuire:
-                QMessageBox.warning(self, "ETABS", inlocuire)
+            self.statusBar().showMessage(inlocuire or f"ETABS: citită grinda {g.titlu} / {g.etaj}, "
+                                                      f"{len(g.deschideri)} deschideri")
         return tab
+
+    def _previzualizeaza_inlocuirea(self, g: GrindaProiect, vechi: list[GrindaProiect]) -> bool:
+        candidat = deepcopy(self.proiect)
+        inlocuieste_grinzi(candidat, [candidat.grinda(x.id) for x in vechi], deepcopy(g))
+        return self.previzualizeaza(
+            "Înlocuiește grinzile importate separat", candidat, "Înlocuiește",
+            f"{g.titlu} / {g.etaj} cuprinde {'grinda importată' if len(vechi) == 1 else 'grinzile importate'} "
+            "separat de mai jos. Dacă o citești, le înlocuiește: armarea lor se pierde, iar redistribuirile "
+            "legate de ele se anulează.")
+
+    # ------------------------------------------------------------ previzualizare
+
+    def previzualizeaza(self, titlu: str, candidat: Proiect, aplica: str = "Aplică", intro: str = "") -> bool:
+        """Ce s-ar schimba dacă proiectul ar deveni `candidat` (aceeași comparație ca `--simulare` din CLI:
+        grinzi adăugate / șterse / înlocuite, armare, etrieri, eforturi, verdict). True = utilizatorul aplică."""
+        from ..cli import calculeaza_grinda
+        from ..diferente import diferente_proiect, text_diferente
+        from ..redistribuire import prag_din_reguli
+
+        def recalculeaza(pr, g):
+            calculeaza_grinda(g, *prag_din_reguli(pr.reguli_armare), reguli=pr.reguli_armare)
+
+        self._sincronizeaza()
+        dif = diferente_proiect(self.proiect, candidat, recalculeaza)
+        self.ultima_previzualizare = dif
+        if self.previzualizare_automata is not None:  # testele: răspunsul fără dialog
+            return self.previzualizare_automata
+        from .dialog_text import DialogText
+        dlg = DialogText(titlu, (intro + "\n\n" if intro else "") + "Ce se schimbă:\n" + text_diferente(dif),
+                         [("aplica", aplica, True)], self)
+        dlg.exec()
+        return dlg.actiune == "aplica"
 
     def _adauga_din_lant(self, g: GrindaProiect, vechi: list[GrindaProiect]) -> str | None:
         """Adaugă grinda citită dintr-un lanț; dacă lanțul conține grinzi importate separat, le înlocuiește (cu
@@ -554,6 +592,24 @@ class FereastraPrincipala(QMainWindow):
         self._recalculeaza(atinse)
         return text
 
+    def _previzualizeaza_pachetele(self, cu_inlocuire: list) -> str | None:
+        """Lanțurile care ar înlocui grinzi importate separat: „inlocuieste”, „sari” (doar celelalte) sau None."""
+        L = [f"{len(cu_inlocuire)} {'grindă continuă înlocuiește' if len(cu_inlocuire) == 1 else 'grinzi continue înlocuiesc'}"
+             " grinzi importate separat; armarea lor se pierde, iar redistribuirile legate de ele se anulează.", ""]
+        for c, vechi in cu_inlocuire:
+            L.append(f"⇄ {self.model_lanturi.titlu(c)} / {c.story} înlocuiește {', '.join(g.titlu for g in vechi)}")
+            L += [f"    se pierde: {text_suprascris(g)}" for g in vechi]
+        self.ultima_previzualizare = {"inlocuite": [(f"{self.model_lanturi.titlu(c)}@{c.story}",
+                                                     [g.titlu for g in vechi]) for c, vechi in cu_inlocuire]}
+        if self.previzualizare_automata is not None:
+            return "inlocuieste" if self.previzualizare_automata else "sari"
+        from .dialog_text import DialogText
+        dlg = DialogText("Creează pachetele de calcul", "\n".join(L),
+                         [("inlocuieste", "Înlocuiește", True), ("sari", "Creează doar grinzile fără înlocuiri", True)],
+                         self)
+        dlg.exec()
+        return dlg.actiune
+
     def creeaza_pachete(self, lanturi_alese: list) -> list[GrindaProiect]:
         """„Creează pachetele de calcul”: fiecare lanț detectat (grindă simplă sau continuă) devine o grindă a
         proiectului, citită din ETABS, fără tab deschis (apare în lista din stânga). Cele existente se sar."""
@@ -566,6 +622,18 @@ class FereastraPrincipala(QMainWindow):
             return []
         existente = {(g.lant_id, g.etaj) for g in self.proiect.grinzi}
         noi = [c for c in lanturi_alese if (c.id, c.story) not in existente]
+        cu_inlocuire = []
+        for c in noi:
+            vechi, conflicte = suprapuneri_lant(self.proiect, c.id, c.story)
+            if vechi and not conflicte:
+                cu_inlocuire.append((c, vechi))
+        if cu_inlocuire:
+            alegere = self._previzualizeaza_pachetele(cu_inlocuire)
+            if alegere is None:
+                return []
+            if alegere == "sari":
+                sarite = {(c.id, c.story) for c, _ in cu_inlocuire}
+                noi = [c for c in noi if (c.id, c.story) not in sarite]
         create: list[GrindaProiect] = []
         erori: list[str] = []
         inlocuiri: list[str] = []
@@ -815,23 +883,25 @@ class FereastraPrincipala(QMainWindow):
         if dlg.reguli.redistribuire_camp and not self.reguli_armare().redistribuire_camp:
             self.proiect.reguli_armare = dlg.reguli.ca_dict()  # butonul „Redistribuire în câmp” al dialogului
             self._seteaza_modificat()
+        candidat = deepcopy(self.proiect)
+        aplica(candidat.grinda(tab.g.id), dlg.solutie())
+        if not self.previzualizeaza("Aplică propunerea de armare", candidat, "Aplică",
+                                    f"Armarea propusă pentru {tab.g.titlu} / {tab.g.etaj} înlocuiește armarea "
+                                    "introdusă (și etrierii, dacă propunerea îi conține)."):
+            self.statusBar().showMessage(f"Propunerea nu s-a aplicat; armarea grinzii {tab.g.titlu} a rămas.")
+            return
         self.aplica_propunerea(tab, dlg.solutie())
 
     def propune_si_calculeaza_tot(self, confirma: bool = True) -> list | None:
         """Propune și verifică toate grinzile plecând de la eforturile brute."""
         from .. import redistribuire_automata as ra
-        from .dialog_text import DialogText
         grinzi = list(self.proiect.grinzi)
         if not grinzi:
             QMessageBox.information(self, "Propune și calculează tot", "Proiectul nu are grinzi.")
             return None
-        if confirma and QMessageBox.question(
-                self, "Propune și calculează tot",
-                f"Armarea propusă înlocuiește armarea introdusă pentru toate cele {len(grinzi)} grinzi ale proiectului "
-                "(etrierii inclusiv) și va elimina redistribuirile salvate. Continui?"
-        ) != QMessageBox.StandardButton.Yes:
-            return None
         self._sincronizeaza()
+        candidat = deepcopy(self.proiect)  # se calculează pe o copie; se preia numai după previzualizare
+        grinzi = list(candidat.grinzi)
         prog = QProgressDialog("Se propune armarea…", "Oprește", 0, 2 * len(grinzi), self)
         prog.setWindowTitle("Propune și calculează tot")
         prog.setMinimumDuration(300)
@@ -845,14 +915,26 @@ class FereastraPrincipala(QMainWindow):
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            ra.anuleaza_pentru(self.proiect, grinzi)
+            ra.anuleaza_pentru(candidat, grinzi)
             reguli = replace(self.reguli_armare(), redistribuire_reazem_comun=False,
                              permite_redistribuire=False, redistribuire_camp=False)
-            stari = ra.armeaza_tot(self.proiect, grinzi, reguli, pasi=(), progres=progres,
+            stari = ra.armeaza_tot(candidat, grinzi, reguli, pasi=(), progres=progres,
                                    fara_reazem_comun={g.id for g in grinzi})
         finally:
             QApplication.restoreOverrideCursor()
             prog.close()
+        ok = sum(st.ok for st in stari)
+        L = [f"Grinzi: {len(stari)} · verificate complet: {ok} · cu probleme: {len(stari) - ok}", ""]
+        L += [f"{'✔' if st.ok else '✘'} {st.grinda.titlu} · {st.grinda.etaj}: {st.text()}" for st in stari]
+        L += ["", "Armarea propusă înlocuiește armarea introdusă (etrierii inclusiv); redistribuirile salvate se "
+              "elimină."]
+        if confirma and not self.previzualizeaza("Propune și calculează tot", candidat, "Aplică", "\n".join(L)):
+            self.statusBar().showMessage("Propune și calculează tot: nu s-a aplicat nimic.")
+            return None
+        for g in self.proiect.grinzi:  # tabelele deschise păstrează obiectele grinzilor: se preiau câmpurile
+            c = candidat.grinda(g.id)
+            for f in fields(g):
+                setattr(g, f.name, getattr(c, f.name))
         for t in self.taburi_grinzi.values():  # tabelele deschise: formularele din proiect, rezultatele noi
             curent = t.taburi.currentIndex()
             t.reincarca()
@@ -860,12 +942,7 @@ class FereastraPrincipala(QMainWindow):
             t.taburi.setCurrentIndex(curent)
         self._seteaza_modificat()
         self._actualizeaza_arbore()
-        ok = sum(st.ok for st in stari)
-        L = [f"Grinzi: {len(stari)} · verificate complet: {ok} · cu probleme: {len(stari) - ok}", ""]
-        L += [f"{'✔' if st.ok else '✘'} {st.grinda.titlu} · {st.grinda.etaj}: {st.text()}" for st in stari]
         self.statusBar().showMessage(f"Propune și calculează tot: {ok} / {len(stari)} grinzi verificate")
-        if confirma:
-            DialogText("Propune și calculează tot", "\n".join(L), [], self).exec()
         return stari
 
     def _proiect_transfer(self, g: GrindaProiect) -> Proiect | None:
@@ -1273,6 +1350,20 @@ class FereastraPrincipala(QMainWindow):
             if dlg.exec() != DialogAlegeGrinzi.DialogCode.Accepted or not dlg.ids():
                 return []
             ids, dubluri = dlg.ids(), dlg.dubluri()
+        if interactiv or self.previzualizare_automata is not None:
+            candidat = deepcopy(self.proiect)
+            try:
+                importa_grinzi(candidat, deepcopy(sursa), ids, dubluri)
+            except ValueError:
+                candidat = None  # eroarea apare mai jos, la importul propriu-zis
+            if candidat is not None:
+                from ..diferente import diferente_proiect
+                dif = diferente_proiect(self.proiect, candidat)
+                if (dif["modificate"] or dif["sterse"] or dif["inlocuite"]) and not self.previzualizeaza(
+                        "Importă grinzi", candidat, "Importă",
+                        f"Din {Path(cale).name}: grinzile cu același nume se înlocuiesc."):
+                    self.statusBar().showMessage("Importul nu s-a făcut; proiectul a rămas neschimbat.")
+                    return []
         try:
             adaugate, sarite, avert = importa_grinzi(self.proiect, sursa, ids, dubluri)
         except ValueError as e:

@@ -32,6 +32,29 @@ python -m beam_calculator grinda  seteaza P.grinzi G1 [--deschidere 1-2] cheie=v
 python -m beam_calculator grinda  sterge  P.grinzi G1
 ```
 
+**`--simulare`** – pe toate comenzile care scriu proiectul (`proiect nou | antet | importa | exporta | pachet`,
+`grinda nou | seteaza | sterge`, `calcul --salveaza`, `propune --aplica`, `armeaza`, `manual reazem | delta |
+transfer`, `vertical`, `plan`, `rezolva`, `reguli seteaza`, `etabs importa | reciteste`): comanda rulează la fel,
+dar **nu scrie nimic** (nici proiectul, nici `.bak`, nici schița `vertical --schita`, nici fișierul de reguli) și
+arată ce s-ar schimba față de fișierul de pe disc:
+
+```
+python -m beam_calculator armeaza P.grinzi --de-la-zero --simulare
+…
+SIMULARE – nu s-a scris nimic. Ce s-ar schimba în P.grinzi:
+  ~ B66@E1
+      D1 B66: etrieri Ø8/100 (câmp 150) + Ø10/100 (câmp 150) → Ø10/100 (câmp 100)
+  ~ B171@E2
+      D1 B171: … bare înclinate 2Ø18 → 2Ø20; verdict NU TRECE → OK cu atenționări
+  4 grinzi neschimbate
+```
+
+Grinzile apar ca adăugate (+), șterse (−), înlocuite de un lanț ETABS (⇄, cu armarea care se pierde) sau modificate
+(~: geometrie, clasă, armare, etrieri, bare înclinate, eforturi, redistribuiri, verdict recalculat cu versiunea de
+acum); la sfârșit, câte au rămas neschimbate. Cu `-o` spre un fișier nou, comparația e cu proiectul sursă. În JSON:
+cheia `simulare`, o listă cu `{fisier, exista, comparat_cu, proiect, adaugate, sterse, inlocuite, modificate,
+neschimbate}`. Comparația e în `beam_calculator/diferente.py`, aceeași cu previzualizarea din interfață.
+
 **Verdictul** (în `proiect info`, `calcul`, `propune`, raport și interfață): **NU TRECE** (✘), **OK cu
 atenționări** (⚠: toate verificările trec, dar ceva cere decizia proiectantului), **OK** (✔), sau *date incomplete*.
 

@@ -1,6 +1,7 @@
 """Interfața motorului de propunere: editorul regulilor, dialogul propunerii, aplicarea pe grindă."""
 
 import os
+from copy import deepcopy
 
 import pytest
 
@@ -162,6 +163,12 @@ def test_butonul_din_tab_deschide_propunerea(fereastra, monkeypatch):
         return DialogPropunere.DialogCode.Accepted
 
     monkeypatch.setattr(DialogPropunere, "exec", exec_)
+    inainte = deepcopy(g.deschideri[0].intrari)
+    fereastra.previzualizare_automata = False  # previzualizarea: „Închide” → armarea rămâne
+    tab.btn_propune.click()
+    assert g.deschideri[0].intrari == inainte
+    assert [x["grinda"] for x in fereastra.ultima_previzualizare["modificate"]] == [g.titlu]
+    fereastra.previzualizare_automata = True  # „Aplică”
     tab.btn_propune.click()
     sol = vazut["dlg"].solutie()
     assert arm.text(configuratie(g.deschideri[0].intrari, "st")) == sol.variante["R0"].text

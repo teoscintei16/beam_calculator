@@ -28,6 +28,7 @@ scripturi și pentru AI). Coduri de ieșire: 0 = în regulă, 1 = eroare (date, 
 from __future__ import annotations
 
 import argparse
+import contextvars
 import json
 import math
 import os
@@ -84,8 +85,36 @@ def _incarca(cale: str) -> Proiect:
         raise EroareCli(str(e)) from e
 
 
+# `--simulare`: lista în care _salveaza pune ce s-ar fi scris (None = se scrie normal)
+_SIMULARE: contextvars.ContextVar[list | None] = contextvars.ContextVar("simulare", default=None)
+
+
+def simulare_activa() -> bool:
+    return _SIMULARE.get() is not None
+
+
+def _recalculeaza_pentru_diferente(pr: Proiect, g: GrindaProiect) -> None:
+    calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
+
+
 def _salveaza(proiect: Proiect, cale: str) -> str:
-    return str(proiect.salveaza(cale))
+    """Scrie proiectul; cu `--simulare` nu scrie nimic și reține ce s-ar schimba față de fișierul de pe disc
+    (sau, pentru un fișier nou, față de proiectul de la care a plecat comanda)."""
+    sim = _SIMULARE.get()
+    if sim is None:
+        return str(proiect.salveaza(cale))
+    from .diferente import diferente_proiect
+    tinta = Path(cale) if Path(cale).suffix else Path(cale).with_suffix(".grinzi")
+    sursa = sim[0]["sursa"] if sim and "sursa" in sim[0] else None
+    reper = tinta if tinta.is_file() else (Path(sursa) if sursa and Path(sursa).is_file() else None)
+    try:
+        vechi = Proiect.incarca(reper) if reper is not None else None
+    except (FileNotFoundError, ValueError):
+        vechi, reper = None, None
+    dif = diferente_proiect(vechi, proiect, _recalculeaza_pentru_diferente)
+    sim.append({**dif, "fisier": str(tinta), "exista": tinta.is_file(),
+                "comparat_cu": str(reper) if reper else None})
+    return str(tinta)
 
 
 def _grinda(proiect: Proiect, sel: str) -> GrindaProiect:
@@ -1068,7 +1097,7 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
     if a.cascada_max:
         s = replace(s, cascada_max=a.cascada_max)
     an = rv.analizeaza(pr, g, reguli, s)
-    if a.schita:
+    if a.schita and not simulare_activa():
         from .schite_redistribuire import randuri_analiza, svg_elevatie
         Path(a.schita).write_text(svg_elevatie(randuri_analiza(an), f"Redistribuire pe verticală – {g.titlu} / "
                                                                   f"{g.etaj}"), encoding="utf-8")
@@ -1382,7 +1411,11 @@ def cmd_reguli_seteaza(a) -> tuple[dict, str]:
         _salveaza(pr, a.proiect)
         unde = a.proiect
     else:
-        r.salveaza(a.fisier)
+        if simulare_activa():
+            Reguli.din_dict(reguli)
+            _SIMULARE.get().append({"fisier": a.fisier, "reguli": setate})
+        else:
+            r.salveaza(a.fisier)
         unde = a.fisier
     return {"fisier": unde, "setate": setate}, f"{len(setate)} reguli setate în {unde}"
 
@@ -1662,6 +1695,36 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
 
 # ---------------------------------------------------------------- argparse
 
+# comenzile care scriu proiectul (și primesc --simulare); testul le compară cu cele care apelează _salveaza
+SIMULABILE = ("cmd_proiect_nou", "cmd_proiect_pachet", "cmd_proiect_antet", "cmd_proiect_importa",
+              "cmd_proiect_exporta", "cmd_grinda_nou", "cmd_grinda_seteaza", "cmd_grinda_sterge", "cmd_calcul",
+              "cmd_propune", "cmd_armeaza", "cmd_manual_reazem", "cmd_manual_delta", "cmd_manual_transfer",
+              "cmd_vertical", "cmd_plan", "cmd_rezolva", "cmd_reguli_seteaza", "cmd_etabs_importa",
+              "cmd_etabs_reciteste")
+
+
+def _simulare(x: argparse.ArgumentParser, functie) -> None:
+    if functie.__name__ in SIMULABILE:
+        x.add_argument("--simulare", action="store_true",
+                       help="nu scrie nimic; arată ce s-ar schimba în proiect (grinzi, armare, etrieri, verdict)")
+
+
+def _text_simulare(scrieri: list) -> str:
+    from .diferente import text_diferente
+    if not scrieri:
+        return "SIMULARE – comanda nu ar fi scris nimic."
+    L = []
+    for x in scrieri:
+        if "reguli" in x:
+            L.append(f"SIMULARE – nu s-a scris {x['fisier']}; s-ar seta {len(x['reguli'])} reguli.")
+            continue
+        unde = x["fisier"] + ("" if x["exista"] else " (fișier nou" + (f", comparat cu {x['comparat_cu']})"
+                                                                         if x["comparat_cu"] else ")"))
+        L.append(f"SIMULARE – nu s-a scris nimic. Ce s-ar schimba în {unde}:")
+        L += ["  " + t for t in text_diferente(x).splitlines()]
+    return "\n".join(L)
+
+
 
 def parser() -> argparse.ArgumentParser:
     comun = argparse.ArgumentParser(add_help=False)
@@ -1673,6 +1736,7 @@ def parser() -> argparse.ArgumentParser:
     def cmd(parinte, nume, functie, ajutor):
         x = parinte.add_parser(nume, parents=[comun], help=ajutor, description=ajutor)
         x.set_defaults(functie=functie)
+        _simulare(x, functie)
         return x
 
     def grupa(nume, ajutor):
@@ -1923,6 +1987,7 @@ def parser() -> argparse.ArgumentParser:
     def cmd_e(nume, functie, ajutor, *parinti):
         x = s.add_parser(nume, parents=[comun, *parinti], help=ajutor, description=ajutor)
         x.set_defaults(functie=functie)
+        _simulare(x, functie)
         sursa = x.add_mutually_exclusive_group()
         sursa.add_argument("--pid", type=int, help="atașează instanța ETABS cu acest PID")
         sursa.add_argument("--xml", help="citește un export de tabele ETABS, fără COM")
@@ -1967,8 +2032,11 @@ def main(argv: list[str] | None = None) -> int:
     json_cerut = "--json" in argv[:argv.index("--")] if "--" in argv else "--json" in argv
     from .date_intrare import DateInvalide
     from .etabs.conexiune import EtabsError
+    jeton = None
     try:
         a = parser().parse_args(argv)
+        if getattr(a, "simulare", False):
+            jeton = _SIMULARE.set([{"sursa": getattr(a, "fisier", None) or getattr(a, "proiect", None)}])
         rez = a.functie(a)
     except (EroareCli, EtabsError, DateInvalide, OSError) as e:
         mesaj = "; ".join(e.erori) if isinstance(e, DateInvalide) else str(e)
@@ -1977,7 +2045,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"EROARE: {mesaj}", file=sys.stderr)
         return 1
+    finally:
+        scrieri = _SIMULARE.get()
+        if jeton is not None:
+            _SIMULARE.reset(jeton)
     d, text, *cod = rez
+    if scrieri is not None:
+        scrieri = [x for x in scrieri if "sursa" not in x]
+        d = {**d, "simulare": scrieri} if isinstance(d, dict) else {"rezultat": d, "simulare": scrieri}
+        text = ((text + "\n\n") if text else "") + _text_simulare(scrieri)
     if a.json:
         print(json.dumps(_json_sigur(d), ensure_ascii=False, indent=1, default=str, allow_nan=False))
     elif text:
