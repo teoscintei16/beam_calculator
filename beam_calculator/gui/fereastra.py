@@ -60,7 +60,9 @@ from .dialog_propunere import DialogPropunere
 from .dialog_reguli import DialogReguli
 from .dialoguri import DialogGrindaManuala, DialogIgnorate
 from .panou_lant import PanouLant
-from .tab_grinda import SIMBOL, TabGrinda
+from ..avertizari import stare, stare_grinda
+from .panou_avertizari import PanouAvertizari
+from .tab_grinda import CULOARE_STARE, SIMBOL_STARE, TabGrinda
 from .tema import MODURI, tema
 
 ORGANIZATIE, APLICATIE = "beam_calculator", "Grinzi"
@@ -198,6 +200,16 @@ class FereastraPrincipala(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
         self.resizeDocks([dock], [250], Qt.Orientation.Horizontal)
         self.dock = dock
+        self.avertizari = PanouAvertizari()
+        self.avertizari.ales.connect(self._avertizare_aleasa)
+        dock = QDockWidget("Avertizări", self)
+        dock.setObjectName("dock_avertizari")
+        dock.setWidget(self.avertizari)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
+                         | QDockWidget.DockWidgetFeature.DockWidgetClosable)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
+        self.resizeDocks([dock], [160], Qt.Orientation.Vertical)
+        self.dock_avertizari = dock
 
     def _meniuri(self) -> None:
         m = self.menuBar().addMenu("&Fișier")
@@ -256,6 +268,10 @@ class FereastraPrincipala(QMainWindow):
         v.addAction("Comută tema deschisă / închisă", QKeySequence("Ctrl+T"), self.comuta_tema)
         v.addSeparator()
         v.addAction(self.dock.toggleViewAction())
+        a = self.dock_avertizari.toggleViewAction()
+        a.setText("Avertizări")
+        a.setShortcut(QKeySequence("Ctrl+Shift+A"))
+        v.addAction(a)
         self.btn_tema.setMenu(meniu_tema)
 
     # ------------------------------------------------------------ temă
@@ -998,7 +1014,7 @@ class FereastraPrincipala(QMainWindow):
                 t.calculeaza_toate()
                 t.taburi.setCurrentIndex(curent)
             else:
-                calculeaza_grinda(x, prag, activ)
+                calculeaza_grinda(x, prag, activ, self.proiect.reguli_armare)
 
     def aplica_propunerea(self, tab: TabGrinda, solutie) -> None:
         aplica(tab.g, solutie)
@@ -1021,24 +1037,27 @@ class FereastraPrincipala(QMainWindow):
         if not hasattr(self, "arbore"):
             return
         self.arbore.clear()
-        for g in self.proiect.grinzi:
-            stari = [None if d.rezultat is None else bool(d.rezultat.get("ok")) for d in g.deschideri]
-            total = None if (not stari or None in stari) else all(stari)
-            if stari and False in stari:
-                total = False
-            it = QTreeWidgetItem([self._titlu_tab(g), SIMBOL[total]])
+        for g in self.proiect.grinzi:  # stările ca în CLI: ✘ NU TRECE, ⚠ OK cu atenționări, ✔ OK, ○ necalculată
+            total = stare_grinda(g)
+            it = QTreeWidgetItem([self._titlu_tab(g), SIMBOL_STARE[total]])
             it.setData(0, Qt.ItemDataRole.UserRole, (g.id, -1))
             it.setToolTip(0, f"{len(g.deschideri)} deschideri, L = {g.lungime:.2f} m")
             if total is not None:
-                it.setForeground(1, tema().culoare("ok" if total else "eroare"))
-            for i, (d, s) in enumerate(zip(g.deschideri, stari)):
-                fiu = QTreeWidgetItem([f"D{d.index} · {d.eticheta}", SIMBOL[s]])
+                it.setForeground(1, tema().culoare(CULOARE_STARE[total]))
+            for i, d in enumerate(g.deschideri):
+                s = stare(d.rezultat)
+                fiu = QTreeWidgetItem([f"D{d.index} · {d.eticheta}", SIMBOL_STARE[s]])
                 fiu.setData(0, Qt.ItemDataRole.UserRole, (g.id, i))
                 if s is not None:
-                    fiu.setForeground(1, tema().culoare("ok" if s else "eroare"))
+                    fiu.setForeground(1, tema().culoare(CULOARE_STARE[s]))
+                atentie = (d.rezultat or {}).get("atentionari") or []
+                if atentie:
+                    fiu.setToolTip(1, "\n".join(f"⚠ {a}" for a in atentie))
                 it.addChild(fiu)
             self.arbore.addTopLevelItem(it)
             it.setExpanded(True)
+        if hasattr(self, "avertizari"):
+            self.avertizari.actualizeaza(self.proiect)
 
     def _meniu_arbore(self, p) -> None:
         """Click dreapta pe o grindă / deschidere din listă: exportul schiței sau al raportului."""
@@ -1051,6 +1070,13 @@ class FereastraPrincipala(QMainWindow):
         if curent is not None and curent is not tab:
             self.taburi.setCurrentWidget(curent)  # meniul nu schimbă tabul afișat
         tab.meniu_export(i, self.arbore.viewport().mapToGlobal(p))
+
+    def _avertizare_aleasa(self, id_: str, i: int) -> None:
+        """Dublu-clic în panoul „Avertizări”: tabul grinzii, pe deschiderea avertizării (sau „Ansamblu”)."""
+        if self.proiect.grinda(id_) is None:
+            return
+        tab = self.arata_grinda(id_)
+        tab.taburi.setCurrentIndex(i + 1)
 
     def _element_ales(self, item: QTreeWidgetItem) -> None:
         id_, i = item.data(0, Qt.ItemDataRole.UserRole)

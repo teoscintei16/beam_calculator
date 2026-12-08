@@ -138,11 +138,13 @@ def test_verdictul_pe_deschidere_si_in_rezumat(armat, compact):
     html, js = rapoarte[compact], _json(calcul)
     for et, b in _blocuri(html).items():
         concluzie = re.search(r"<b>Concluzie:</b> (.*?)</p>", b).group(1)
-        assert ("✔ Toate verificările" in concluzie) == js[et]["ok"], et
+        asteptat = ("✘ Există" if not js[et]["ok"] else "⚠ Verificările sunt îndeplinite, cu atenționări"
+                    if js[et]["atentionari"] else "✔ Toate verificările")  # ca `calcul` (OK cu atenționări)
+        assert asteptat in concluzie, et
     for g, d in _deschideri(pr):
         rand = re.search(rf"<tr><td class='t'>D{d.index} · {re.escape(_html.escape(d.eticheta))}</td>(.*?)</tr>",
                          html).group(1)
         celule = re.findall(r"<td class='t'>(.*?)</td>", rand)
         assert celule[:3] == [_html.escape(arm.text(configuratie(d.intrari, k))) for k in ("jos", "st", "dr")]
-        assert ("✔" in celule[-1] and "NU" not in celule[-1]) == js[d.eticheta]["ok"]
+        assert (("⚠" if js[d.eticheta]["atentionari"] else "✔") in celule[-1] and "NU" not in celule[-1]) ==             js[d.eticheta]["ok"]
     assert calcul["ok"] == all(j["ok"] for j in js.values())

@@ -11,7 +11,8 @@
 ## Fereastra
 
 - **Bara de sus**: Nou / Deschide / Salvează proiectul; **Conectează la ETABS**, modelul deschis, combinația pentru M (**M din**) și pentru V_G (**V_G din**); ambele liste conțin toate combinațiile modelului. În dreapta, **Temă**.
-- **Stânga – Proiect**: grinzile proiectului și deschiderile lor, cu starea verificărilor (○ necalculată, ✔ OK, ✘ neîndeplinită). Clic pe o grindă sau o deschidere deschide tabul ei.
+- **Stânga – Proiect**: grinzile proiectului și deschiderile lor, cu starea verificărilor (○ necalculată, ✔ OK, ⚠ OK cu atenționări, ✘ neîndeplinită). Clic pe o grindă sau o deschidere deschide tabul ei.
+- **Jos – Avertizări** (Vizualizare → Avertizări, Ctrl+Shift+A): toate avertizările proiectului într-o listă, pe gravitate (✘ blocant, ⚠ atenție, i informativ), cu grinda, deschiderea, sursa și textul; filtre după gravitate și etaj; dublu-clic deschide tabul grinzii pe deschiderea avertizării (sau pe „Ansamblu”). Titlul panoului arată numărul fiecărei gravități. Lista e aceeași cu `proiect avertizari` din CLI; gravitățile sunt descrise în [cli.md](cli.md).
 - **Centru – taburi**:
   - **Schița etajului** (fix): alegerea grinzilor simple sau continue, detalii în [grinzi_continue.md](grinzi_continue.md);
   - câte un tab pentru fiecare **grindă** deschisă (se închide cu × sau Ctrl+W; grinda rămâne în proiect).
@@ -178,6 +179,7 @@ Aceleași operații, fără interfață: [cli.md](cli.md) (`propune`, `raport`, 
 | Ctrl+P / Ctrl+Shift+P | raportul de calcul: grinda curentă / tot proiectul |
 | Ctrl+W | închide tabul grinzii |
 | Ctrl+T | comută tema |
+| Ctrl+Shift+A | arată / ascunde panoul „Avertizări” |
 | PgUp / PgDn | etajul următor / anterior în schița etajului |
 
 ## Ce se păstrează între sesiuni
@@ -207,6 +209,7 @@ atinge proiectele salvate.
 | `panou_deschidere.py` | formularul unei deschideri și panoul materialelor |
 | `armare_schita.py` | desenele armării (deschidere, ansamblu), vederea cu zoom și exportul PNG / SVG / PDF |
 | `rezultate.py` | sumarul HTML al calculului |
+| `panou_avertizari.py` | panoul „Avertizări” (lista din `beam_calculator/avertizari.py`, filtre, salt la deschidere) |
 | `dialoguri.py` | barele ignorate, grinda manuală |
 | `dialog_import.py` | alegerea grinzilor de importat / exportat |
 | `setari_program.py` | exportul, importul și resetarea setărilor (QSettings), proiectele recente |

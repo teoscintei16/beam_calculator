@@ -26,7 +26,9 @@ from PySide6.QtWidgets import (
 from ..calcul import RezultatGrinda, calculeaza
 from ..date_intrare import DateInvalide
 from .. import redistribuire as red
-from ..proiect import GrindaProiect, abateri_reguli, date_deschidere, fata_vecina, rezumat
+from ..avertizari import rezultat_deschidere
+from ..avertizari import stare as stare_rezultat
+from ..proiect import GrindaProiect, abateri_reguli, date_deschidere, fata_vecina
 from .armare_schita import VedereDesen, exporta, fete_rand1_continuu, scena_ansamblu, scena_deschidere
 from ..formatare import raport as fmt_raport
 from .panou_deschidere import PanouDeschidere, PanouMateriale
@@ -35,7 +37,10 @@ from .tema import CULORI, tema
 from .schita_interactiva import SchitaInteractiva
 from .vedere_raport import VedereRaport
 
-SIMBOL = {None: "○", True: "✔", False: "✘"}
+# stările din avertizari.stare: date incomplete / NU TRECE / OK cu atenționări / OK
+SIMBOL_STARE = {None: "○", "nu": "✘", "atentie": "⚠", "ok": "✔"}
+TEXT_STARE = {None: "necalculată", "nu": "✘ neîndeplinit", "atentie": "⚠ cu atenționări", "ok": "✔ OK"}
+CULOARE_STARE = {"nu": "eroare", "atentie": "atentie", "ok": "ok"}
 COLOANE_ANSAMBLU = ("Deschiderea", "Bare", "L [m]", "b × h [mm]", "M_Rd/M_Ed st", "M_Rd/M_Ed câmp",
                     "M_Rd/M_Ed dr", "V_Rd,s/V_etr", "Stare")
 
@@ -349,7 +354,8 @@ class TabGrinda(QWidget):
                 self._dupa_calcul()
             return None
         self.rezultate[i] = r
-        d.rezultat = rezumat(r)
+        pr = self.proiect() if self.proiect is not None else None
+        d.rezultat = rezultat_deschidere(self.g, d, r, pr.reguli_armare if pr is not None else None)
         if arata:
             t.dreapta.setCurrentWidget(t.rezultate)
         if dupa:  # redistribuirea pe reazemele comune poate schimba starea deschiderii și a vecinelor
@@ -410,6 +416,13 @@ class TabGrinda(QWidget):
         r = self.g.deschideri[i].rezultat
         return None if r is None else bool(r.get("ok"))
 
+    def stare_detaliata(self, i: int) -> str | None:
+        """None, „nu”, „atentie” (OK cu atenționări) sau „ok” – ca în CLI (`proiect info`) și în raport."""
+        return stare_rezultat(self.g.deschideri[i].rezultat)
+
+    def atentionari(self, i: int) -> list[str]:
+        return list((self.g.deschideri[i].rezultat or {}).get("atentionari") or [])
+
     def _actualizeaza_antet(self) -> None:
         g = self.g
         self.lbl_titlu.setText(g.titlu + (f"  ·  etaj {g.etaj}" if g.etaj else ""))
@@ -425,10 +438,12 @@ class TabGrinda(QWidget):
 
     def _actualizeaza_taburi(self) -> None:
         for i, d in enumerate(self.g.deschideri):
-            s = self.stare(i)
-            self.taburi.setTabText(i + 1, f"{SIMBOL[s]}  D{d.index} · {d.eticheta}")
-            self.taburi.setTabToolTip(i + 1, {None: "necalculată (sau date modificate)", True: "toate verificările OK",
-                                              False: "există verificări neîndeplinite"}[s])
+            s = self.stare_detaliata(i)
+            self.taburi.setTabText(i + 1, f"{SIMBOL_STARE[s]}  D{d.index} · {d.eticheta}")
+            self.taburi.setTabToolTip(i + 1, {None: "necalculată (sau date modificate)", "ok": "toate verificările OK",
+                                              "atentie": "verificările sunt îndeplinite, cu atenționări:",
+                                              "nu": "există verificări neîndeplinite"}[s]
+                                      + "".join(f"\n⚠ {a}" for a in self.atentionari(i)))
         self._completeaza_tabel()
 
     def _completeaza_tabel(self) -> None:
@@ -450,14 +465,16 @@ class TabGrinda(QWidget):
             x = d.intrari
             valori = (f"D{d.index}", d.eticheta, f"{x['L']:.3f}", f"{x['b']:.0f} × {x['h']:.0f}",
                       raport("st"), raport("jos"), raport("dr"), v,
-                      {None: "necalculată", True: "✔ OK", False: "✘ neîndeplinit"}[self.stare(i)])
+                      TEXT_STARE[self.stare_detaliata(i)])
             self.tabel.insertRow(i)
             for j, text in enumerate(valori):
                 item = QTableWidgetItem(text)
                 if 2 <= j <= 7:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if j == 8 and self.stare(i) is not None:
-                    item.setForeground(tema().culoare("ok" if self.stare(i) else "eroare"))
+                if j == 8 and self.stare_detaliata(i) is not None:
+                    item.setForeground(tema().culoare(CULOARE_STARE[self.stare_detaliata(i)]))
+                    if self.atentionari(i):
+                        item.setToolTip("\n".join(f"⚠ {a}" for a in self.atentionari(i)))
                 self.tabel.setItem(i, j, item)
 
     def actualizeaza_desene(self) -> None:

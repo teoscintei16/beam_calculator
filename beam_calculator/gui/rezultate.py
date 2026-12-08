@@ -64,13 +64,20 @@ def html_rezultat(r: RezultatGrinda, avertizari_etabs: list[str] = (), rez: dict
     c = _c()
     sec_rez = (rez or {}).get("sectiuni") or {}
     red = {k: s.get("redistribuire") for k, s in sec_rez.items() if s.get("redistribuire")}
-    if r.ok:
+    atentie = list((rez or {}).get("atentionari") or [])  # avertizari.atentionari_deschidere, ca în CLI și raport
+    if r.ok and atentie:
+        banner = (f"<p style='font-size:13pt; color:{c['atentie']}'><b>⚠ Verificările sunt îndeplinite, cu "
+                  "atenționări</b></p>")
+    elif r.ok:
         banner = f"<p style='font-size:13pt; color:{c['ok']}'><b>✔ Toate verificările sunt îndeplinite</b></p>"
     elif rez and rez.get("ok"):
         banner = (f"<p style='font-size:13pt; color:{c['redistribuire']}'><b>✔ Verificările sunt îndeplinite cu "
                   "redistribuirea momentului pe reazemul comun</b></p>")
     else:
         banner = f"<p style='font-size:13pt; color:{c['eroare']}'><b>✘ Există verificări neîndeplinite</b></p>"
+    if atentie:
+        banner += ("<ul style='margin-top:0'>" + "".join(f"<li style='color:{c['atentie']}'>{escape(a)}</li>"
+                                                         for a in atentie) + "</ul>")
     if cup.activa:
         banner += (f"<p style='color:{c['atentie']}'><b>⚠ Grindă scurtă, posibilă grindă de cuplare</b> "
                    f"(L₀/h = {cup.L_pe_h:.2f} ≤ 3, pasul 14)</p>")

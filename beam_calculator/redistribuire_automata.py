@@ -81,7 +81,7 @@ def _recalculeaza(grinzi, pr: Proiect, fara_reazem_comun=()) -> None:
     from .cli import _prag, calculeaza_grinda
     prag, activ = _prag(pr)
     for x in grinzi:
-        calculeaza_grinda(x, prag, activ and x.id not in fara_reazem_comun)
+        calculeaza_grinda(x, prag, activ and x.id not in fara_reazem_comun, pr.reguli_armare)
 
 
 def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:

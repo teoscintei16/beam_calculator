@@ -4,7 +4,7 @@
 
 Comenzile (detalii: `python -m beam_calculator <comandă> -h`, documentație: docs/cli.md):
 
-    proiect nou | info                 fișierul de proiect (*.grinzi)
+    proiect nou | info | avertizari    fișierul de proiect (*.grinzi); avertizările, ca în interfață
     grinda  nou | arata | seteaza | sterge
     calcul                             verificarea grinzilor (nucleul de calcul)
     propune                            motorul de propunere a armării (opțional --aplica)
@@ -192,9 +192,11 @@ def _qt_aplicatie():
 # ---------------------------------------------------------------- calcul
 
 
-def calculeaza_grinda(g: GrindaProiect, prag: float = 0.9, redistribuire: bool = True) -> list[dict]:
+def calculeaza_grinda(g: GrindaProiect, prag: float = 0.9, redistribuire: bool = True,
+                      reguli: dict | None = None) -> list[dict]:
     """Calculează toate deschiderile; scrie rezumatul în proiect (`rezultat`), cu redistribuirea pe reazemele
-    comune, și îl întoarce."""
+    comune și atenționările (după `reguli`, regulile de armare ale proiectului), și îl întoarce."""
+    from .avertizari import rezultat_deschidere
     from .calcul import calculeaza
     from .date_intrare import DateInvalide
 
@@ -207,7 +209,7 @@ def calculeaza_grinda(g: GrindaProiect, prag: float = 0.9, redistribuire: bool =
             d.rezultat = None
             out.append({**x, "ok": None, "erori": list(e.erori)})
             continue
-        d.rezultat = rezumat(r)
+        d.rezultat = rezultat_deschidere(g, d, r, reguli)
         out.append({**x, "armare": {k: arm.text(configuratie(d.intrari, k)) for k in SECTIUNI},
                     "avertizari": list((d.etabs or {}).get("avertizari", [])) + abateri_reguli(d.intrari)})
     from . import redistribuire as red
@@ -242,7 +244,8 @@ def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
         if r["ok"] is None:
             L.append(f"  D{r['deschidere']} {r['eticheta']}".rstrip() + ": DATE INVALIDE – " + "; ".join(r["erori"]))
             continue
-        L.append(f"  D{r['deschidere']} {r['eticheta']}".rstrip() + f": {'OK' if r['ok'] else 'NU TRECE'}")
+        L.append(f"  D{r['deschidere']} {r['eticheta']}".rstrip() + ": " + ("NU TRECE" if not r["ok"] else
+                 "OK cu atenționări" if r.get("atentionari") else "OK"))
         for k in SECTIUNI:
             s = r["sectiuni"][k]
             L.append(f"    {nume[k]:10} {r['armare'][k]:22} MEd {s['M_Ed']:8.1f}  MRd {s['M_Rd']:8.1f}  "
@@ -259,8 +262,11 @@ def _text_calcul(g: GrindaProiect, rez: list[dict]) -> str:
             L.append(f"      {zona}: {l}Vetr {v['V_etr']:.1f} kN, VRd,s {v['V_Rd_s']:.1f} kN")
         for m in r["mesaje"]:
             L.append(f"    · {m}")
+        for m in r.get("atentionari") or []:
+            L.append(f"    ⚠ {m}")
         for m in r["avertizari"]:
-            L.append(f"    ! {m}")
+            if m not in (r.get("atentionari") or []) and f"armare: {m}" not in (r.get("atentionari") or []):
+                L.append(f"    ! {m}")
     return "\n".join(L)
 
 
@@ -277,16 +283,19 @@ def cmd_proiect_nou(a) -> tuple[dict, str]:
 
 
 def cmd_proiect_info(a) -> tuple[dict, str]:
+    from .avertizari import NUME_STARE, stare_grinda
     pr = _incarca(a.fisier)
     grinzi = []
     for i, g in enumerate(pr.grinzi, 1):
-        calculeaza_grinda(g, *_prag(pr))  # verdictul cu versiunea de acum, nu cel salvat (proiectul nu se schimbă)
+        calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)  # verdictul cu versiunea de acum, nu cel salvat (proiectul nu se schimbă)
         stari = [None if d.rezultat is None else bool(d.rezultat.get("ok")) for d in g.deschideri]
         grinzi.append({"nr": i, "id": g.id, "titlu": g.titlu, "etaj": g.etaj, "sursa": g.sursa,
                        "pachet": g.pachet, "surse_pachet": g.surse_pachet,
                        "deschideri": len(g.deschideri), "lungime": round(g.lungime, 3),
                        "armare_continua": g.armare_continua, "beton": g.materiale.get("beton"),
-                       "ok": None if None in stari or not stari else all(stari), "avertizari": list(g.avertizari)})
+                       "ok": None if None in stari or not stari else all(stari), "avertizari": list(g.avertizari),
+                       "stare": stare_grinda(g),
+                       "atentionari": sum(len((d.rezultat or {}).get("atentionari") or []) for d in g.deschideri)})
     d = {"fisier": a.fisier, "model_etabs": pr.model_etabs, "combinatie_seismica": pr.combinatie_seismica,
          "combinatie_gravitationala": pr.combinatie_gravitationala, "ignorate": pr.ignorate,
          "perete_max": pr.perete_max, "reguli_lanturi": pr.reguli, "reguli_armare_proprii": bool(pr.reguli_armare),
@@ -297,12 +306,32 @@ def cmd_proiect_info(a) -> tuple[dict, str]:
          f"  bare ignorate: {', '.join(pr.ignorate) or '—'};  reguli de armare: "
          f"{'ale proiectului' if pr.reguli_armare else 'implicite'}",
          f"  {len(grinzi)} grinzi:"]
-    st = {None: "date incomplete", True: "OK", False: "NU TRECE"}
     for x in grinzi:
         L.append(f"  {x['nr']:3}. {x['titlu']}{'@' + x['etaj'] if x['etaj'] else ''}  [{x['id']}]  "
-                 f"{x['deschideri']} desch., L = {x['lungime']:.2f} m, {st[x['ok']]}"
+                 f"{x['deschideri']} desch., L = {x['lungime']:.2f} m, {NUME_STARE[x['stare']]}"
+                 + (f" (⚠ {x['atentionari']})" if x["atentionari"] else "")
                  + (f"  ({len(x['avertizari'])} avertizări)" if x["avertizari"] else ""))
     return d, "\n".join(L)
+
+
+def cmd_proiect_avertizari(a) -> tuple[dict, str, int]:
+    """Lista avertizărilor proiectului (ca panoul „Avertizări” din interfață), cu verdictul recalculat."""
+    from .avertizari import GRAVITATI, NUME_GRAVITATE, avertizari_proiect
+    pr = _incarca(a.fisier)
+    if a.gravitate and a.gravitate not in GRAVITATI:
+        raise EroareCli(f"gravitate: {' / '.join(GRAVITATI)}")
+    grinzi = _grinzi(pr, a.grinda, a.etaj)
+    for g in grinzi:
+        calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)  # proiectul nu se schimbă
+    lista = [x for x in avertizari_proiect(pr, grinzi) if not a.gravitate or x.gravitate == a.gravitate]
+    numar = {k: sum(x.gravitate == k for x in lista) for k in GRAVITATI}
+    L = [f"Avertizări: {numar['blocant']} blocante, {numar['atentie']} atenționări, {numar['info']} informative"]
+    simbol = {"blocant": "✘", "atentie": "⚠", "info": "i"}
+    for x in lista:
+        loc = f"{x.grinda}{'@' + x.etaj if x.etaj else ''}" + (f" {x.eticheta}" if x.eticheta else "")
+        L.append(f"  {simbol[x.gravitate]} {NUME_GRAVITATE[x.gravitate]:10} {loc}: {x.text}")
+    return ({"numar": numar, "avertizari": [x.ca_dict() for x in lista]}, "\n".join(L),
+            2 if numar["blocant"] else 0)
 
 
 def cmd_proiect_pachet(a) -> tuple[dict, str]:
@@ -565,7 +594,8 @@ def cmd_calcul(a) -> tuple[dict, str, int]:
         from .redistribuire_automata import anuleaza_pentru
         anuleaza_pentru(pr, grinzi)
     prag, reazem_comun = _prag(pr)
-    rez = {g.id: calculeaza_grinda(g, prag, reazem_comun and not a.fara_redistribuiri) for g in grinzi}
+    rez = {g.id: calculeaza_grinda(g, prag, reazem_comun and not a.fara_redistribuiri, pr.reguli_armare)
+           for g in grinzi}
     if a.salveaza:
         _salveaza(pr, a.fisier)
     out = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "ok": bool(rez[g.id]) and all(r["ok"] for r in rez[g.id]),
@@ -636,7 +666,7 @@ def _propune_grinda(a, pr, g, reguli, sursa) -> tuple[dict, str, int]:
         raise EroareCli(f"--aplica {ales}: sunt {len(sol) - 1} alternative (0 = soluția recomandată)")
     candidata = deepcopy(g)
     aplica(candidata, sol[ales])
-    calcul = calculeaza_grinda(candidata, *_prag(pr))
+    calcul = calculeaza_grinda(candidata, *_prag(pr), reguli=pr.reguli_armare)
     ok = bool(calcul) and all(v["ok"] for v in calcul) and sol[ales].ok_etrieri
     d["selectata"] = ales
     d["ok_calcul"] = ok
@@ -658,7 +688,10 @@ def _propune_grinda(a, pr, g, reguli, sursa) -> tuple[dict, str, int]:
         if v["ok"] and not c["ok"]:
             v["probleme"].append("Verificarea armării aplicate nu trece. Vezi rezultatul calculului deschiderii.")
         v["ok"] = bool(c["ok"])
-        L.append(f"  verificare {v['eticheta']}: {'OK' if v['ok'] else 'NU TRECE'}"
+        v["atentionari"] = list(c.get("atentionari") or [])
+        L.append(f"  verificare {v['eticheta']}: "
+                 + ("NU TRECE" if not v["ok"] else "OK cu atenționări" if v["atentionari"] else "OK")
+                 + "".join(f"\n    ⚠ {w}" for w in v["atentionari"])
                  + "".join(f"\n    - {p}" for p in v["probleme"]) + "".join(f"\n    · {w}" for w in v["avertizari"]))
     for m in prop.mesaje:
         L.append(f"  · {m}")
@@ -775,7 +808,7 @@ def cmd_armeaza(a) -> tuple[dict, str, int]:
 
 def _recalculeaza_salveaza(pr: Proiect, grinzi, cale: str) -> None:
     for x in {id(x): x for x in grinzi}.values():
-        calculeaza_grinda(x, *_prag(pr))
+        calculeaza_grinda(x, *_prag(pr), reguli=pr.reguli_armare)
     _salveaza(pr, cale)
 
 
@@ -839,7 +872,7 @@ def cmd_manual_reazem(a) -> tuple[dict, str]:
     if red.fete_comune(g, c, p):
         raise EroareCli("fețele aceluiași reazem interior se redistribuie automat (reazemul comun), nu se aleg")
     red.seteaza_manual(g, c, p)
-    calculeaza_grinda(g, *_prag(pr))
+    calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
     t = next((t for t in red.aplica(g, *_prag(pr)) if t.manual and t.cedeaza == c), None)
     _salveaza(pr, a.fisier)
     txt = (red.text(g, t) if t is not None else
@@ -950,7 +983,7 @@ def cmd_schita(a) -> tuple[dict, str]:
     prag = _prag(pr)
     for x in pr.grinzi:  # transferurile din seism și δ schimbă și vecinii: totul calculat cu datele curente
         if a.recalculeaza or any(d.rezultat is None for d in x.deschideri):
-            calculeaza_grinda(x, *prag)
+            calculeaza_grinda(x, *prag, reguli=pr.reguli_armare)
     scrise = []
     for g in grinzi:
         transferuri = red.aplica(g, *prag)
@@ -1018,7 +1051,7 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
     if a.anuleaza:
         atinse = rv.anuleaza(pr, g)
         for x in atinse:
-            calculeaza_grinda(x, *_prag(pr))
+            calculeaza_grinda(x, *_prag(pr), reguli=pr.reguli_armare)
         _salveaza(pr, a.fisier)
         return ({"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
                 f"Transferurile cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi recalculate).", 0)
@@ -1060,7 +1093,7 @@ def cmd_vertical(a) -> tuple[dict, str, int]:
         return d, "\n".join(L + ["Nu se aplică: redistribuirea nu acoperă deficitul."]), 2
     rezultate = []
     for x, stare in rv.aplica_si_rearmeaza(pr, an, reguli):
-        calculeaza_grinda(x, *_prag(pr))
+        calculeaza_grinda(x, *_prag(pr), reguli=pr.reguli_armare)
         rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": stare,
                           "ok": all((dd.rezultat or {}).get("ok") for dd in x.deschideri)})
         L.append(f"  {x.titlu} / {x.etaj}: re-armare {stare}, verificare {'ok' if rezultate[-1]['ok'] else 'NU'}")
@@ -1079,7 +1112,7 @@ def cmd_plan(a) -> tuple[dict, str, int]:
     if a.anuleaza:
         atinse = rp.anuleaza(pr, g)
         for x in atinse:
-            calculeaza_grinda(x, *_prag(pr))
+            calculeaza_grinda(x, *_prag(pr), reguli=pr.reguli_armare)
         _salveaza(pr, a.fisier)
         return ({"atinse": [f"{x.titlu}@{x.etaj}" for x in atinse]},
                 f"Transferurile în plan cu ținta {g.titlu} / {g.etaj} au fost șterse ({len(atinse)} grinzi).", 0)
@@ -1105,7 +1138,7 @@ def cmd_plan(a) -> tuple[dict, str, int]:
             0 if not an.necesar else 2
     rezultate = []
     for x, stare in rp.aplica_si_rearmeaza(pr, an, reguli):
-        calculeaza_grinda(x, *_prag(pr))
+        calculeaza_grinda(x, *_prag(pr), reguli=pr.reguli_armare)
         ok = all((dd.rezultat or {}).get("ok") for dd in x.deschideri)
         rezultate.append({"titlu": x.titlu, "etaj": x.etaj, "status": stare, "ok": ok})
         L.append(f"  {x.titlu} / {x.etaj}: re-armare {stare}, verificare {'ok' if ok else 'NU'}")
@@ -1210,7 +1243,7 @@ def cmd_raport(a) -> tuple[dict, str]:
     if not grinzi:
         raise EroareCli("Proiectul nu are grinzi.")
     for g in grinzi:
-        calculeaza_grinda(g, *_prag(pr))  # raportul folosește rezultatele (și schițele lor)
+        calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)  # raportul folosește rezultatele (și schițele lor)
     iesire = Path(a.iesire)
     ext = iesire.suffix.lower()
     if ext not in (".html", ".htm", ".pdf"):
@@ -1548,7 +1581,7 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
             sarite.append(f"{ml.titlu(lant)} ({'; '.join(m for _, m in conflicte)})")
             continue
         g = grinda_din_lant(sap, ml, lant, setari, None)
-        calculeaza_grinda(g, *_prag(pr))
+        calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
         if vechi:
             text, alte = inlocuieste_grinzi(pr, vechi, g)
             inlocuite.append({"id": g.id, "titlu": g.titlu, "etaj": g.etaj, "inlocuite": [x.titlu for x in vechi],
@@ -1563,7 +1596,7 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
             if reale not in pr.reguli:
                 pr.reguli.append(reale)
     for x in atinse.values():
-        calculeaza_grinda(x, *_prag(pr))
+        calculeaza_grinda(x, *_prag(pr), reguli=pr.reguli_armare)
     if adaugate:
         model = citeste_model(sap)
         pr.model_etabs = pr.model_etabs or model.fisier
@@ -1618,7 +1651,7 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
     if mod_nou:
         pr.continuitate_doar_stalpi_pereti = True
     for g in {g.id: g for g in [*grinzi, *anulate]}.values():
-        calculeaza_grinda(g, *_prag(pr))
+        calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
     _salveaza(pr, a.fisier)
     out = [{"id": g.id, "titlu": g.titlu, "etaj": g.etaj,
             "ok": all((d.rezultat or {}).get("ok") for d in g.deschideri)} for g in grinzi]
@@ -1655,6 +1688,12 @@ def parser() -> argparse.ArgumentParser:
     x.add_argument("--suprascrie", action="store_true")
     x = cmd(s, "info", cmd_proiect_info, "datele proiectului și lista grinzilor")
     x.add_argument("fisier")
+    x = cmd(s, "avertizari", cmd_proiect_avertizari, "toate avertizările (blocante, atenționări, informative), "
+            "ca panoul din interfață; cod 2 dacă există blocante")
+    x.add_argument("fisier")
+    x.add_argument("grinda", nargs="*", help="implicit toate (sau cele de pe --etaj)")
+    x.add_argument("--etaj", nargs="+", help="doar grinzile de pe aceste etaje")
+    x.add_argument("--gravitate", help="doar: blocant / atentie / info")
     x = cmd(s, "pachet", cmd_proiect_pachet, "creează un pachet din grinzile nivelurilor selectate")
     x.add_argument("fisier")
     x.add_argument("nume")

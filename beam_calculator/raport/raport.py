@@ -403,7 +403,10 @@ def _redistribuire_grinda(g: GrindaProiect, transferuri: list) -> str:
     return "".join(h)
 
 
-def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = None, *, compact: bool = False) -> str:
+def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = None, *, compact: bool = False,
+                      atentionari: list[str] | None = None) -> str:
+    """Pașii de calcul ai deschiderii și concluzia; `atentionari` (avertizari.atentionari_deschidere) fac din
+    „toate verificările îndeplinite” verdictul „îndeplinite, cu atenționări”, cu lista lor."""
     h = [f"<h3 style='margin-top:6px'>{_e(titlu)}</h3>" if titlu else "", _date_intrare(r)]
     if schita_svg:
         h.append(_img_svg(schita_svg, "schița armării"))
@@ -427,9 +430,15 @@ def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = No
             h.append('<p class="atentie">Posibilă grindă de cuplare.</p>')
     else:
         h += [_pas_1(r), _pas_2(r), _pas_3_6(r), _pas_7(r), _pas_8_14(r)]
-    stare = ('<span class="ok">✔ Toate verificările sunt îndeplinite.</span>' if r.ok
-             else '<span class="nu">✘ Există verificări neîndeplinite.</span>')
+    if not r.ok:
+        stare = '<span class="nu">✘ Există verificări neîndeplinite.</span>'
+    elif atentionari:
+        stare = '<span class="atentie">⚠ Verificările sunt îndeplinite, cu atenționări:</span>'
+    else:
+        stare = '<span class="ok">✔ Toate verificările sunt îndeplinite.</span>'
     h.append(f"<p><b>Concluzie:</b> {stare}</p>")
+    if r.ok and atentionari:
+        h.append("<ul>" + "".join(f"<li>{_e(a)}</li>" for a in atentionari) + "</ul>")
     return "".join(h)
 
 
@@ -443,7 +452,7 @@ def _img_svg(svg: str, alt: str) -> str:
 
 def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False,
                   prag_redistribuire: float = 0.9, redistribuire: bool = True, elevatie_svg: str | None = None,
-                  deschideri: set[int] | None = None, *, compact: bool = False) -> str:
+                  deschideri: set[int] | None = None, *, compact: bool = False, reguli: dict | None = None) -> str:
     """Secțiunea unei grinzi: materialele, rezumatul pe deschideri (cu redistribuirea pe reazemele comune),
     apoi fiecare deschidere. `deschideri` (indici 0, 1, …): doar acestea în rezumat și în detaliu; calculul și
     redistribuirea pe reazemele comune se fac tot pe toată grinda."""
@@ -468,6 +477,8 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
                                  comun=redistribuire)
     acoperit = {t.cedeaza: t for t in transferuri if t.ok}
     preluat = {t.preia: t for t in transferuri if t.ok}
+    from ..avertizari import atentionari_deschidere
+    atentie = {i: atentionari_deschidere(g, g.deschideri[i], r, reguli) for i, r, _ in rezultate if r is not None}
 
     def ok_final(i: int, r: RezultatGrinda) -> bool:
         return (all((s.ok_moment or (i, k) in acoperit) and s.ok_rho_min for k, s in r.sectiuni.items())
@@ -505,8 +516,8 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
             continue
         rv = r.forte_taietoare.raport_V
         arm_t = [_e(arm.text(r.date.armare(k).configuratie())) for k in SECTIUNI]
-        stare = (_ok(True) if r.ok else '<span class="redistr">✔ cu redistribuire</span>' if ok_final(i, r)
-                 else _ok(False))
+        stare = (('<span class="atentie">⚠ cu atenționări</span>' if atentie[i] else _ok(True)) if r.ok
+                 else '<span class="redistr">✔ cu redistribuire</span>' if ok_final(i, r) else _ok(False))
         h.append(f"<tr><td class='t'>D{d.index} · {_e(d.eticheta)}</td><td class='t'>{arm_t[0]}</td>"
                  f"<td class='t'>{arm_t[1]}</td><td class='t'>{arm_t[2]}</td>{celula(i, 'st', r)}{celula(i, 'jos', r)}"
                  f"{celula(i, 'dr', r)}<td>{fmt_raport(rv)}</td><td class='t'>{stare}</td></tr>")
@@ -536,7 +547,7 @@ def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = Fa
                 from ..schite_redistribuire import svg_camp
                 h.append(_img_svg(svg_camp(d.intrari, f"Redistribuire reazem → câmp – D{d.index} · {d.eticheta}"),
                                   "diagrama redistribuirii în câmp"))
-            h.append(raport_deschidere(r, "", svg, compact=compact))
+            h.append(raport_deschidere(r, "", svg, compact=compact, atentionari=atentie[i]))
         h.append("</div>")
     h.append("</section>")
     return "".join(h)
@@ -595,7 +606,7 @@ def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, 
     prag, activ = prag_din_reguli(proiect.reguli_armare)
     corp = "".join(raport_grinda(g, schite, prima=(k == 0), prag_redistribuire=prag, redistribuire=activ,
                                  elevatie_svg=_elevatie(proiect, g), deschideri=(deschideri or {}).get(g.id),
-                                 compact=compact)
+                                 compact=compact, reguli=proiect.reguli_armare)
                    for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"

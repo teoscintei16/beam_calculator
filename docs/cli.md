@@ -22,6 +22,7 @@ sau `titlu@etaj` când titlul se repetă pe mai multe etaje. **Deschiderile** (`
 ```
 python -m beam_calculator proiect nou  P.grinzi [--seism "121.T1_ENVE SEISM"] [--grav "900.GS"] [--suprascrie]
 python -m beam_calculator proiect info P.grinzi
+python -m beam_calculator proiect avertizari P.grinzi [G1 …] [--etaj E3 E11] [--gravitate blocant|atentie|info]
 python -m beam_calculator proiect antet P.grinzi [lucrare="Bloc P+10" beneficiar=… sef_proiect=… verificat=… …]
 python -m beam_calculator proiect importa P.grinzi SURSA.grinzi [G1 G2@P …] [--dubluri redenumeste|sari|inlocuieste]
 python -m beam_calculator proiect exporta P.grinzi [G1 …] -o NOU.grinzi [--suprascrie]
@@ -30,6 +31,22 @@ python -m beam_calculator grinda  arata   P.grinzi G1 [--deschidere 2]
 python -m beam_calculator grinda  seteaza P.grinzi G1 [--deschidere 1-2] cheie=valoare …
 python -m beam_calculator grinda  sterge  P.grinzi G1
 ```
+
+**Verdictul** (în `proiect info`, `calcul`, `propune`, raport și interfață): **NU TRECE** (✘), **OK cu
+atenționări** (⚠: toate verificările trec, dar ceva cere decizia proiectantului), **OK** (✔), sau *date incomplete*.
+
+**`proiect avertizari`** – toate avertizările proiectului, aceeași listă ca panoul „Avertizări” din interfață
+(`beam_calculator/avertizari.py`), cu verdictul recalculat (proiectul nu se schimbă); codul de ieșire 2 dacă există
+blocante. Gravitatea:
+
+| Gravitate | Ce intră |
+|---|---|
+| ✘ blocant | verificări neîndeplinite (secțiune, ρ_min, completare, etrieri pe zone, bare înclinate, ductilitate), date incomplete, deschideri necalculate |
+| ⚠ atenție | pasul etrierilor peste limită (reazem: P 100-1/2013, 5.3.4.1.2, din regulile proiectului; câmp: 0.75·d), posibilă grindă de cuplare, armătura în afara regulilor programului (rânduri), acoperirea înlocuită cu minimul, clasa de ductilitate nepreluată din ETABS, consolă, secțiune / clasă de beton schimbată în deschidere, grindă compusă forțat, gol în lanț |
+| i informativ | celelalte mesaje ETABS (zone rigide, bare excluse din lanț …) și ale calculului |
+
+`--json` dă `{"numar": {"blocant", "atentie", "info"}, "avertizari": [{gravitate, sursa, text, grinda_id, grinda,
+etaj, deschidere, eticheta}]}`; `deschidere` e indicele (0, 1, …) sau `null` pentru toată grinda.
 
 Cheile pentru `grinda seteaza`:
 

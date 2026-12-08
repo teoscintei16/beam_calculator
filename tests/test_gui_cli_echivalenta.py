@@ -112,6 +112,11 @@ def test_propune_si_calculeaza_tot_din_interfata_e_ca_armeaza_din_cli(proiect, f
             assert ("Există verificări neîndeplinite" in text) == (not ok_cli[d.eticheta]), d.eticheta
     assert [st.ok for st in stari] == [g["ok"] for g in calcul["grinzi"]]
 
+    # panoul „Avertizări” = `proiect avertizari` (aceeași listă, aceeași ordine, cu regulile proiectului)
+    avertizari = cli("proiect", "avertizari", a, cod=None)
+    assert [x.ca_dict() for x in fereastra.avertizari.afisate()] == avertizari["avertizari"]
+    assert fereastra.avertizari.numar() == avertizari["numar"]
+
 
 def test_valoarea_schimbata_in_formular_se_salveaza(proiect, fereastra, tmp_path):
     b = tmp_path / "gui.grinzi"

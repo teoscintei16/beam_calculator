@@ -45,6 +45,7 @@ def _argumente(c: tuple, fisier: Path, tmp: Path) -> list[str]:
         ("manual", "transfer"): ["1"], ("schita",): ["-o", str(tmp / "schite")], ("vertical",): ["1"],
         ("plan",): ["1"], ("rezolva",): ["1"], ("diagrama",): ["1", "-o", str(tmp / "d.svg")],
         ("raport",): ["-o", str(tmp / "r.html")], ("proiect", "info"): [], ("proiect", "nou"): [],
+        ("proiect", "avertizari"): ["1"],
         ("etabs", "importa"): ["P"], ("etabs", "reciteste"): [],
     }
     assert c in dupa, f"comanda nouă {' '.join(c)}: adaug-o în matricea testelor CLI"
