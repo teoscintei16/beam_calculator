@@ -27,6 +27,7 @@ from ..date_intrare import (
 from ..materiale import Beton, Otel
 from . import citire
 from .conexiune import EtabsError, unitati
+from .eforturi import CititorEforturi, sesiune
 
 TOLERANTA_STATIE = 1e-6  # m
 
@@ -36,6 +37,7 @@ class SetariEtabs:
     combinatie_seismica: str = "ENVE"  # înfășurătoarea seismică (M3 max / min)
     combinatie_gravitationala: str = "GS"  # gravitațională din gruparea seismică (V2)
     camp_maxim: bool = True
+    ductilitate_implicita: str | None = None  # clasa barelor cărora ETABS nu le dă una („DCH” / „DCM”); None = nu se alege
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ class DateEtabs:
     avertizari: list[str] = field(default_factory=list)
     diagrama_V_G: tuple[tuple[float, float], ...] = ()
     extreme: dict[str, citire.RandEfort] = field(default_factory=dict)
+    ductilitate_presupusa: str | None = None  # clasa pusă de program sau aleasă la citire, fiindcă ETABS nu o dă
+    ductilitate_motiv: str = ""  # de ce nu o dă ETABS
 
     @property
     def L_liber(self) -> float:
@@ -158,8 +162,23 @@ def _cheie_naturala(text: str) -> list:
 
 
 
-def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEtabs()) -> DateEtabs:
-    """Extrage din ETABS datele grinzii `eticheta` de la etajul `etaj`."""
+CLASA_ALEASA = "aleasă la citire"
+CLASA_DIN_PROIECT = "păstrată din proiect"
+
+
+def text_ductilitate(motiv: str, clasa: str | None, origine: str = "") -> str:
+    """Nota unei deschideri căreia ETABS nu îi dă clasa de ductilitate. Cu `origine` (`CLASA_ALEASA` sau
+    `CLASA_DIN_PROIECT`) clasa e hotărâtă de utilizator și nota e informativă; altfel cere verificarea."""
+    if origine:
+        return f"Clasa de ductilitate {clasa}, {origine}; din ETABS nu se poate lua: {motiv}."
+    return (f"Clasa de ductilitate nu se poate lua din ETABS: {motiv}. "
+            + (f"S-a presupus {clasa}: verific-o." if clasa else "Trebuie introdusă manual."))
+
+
+def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEtabs(),
+                   cititor: CititorEforturi | None = None) -> DateEtabs:
+    """Extrage din ETABS datele grinzii `eticheta` de la etajul `etaj`. `cititor`: sesiunea de citire a eforturilor,
+    când se citesc mai multe grinzi."""
     surse: dict[str, str] = {}
     avertizari: list[str] = []
 
@@ -178,11 +197,13 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         if dc:
             surse["DC"] = f"ETABS: {motiv}"
         else:
-            avertizari.append(f"Clasa de ductilitate nu se poate lua din ETABS: {motiv}. Trebuie introdusă manual.")
+            avertizari.append(text_ductilitate(motiv, setari.ductilitate_implicita,
+                                               CLASA_ALEASA if setari.ductilitate_implicita else ""))
 
         _verifica_combinatii(sap, setari, avertizari)
-        randuri_seism = citire.eforturi_frame(sap, nume, setari.combinatie_seismica)
-        randuri_grav = citire.eforturi_frame(sap, nume, setari.combinatie_gravitationala)
+        with sesiune(sap, cititor) as c:
+            randuri_seism = c.eforturi(nume, setari.combinatie_seismica)
+            randuri_grav = c.eforturi(nume, setari.combinatie_gravitationala)
 
     capat_i, capat_j, camp = _eforturi_statii(randuri_seism, randuri_grav, obiect.lungime, avertizari,
                                             camp_maxim=setari.camp_maxim)
@@ -205,6 +226,7 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(randuri_grav),
         extreme=extreme_statii(randuri_seism, randuri_grav),
+        ductilitate_presupusa=None if dc else setari.ductilitate_implicita, ductilitate_motiv="" if dc else motiv,
     )
 
 
@@ -212,14 +234,14 @@ def _verifica_combinatii(sap, setari: SetariEtabs, avertizari: list[str]) -> Non
     existente = citire.combinatii(sap)
     seism = citire.lista_combinatii(setari.combinatie_seismica)
     grav = citire.lista_combinatii(setari.combinatie_gravitationala)
-    if len(seism) != 1 or len(grav) != 1:
-        raise EtabsError("Alege o singură combinație ETABS pentru M și una pentru V_G.")
+    if not seism or len(grav) != 1:
+        raise EtabsError("Alege combinația ETABS pentru M (sau o listă „A; B”) și o singură combinație pentru V_G.")
     for nume in seism + grav:
         if nume not in existente:
             raise EtabsError(
                 f"Combinația „{nume}” nu există în model. Combinații disponibile: {', '.join(existente)}"
             )
-    if citire.tip_combinatie(sap, seism[0]) != citire.COMBINATIE_INFASURATOARE:
+    if len(seism) == 1 and citire.tip_combinatie(sap, seism[0]) != citire.COMBINATIE_INFASURATOARE:
         avertizari.append(
             f"Combinația „{setari.combinatie_seismica}” nu este de tip Envelope în ETABS."
         )

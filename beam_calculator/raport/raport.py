@@ -21,8 +21,8 @@ from ..calcul import (ETA, LAMBDA, L_PE_H_CUPLARE, PROCENT_CAMP, TOLERANTA_CAMP,
 from ..date_intrare import C_MIN, ClasaDuctilitate, DateInvalide
 from ..formatare import raport as fmt_raport
 from ..proiect import GrindaProiect, Proiect, date_grinda
+from .formule import format_formule, num
 from .formule import formula as F
-from .formule import num
 
 NUME = {"jos": "câmp – armătura inferioară", "st": "reazem stânga – armătura superioară",
         "dr": "reazem dreapta – armătura superioară"}
@@ -64,6 +64,8 @@ table.antet td.e { width: 28%; color: #6b7280; background: #f9fafb; }
 table.cartus { width: 100%; margin: 4px 0 14px 0; }
 table.cartus td, table.cartus th { text-align: left; height: 26px; }
 """
+# numai cu formule MathML: raportul SVG rămâne neschimbat
+CSS_MATHML = "math { font-size: 11.5pt; }\n.eq math { vertical-align: middle; }\n"
 
 
 def _e(text) -> str:
@@ -146,7 +148,7 @@ def _nota_camp(r: RezultatGrinda) -> str:
          "suprarezistența minimă din reguli).</div>"]
     for v in r.ductilitate:
         cap = "stânga" if v["sectiune"] == "st" else "dreapta"
-        h.append(rel(rf"1 - \delta_{{{cap[:2]}}} = {num(1 - v['delta'])}", r"\ge",
+        h.append(rel(rf"1 - \delta_{{{cap[:2]}}} = {num(1 - v['delta'])}", r"\geq",
                      rf"\max(0.44 + 1.25 \cdot x_u/d,\ 0.70) = {num(v['prag'])}", v["ok"],
                      f"ductilitatea pe reazemul din {cap}: x<sub>u</sub>/d = {v['xu_d']:.3f} (x<sub>u</sub> din "
                      "armătura întinsă minus cea comprimată), SR EN 1992-1-1, 5.5 (4)"))
@@ -452,10 +454,17 @@ def _img_svg(svg: str, alt: str) -> str:
 
 def raport_grinda(g: GrindaProiect, schite: dict | None = None, prima: bool = False,
                   prag_redistribuire: float = 0.9, redistribuire: bool = True, elevatie_svg: str | None = None,
-                  deschideri: set[int] | None = None, *, compact: bool = False, reguli: dict | None = None) -> str:
+                  deschideri: set[int] | None = None, *, compact: bool = False, reguli: dict | None = None,
+                  formule: str = "svg") -> str:
     """Secțiunea unei grinzi: materialele, rezumatul pe deschideri (cu redistribuirea pe reazemele comune),
     apoi fiecare deschidere. `deschideri` (indici 0, 1, …): doar acestea în rezumat și în detaliu; calculul și
-    redistribuirea pe reazemele comune se fac tot pe toată grinda."""
+    redistribuirea pe reazemele comune se fac tot pe toată grinda. `formule`: „svg” sau „mathml”."""
+    with format_formule(formule):
+        return _grinda(g, schite, prima, prag_redistribuire, redistribuire, elevatie_svg, deschideri, compact, reguli)
+
+
+def _grinda(g: GrindaProiect, schite: dict | None, prima: bool, prag_redistribuire: float, redistribuire: bool,
+            elevatie_svg: str | None, deschideri: set[int] | None, compact: bool, reguli: dict | None) -> str:
     alese = set(range(len(g.deschideri))) if deschideri is None else set(deschideri)
     from .. import redistribuire as red
     titlu = g.titlu + (f" · etaj {g.etaj}" if g.etaj else "")
@@ -571,10 +580,10 @@ def antet_html(antet: dict | None) -> str:
     return h
 
 
-def document(corp: str, titlu: str, subtitlu: str = "", antet: dict | None = None) -> str:
+def document(corp: str, titlu: str, subtitlu: str = "", antet: dict | None = None, css: str = "") -> str:
     data = (antet or {}).get("data") or _dt.datetime.now().strftime("%d.%m.%Y %H:%M")
     return ("<!DOCTYPE html><html lang='ro'><head><meta charset='utf-8'>"
-            f"<title>{_e(titlu)}</title><style>{CSS}</style></head><body>"
+            f"<title>{_e(titlu)}</title><style>{CSS}{css}</style></head><body>"
             f"<h1>{_e(titlu)}</h1>{antet_html(antet)}"
             f"<p class='sub'>{_e(subtitlu)}{' · ' if subtitlu else ''}{_e(data)} · "
             "algoritm: Algoritm_grinzi_simple.md (pașii 1–14), verificat cu P100-1</p>" + corp + "</body></html>")
@@ -594,8 +603,10 @@ def _elevatie(proiect: Proiect, g: GrindaProiect) -> str | None:
 
 def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, schite: dict | None = None,
                    titlu: str = "Raport de calcul – grinzi din beton armat",
-                   deschideri: dict[str, set[int]] | None = None, *, compact: bool = False) -> str:
-    """Raportul grinzilor date; `deschideri` (id grindă → indici) limitează detaliul la unele deschideri."""
+                   deschideri: dict[str, set[int]] | None = None, *, compact: bool = False,
+                   formule: str = "svg") -> str:
+    """Raportul grinzilor date; `deschideri` (id grindă → indici) limitează detaliul la unele deschideri.
+    `formule`: „svg” (implicit – se vede și în PDF-ul făcut de Qt) sau „mathml” (rapid și mic, pentru browser)."""
     grinzi = proiect.grinzi if grinzi is None else grinzi
     sub = []
     if proiect.model_etabs:
@@ -606,8 +617,8 @@ def raport_proiect(proiect: Proiect, grinzi: list[GrindaProiect] | None = None, 
     prag, activ = prag_din_reguli(proiect.reguli_armare)
     corp = "".join(raport_grinda(g, schite, prima=(k == 0), prag_redistribuire=prag, redistribuire=activ,
                                  elevatie_svg=_elevatie(proiect, g), deschideri=(deschideri or {}).get(g.id),
-                                 compact=compact, reguli=proiect.reguli_armare)
+                                 compact=compact, reguli=proiect.reguli_armare, formule=formule)
                    for k, g in enumerate(grinzi))
     if not grinzi:
         corp = "<p>Proiectul nu are grinzi.</p>"
-    return document(corp, titlu, " · ".join(sub), proiect.antet)
+    return document(corp, titlu, " · ".join(sub), proiect.antet, CSS_MATHML if formule == "mathml" else "")

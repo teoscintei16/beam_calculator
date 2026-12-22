@@ -244,8 +244,8 @@ class Reguli:
     redistribuire_verticala: bool = _p(False, "Permite redistribuirea pe verticală", "Redistribuire verticală",
                                        "Pentru grinzile care nu se pot arma: momentul din seism se mută parțial pe "
                                        "aceeași grindă de pe etajele vecine (aliniată pe verticală), cu suma "
-                                       "momentelor păstrată. Se folosește la cerere (butonul „Redistribuire "
-                                       "verticală…” al grinzii). P 100-1/2013, 5.2.3.3.2 (6)–(7); NP 007/2025, 4.1.6.")
+                                       "momentelor păstrată. Se folosește la cerere, de la grinda "
+                                       "respectivă. P 100-1/2013, 5.2.3.3.2 (6)–(7); NP 007/2025, 4.1.6.")
     redistribuire_verticala_etaje: int = _p(2, "Etaje în jos și în sus", "Redistribuire verticală",
                                             "Câte etaje deasupra și dedesubt pot prelua moment. Nu are sens între etaje "
                                             "îndepărtate.", min=1, max=5)

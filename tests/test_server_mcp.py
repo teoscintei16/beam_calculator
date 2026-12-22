@@ -262,4 +262,4 @@ def test_fara_pachetul_mcp(monkeypatch, capsys):
     from beam_calculator import server_mcp
     monkeypatch.setitem(sys.modules, "mcp", None)  # import mcp → ImportError
     assert server_mcp.main() == 1
-    assert "pip install mcp" in capsys.readouterr().err
+    assert 'pip install "mcp<2"' in capsys.readouterr().err

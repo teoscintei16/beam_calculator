@@ -240,55 +240,26 @@ def detalii_combinatii(sap, nume_combinatii: list[str]) -> list[dict]:
     return detalii
 
 
+def analizat(sap) -> bool:
+    """Modelul are rezultate: ETABS îl blochează după analiză."""
+    try:
+        return bool(sap.GetModelIsLocked())
+    except Exception:  # noqa: BLE001 – exportul XML și versiunile fără apel: rezultatele se văd la citire
+        return isinstance(sap, ModelXml)
+
+
 @contextmanager
 def selectie_iesire(sap, combinatie: str):
-    """Selectează combinația cerută pentru ieșirea API și restaurează la final selecția anterioară.
-
-    Opțiunea MultiValuedCombo (înfășurători ca Max/Min) e setată doar dacă versiunea ETABS o
-    suportă: ETABS 22 întoarce cod 1 la Get/Set, dar dă oricum rândurile Max/Min."""
-    setup = sap.Results.Setup
-    combo_sel = {c: bool(ok(setup.GetComboSelectedForOutput(c))[0]) for c in combinatii(sap)}
-    cazuri = list(ok(sap.LoadCases.GetNameList(), "LoadCases.GetNameList")[1])
-    caz_sel = {c: bool(ok(setup.GetCaseSelectedForOutput(c))[0]) for c in cazuri}
-    r = setup.GetOptionMultiValuedCombo()
-    optiune = r[0] if r[-1] == 0 else None
-    try:
-        ok(setup.DeselectAllCasesAndCombosForOutput(), "DeselectAllCasesAndCombosForOutput")
-        nume = combinatie.strip()
-        ok(setup.SetComboSelectedForOutput(nume, True), f"SetComboSelectedForOutput({nume})")
-        if optiune is not None:
-            setup.SetOptionMultiValuedCombo(ENVELOPES)
+    """Selectează combinația cerută pentru ieșirea API și restaurează la final starea anterioară. Pentru mai multe
+    bare sau combinații, `eforturi.CititorEforturi` face asta o singură dată."""
+    from .eforturi import CititorEforturi
+    with CititorEforturi(sap) as cititor:
+        cititor.selecteaza(combinatie.strip())
         yield
-    finally:
-        setup.DeselectAllCasesAndCombosForOutput()
-        for c, sel in combo_sel.items():
-            if sel:
-                setup.SetComboSelectedForOutput(c, True)
-        for c, sel in caz_sel.items():
-            if sel:
-                setup.SetCaseSelectedForOutput(c, True)
-        if optiune is not None:
-            setup.SetOptionMultiValuedCombo(optiune)
 
 
 def eforturi_frame(sap, nume: str, combinatie: str) -> list[RandEfort]:
-    """Eforturile V2 și M3 pe stațiile obiectului `nume`, pentru o combinație."""
-    if isinstance(sap, ModelXml):
-        return sap.eforturi_frame(nume, combinatie)
-    with selectie_iesire(sap, combinatie):
-        r = ok(
-            sap.Results.FrameForce(nume, OBIECT, 0, [], [], [], [], [], [], [], [], [], [], [], [], []),
-            f"FrameForce({nume}, {combinatie})",
-        )
-    # [NumberResults, Obj, ObjSta, Elm, ElmSta, LoadCase, StepType, StepNum, P, V2, V3, T, M2, M3]
-    n, obj_sta, elm, elm_sta, caz, tip_pas, V2, M3 = r[0], r[2], r[3], r[4], r[5], r[6], r[9], r[13]
-    if not n:
-        raise EtabsError(
-            f"ETABS nu are rezultate pentru grinda {nume} în combinația „{combinatie}”. "
-            "Analiza a fost rulată?"
-        )
-    return [
-        RandEfort(float(obj_sta[i]), str(caz[i]), str(tip_pas[i] or ""), float(V2[i]), float(M3[i]),
-                  str(elm[i]), float(elm_sta[i]), nume)
-        for i in range(n)
-    ]
+    """Eforturile V2 și M3 pe stațiile obiectului `nume`, pentru o combinație sau o listă „A; B; …”."""
+    from .eforturi import CititorEforturi
+    with CititorEforturi(sap) as cititor:
+        return cititor.eforturi(nume, combinatie)

@@ -209,15 +209,26 @@ def _cu_inclinate(e: EtrieriDeschidere, f, reguli: Reguli) -> None:
                     f"{f.Asi_nec:.0f} mm² (etrierii preiau jumătate din forță la capătul cu diagonale)")
 
 
-def propune_etrieri(grinda: GrindaProiect, reguli: Reguli) -> list[EtrieriDeschidere]:
-    """Etrierii pe toate deschiderile, cu armarea longitudinală din grindă."""
-    out = []
-    for i, d in enumerate(grinda.deschideri):
-        et = d.eticheta or f"D{i + 1}"
-        try:
-            out.append(propune_deschidere(d.intrari, grinda.materiale, et, reguli, i, L0=d.lumina()))
-        except DateInvalide as ex:
-            out.append(EtrieriDeschidere(i, et, False, motiv="; ".join(ex.erori)))
+def propune_etrieri(grinda: GrindaProiect, reguli: Reguli, memorie: dict | None = None) -> list[EtrieriDeschidere]:
+    """Etrierii pe toate deschiderile, cu armarea longitudinală din grindă. `memorie`: rezultatele deschiderilor
+    deja calculate, pentru soluții ale aceleiași grinzi care diferă numai prin armarea longitudinală."""
+    memorie = {} if memorie is None else memorie
+
+    def deschidere(i: int, impuse: list[list] | None = None) -> EtrieriDeschidere:
+        d = grinda.deschideri[i]
+        cheie = (i, repr(impuse), *(configuratie(d.intrari, k) for k in ("jos", "st", "dr")))
+        if cheie not in memorie:
+            et = d.eticheta or f"D{i + 1}"
+            try:
+                memorie[cheie] = propune_deschidere(d.intrari, grinda.materiale, et, reguli, i, L0=d.lumina(),
+                                                    impuse=impuse)
+            except DateInvalide as ex:
+                if impuse is not None:
+                    raise
+                memorie[cheie] = EtrieriDeschidere(i, et, False, motiv="; ".join(ex.erori))
+        return deepcopy(memorie[cheie])
+
+    out = [deschidere(i) for i in range(len(grinda.deschideri))]
     if (reguli.etrieri_uniformi and len(out) > 1 and all(e.ok for e in out)
             and not any(d.intrari.get("etrieri_zone") for d in grinda.deschideri)):
         # Uniformizarea folosește un pachet verificat din soluțiile deschiderilor, cu pașii minimi.
@@ -225,9 +236,7 @@ def propune_etrieri(grinda: GrindaProiect, reguli: Reguli) -> list[EtrieriDeschi
         s = min(r[1] for e in out for r in e.seturi)
         c = min(r[3] for e in out for r in e.seturi)
         pachet = [[r[0], s, 2, c] for r in cea_mai_densa.seturi]
-        out = [propune_deschidere(d.intrari, grinda.materiale, d.eticheta or f"D{i + 1}", reguli, i,
-                                  L0=d.lumina(), impuse=pachet)
-               for i, d in enumerate(grinda.deschideri)]
+        out = [deschidere(i, pachet) for i in range(len(grinda.deschideri))]
     return out
 
 

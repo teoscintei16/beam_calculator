@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from operator import itemgetter
 
 from .. import armare as arm
 from .reguli import Criteriu, Reguli
@@ -124,27 +125,81 @@ def metrici(alocare: list[tuple], perechi: list[tuple[int, int]] = (), separat_p
     return m
 
 
-def _poz(lista: list[float], d: float) -> int:
-    return sum(1 for x in lista if x < d - 1e-9)
+# felurile de comparare ale pașilor unui `Comparator`
+_EXACT, _REAL = "exact", "real"  # mai mic = mai bine: întregi (sau tupluri de întregi), respectiv reale cu toleranță
+TOL = 1e-9
+
+
+@dataclass(frozen=True)
+class _DiametruMax:
+    """Criteriul condiționat: diametrul mai mic câștigă numai la un număr apropiat de bare."""
+
+    prag: float
+    trepte: int
+    pe_zona: bool
+
+    def compara(self, x: tuple, y: tuple) -> int:
+        (dx, bare_x, zone_x, poz_x), (dy, bare_y, zone_y, poz_y) = x, y
+        if dx == dy:
+            return 0
+        prag = self.prag * max(zone_x, zone_y, 1) if self.pe_zona else self.prag
+        if abs(bare_x - bare_y) <= prag and abs(poz_x - poz_y) >= self.trepte:
+            return -1 if dx < dy else 1
+        return 0
+
+
+class Comparator:
+    """Comparatorul lexicografic pregătit pentru multe comparații cu aceleași criterii.
+
+    `cheie(metrici)` scoate o singură dată ce compară criteriile active; `compara(cheie_a, cheie_b)` întoarce −1 dacă
+    `a` e mai bună, 1 dacă `b`, 0 la egalitate. Criteriile întregi vecine formează un singur tuplu. Relația nu e
+    tranzitivă (diametrul maxim are prag), deci ordinea unei liste depinde și de ordinea ei de pornire: se sortează
+    mereu cu `cmp_to_key(compara)`, nu direct după chei. `intai`: metrici comparate exact înaintea criteriilor."""
+
+    def __init__(self, criterii: list[Criteriu], reguli: Reguli, intai: tuple[str, ...] = ()):
+        self._diametre = sorted({float(x) for x in reguli.diametre})
+        self._pozitii: dict[float, int] = {}
+        pasi: list[tuple[object, list[str]]] = [(_EXACT, list(intai))] if intai else []
+        for c in criterii:
+            if not c.activ or c.cheie not in CRITERII:
+                continue
+            if c.cheie == "diametru_max":
+                pasi.append((_DiametruMax(0 if c.prag is None else c.prag, 1 if c.trepte is None else int(c.trepte),
+                                          bool(reguli.prag_bare_pe_zona)), []))
+            elif c.cheie in ("raport", "arie"):
+                pasi.append((_REAL, [c.cheie]))
+            elif pasi and pasi[-1][0] is _EXACT:
+                pasi[-1][1].append(c.cheie)
+            else:
+                pasi.append((_EXACT, [c.cheie]))
+        self._feluri = [fel for fel, _ in pasi]
+        self._citiri = [itemgetter(*chei) if chei else self._diametru for _, chei in pasi]
+
+    def _diametru(self, m: dict) -> tuple:
+        d = m["dmax"]
+        poz = self._pozitii.get(d)
+        if poz is None:
+            poz = self._pozitii[d] = sum(1 for x in self._diametre if x < d - TOL)
+        return d, m["bare"], m.get("zone", 1), poz
+
+    def cheie(self, m: dict) -> tuple:
+        return tuple([citeste(m) for citeste in self._citiri])
+
+    def compara(self, a: tuple, b: tuple) -> int:
+        for fel, x, y in zip(self._feluri, a, b):
+            if x == y:
+                continue
+            if fel is _EXACT:
+                return -1 if x < y else 1
+            if fel is _REAL:
+                if abs(x - y) > TOL:
+                    return -1 if x < y else 1
+            elif rezultat := fel.compara(x, y):
+                return rezultat
+        return 0
 
 
 def compara(a: dict, b: dict, criterii: list[Criteriu], reguli: Reguli) -> int:
-    """-1 dacă `a` e mai bună, 1 dacă `b`, 0 la egalitate."""
-    lista = sorted({float(x) for x in reguli.diametre})
-    for c in criterii:
-        if not c.activ or c.cheie not in CRITERII:
-            continue
-        if c.cheie == "diametru_max":
-            if a["dmax"] == b["dmax"]:
-                continue
-            prag = 0 if c.prag is None else c.prag
-            if reguli.prag_bare_pe_zona:
-                prag *= max(a.get("zone", 1), b.get("zone", 1), 1)
-            trepte = 1 if c.trepte is None else int(c.trepte)
-            if abs(a["bare"] - b["bare"]) <= prag and abs(_poz(lista, a["dmax"]) - _poz(lista, b["dmax"])) >= trepte:
-                return -1 if a["dmax"] < b["dmax"] else 1
-            continue
-        x, y = a[c.cheie], b[c.cheie]
-        if abs(x - y) > 1e-9:
-            return -1 if x < y else 1
-    return 0
+    """-1 dacă `a` e mai bună, 1 dacă `b`, 0 la egalitate (o singură comparație; altfel, `Comparator`)."""
+    c = Comparator(criterii, reguli)
+    return c.compara(c.cheie(a), c.cheie(b))

@@ -38,7 +38,18 @@ from .continuitate.continuity import (
 )
 from .continuitate.geometry import end_on_beam_hits
 from .continuitate.models import ModelData, Tolerances
-from .furnizor import DateEtabs, SetariEtabs, _diagrama_V_G, _eforturi_statii, _verifica_combinatii, extreme_statii
+from .eforturi import CititorEforturi, sesiune
+from .furnizor import (
+    CLASA_ALEASA,
+    CLASA_DIN_PROIECT,
+    DateEtabs,
+    SetariEtabs,
+    _diagrama_V_G,
+    _eforturi_statii,
+    _verifica_combinatii,
+    extreme_statii,
+    text_ductilitate,
+)
 from ..date_intrare import ClasaDuctilitate
 
 TOLERANTA_ZONA = 0.01  # m, diferență semnalată între zona rigidă ETABS și cea din detecție
@@ -400,9 +411,13 @@ def in_deschidere(randuri: list[citire.RandEfort], m: ChainMember, s0: float) ->
 
 
 def citeste_deschidere(
-    sap, ml: ModelLanturi, lant: Chain, index: int, setari: SetariEtabs = SetariEtabs()
+    sap, ml: ModelLanturi, lant: Chain, index: int, setari: SetariEtabs = SetariEtabs(),
+    cititor: CititorEforturi | None = None,
 ) -> DateEtabs:
-    """Datele ETABS pentru deschiderea `index` (1, 2, …) a lanțului, ca pentru o grindă simplă."""
+    """Datele ETABS pentru deschiderea `index` (1, 2, …) a lanțului, ca pentru o grindă simplă. `cititor`: sesiunea
+    de citire a eforturilor, când se citesc mai multe deschideri."""
+    from ..proiect import DC_IMPLICIT
+
     d = next((s for s in lant.spans if s.index == index), None)
     if d is None:
         raise EtabsError(f"Lanțul {lant.id} nu are deschiderea {index}.")
@@ -431,20 +446,24 @@ def citeste_deschidere(
 
         dc_uri = {citire.clasa_ductilitate_ec2(sap, m.frame) for m in reali}
         dc, motiv = next(iter(dc_uri))
+        presupusa = setari.ductilitate_implicita or DC_IMPLICIT
         if len(dc_uri) > 1:
-            avertizari.append("Barele deschiderii au clase de ductilitate diferite în ETABS; DC trebuie ales manual.")
+            avertizari.append(f"Barele deschiderii au clase de ductilitate diferite în ETABS. S-a presupus {presupusa}: "
+                              "verific-o.")
             dc = None
         elif dc:
             surse["DC"] = f"ETABS: {motiv}"
         else:
-            avertizari.append(f"Clasa de ductilitate nu se poate lua din ETABS: {motiv}. Trebuie introdusă manual.")
+            avertizari.append(text_ductilitate(motiv, presupusa, CLASA_ALEASA if setari.ductilitate_implicita else ""))
 
         zone = {m.frame: citire.zone_rigide(sap, m.frame) for m in (membri[0], membri[-1])}
         _verifica_combinatii(sap, setari, avertizari)
         seism, grav = [], []
-        for m in membri:
-            seism += in_deschidere(citire.eforturi_frame(sap, m.frame, setari.combinatie_seismica), m, d.s0)
-            grav += in_deschidere(citire.eforturi_frame(sap, m.frame, setari.combinatie_gravitationala), m, d.s0)
+        with sesiune(sap, cititor) as c:
+            for m in membri:
+                seism += in_deschidere(c.eforturi(m.frame, setari.combinatie_seismica), m, d.s0)
+            for m in membri:
+                grav += in_deschidere(c.eforturi(m.frame, setari.combinatie_gravitationala), m, d.s0)
 
     capat_i, capat_j, camp = _eforturi_statii(seism, grav, d.length, avertizari, camp_maxim=setari.camp_maxim)
     surse["eforturi"] = (
@@ -477,6 +496,7 @@ def citeste_deschidere(
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(grav), extreme=extreme_statii(seism, grav),
+        ductilitate_presupusa=None if dc else presupusa, ductilitate_motiv="" if dc else motiv,
     )
 
 
@@ -498,18 +518,22 @@ def _reazem_proiect(s: Support | None, spre: str) -> dict:
 
 
 def grinda_din_lant(sap, ml: ModelLanturi, lant: Chain, setari: SetariEtabs = SetariEtabs(),
-                    materiale: dict | None = None):
+                    materiale: dict | None = None, cititor: CititorEforturi | None = None):
     """Grinda de proiect pentru lanțul ales: câte o deschidere pentru fiecare deschidere de calcul,
     cu datele citite din ETABS. Armarea și etrierii pornesc de la valorile implicite."""
     from ..proiect import MATERIALE_IMPLICITE, DeschidereProiect, GrindaProiect, date_etabs_ca_dict, intrari_din_etabs
 
+    with sesiune(sap, cititor) as c:
+        citite = [(d, citeste_deschidere(sap, ml, lant, d.index, setari, c)) for d in deschideri_de_calcul(ml, lant)]
     deschideri = []
     grup_anterior = None
-    for k, d in enumerate(deschideri_de_calcul(ml, lant), start=1):
-        de = citeste_deschidere(sap, ml, lant, d.index, setari)
+    for k, (d, de) in enumerate(citite, start=1):
         st, dr = reazeme_deschidere(lant, d)
+        intrari = intrari_din_etabs(de)
+        if de.ductilitate_presupusa:
+            intrari["dc"] = de.ductilitate_presupusa
         deschideri.append(DeschidereProiect(
-            index=k, eticheta=de.eticheta, nume=de.nume, intrari=intrari_din_etabs(de),
+            index=k, eticheta=de.eticheta, nume=de.nume, intrari=intrari,
             reazem_st=_reazem_proiect(st, "after"), reazem_dr=_reazem_proiect(dr, "before"),
             s0=round(d.s0, 4), etabs=date_etabs_ca_dict(de),
             separata_de_precedenta=grup_anterior is not None and grup_anterior != d.grup_continuu,
@@ -562,16 +586,44 @@ def lant_grinda(ml: ModelLanturi, g) -> Chain:
     return lant
 
 
-def reciteste_grinda(sap, ml: ModelLanturi, g, setari: SetariEtabs = SetariEtabs()) -> None:
+def bare_de_citit(ml: ModelLanturi, lanturi: list[Chain]) -> list[str]:
+    """Barele ale căror eforturi le cere `grinda_din_lant` pentru aceste lanțuri (pentru preîncărcare)."""
+    return [m.frame for c in lanturi for d in deschideri_de_calcul(ml, c) for m in membri_deschidere(c, d)]
+
+
+def _pastreaza_ductilitatea(vechi, d, setari: SetariEtabs) -> str:
+    """Clasa unei deschideri recitite când ETABS nu o dă. Rămâne cea din proiect dacă a introdus-o utilizatorul, sau
+    dacă era presupusă și acum nu se cere alta; altfel, cea presupusă acum. Nota deschiderii spune care."""
+    noua, veche = d.etabs["ductilitate_presupusa"], vechi.intrari.get("dc")
+    citita = "dc" in (vechi.intrari.get("surse") or {})
+    presupusa = veche == (vechi.etabs or {}).get("ductilitate_presupusa")
+    if not veche or citita or (presupusa and setari.ductilitate_implicita):
+        return noua
+    if not presupusa:
+        d.etabs["ductilitate_presupusa"] = None
+    aleasa = any(CLASA_ALEASA in a for a in (vechi.etabs or {}).get("avertizari", []))
+    origine = CLASA_DIN_PROIECT if not presupusa else CLASA_ALEASA if aleasa else ""
+    d.etabs["avertizari"] = [
+        text_ductilitate(d.etabs["ductilitate_motiv"], veche, origine) if a.startswith("Clasa de ductilitate")
+        else a.replace(f"S-a presupus {noua}", f"S-a presupus {veche}" if presupusa else f"Rămâne {veche}, din proiect")
+        for a in d.etabs["avertizari"]]
+    return veche
+
+
+def reciteste_grinda(sap, ml: ModelLanturi, g, setari: SetariEtabs = SetariEtabs(),
+                     cititor: CititorEforturi | None = None) -> None:
     """Recitește din ETABS geometria, DC și eforturile deschiderilor; armarea și etrierii rămân."""
     from ..proiect import intrari_din_etabs
 
-    nou = grinda_din_lant(sap, ml, lant_grinda(ml, g), setari, g.materiale)
+    nou = grinda_din_lant(sap, ml, lant_grinda(ml, g), setari, g.materiale, cititor)
     if len(nou.deschideri) != len(g.deschideri):
         raise EtabsError(f"Grinda {g.titlu} are acum {len(nou.deschideri)} deschideri în model, "
                          f"nu {len(g.deschideri)}: deschide-o din nou din schiță.")
     for vechi, d in zip(g.deschideri, nou.deschideri):
+        dc = _pastreaza_ductilitatea(vechi, d, setari) if d.etabs["ductilitate_presupusa"] else None
         vechi.intrari = intrari_din_etabs(_DateDinDict(d.etabs), vechi.intrari)
+        if dc:
+            vechi.intrari["dc"] = dc
         vechi.etabs, vechi.reazem_st, vechi.reazem_dr, vechi.s0 = d.etabs, d.reazem_st, d.reazem_dr, d.s0
         vechi.separata_de_precedenta = d.separata_de_precedenta
         if vechi.separata_de_precedenta:

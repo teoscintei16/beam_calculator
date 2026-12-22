@@ -559,7 +559,7 @@ class FereastraPrincipala(QMainWindow):
     def previzualizeaza(self, titlu: str, candidat: Proiect, aplica: str = "Aplică", intro: str = "") -> bool:
         """Ce s-ar schimba dacă proiectul ar deveni `candidat` (aceeași comparație ca `--simulare` din CLI:
         grinzi adăugate / șterse / înlocuite, armare, etrieri, eforturi, verdict). True = utilizatorul aplică."""
-        from ..cli import calculeaza_grinda
+        from ..calcul_grinda import calculeaza_grinda
         from ..diferente import diferente_proiect, text_diferente
         from ..redistribuire import prag_din_reguli
 
@@ -1081,7 +1081,7 @@ class FereastraPrincipala(QMainWindow):
 
     def _recalculeaza(self, grinzi) -> None:
         """Recalculează grinzile (tabul lor, dacă e deschis; altfel direct în proiect)."""
-        from ..cli import calculeaza_grinda
+        from ..calcul_grinda import calculeaza_grinda
         prag, activ = self._reguli_redistribuire()
         for x in grinzi:
             t = self.taburi_grinzi.get(x.id)

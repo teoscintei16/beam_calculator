@@ -7,9 +7,10 @@ requires-python = ">=3.10"
 [project.optional-dependencies]
 test = ["pytest", "numpy"]
 etabs = ["comtypes", "pandas", "numpy"]  # pandas/numpy: citirea geometriei pentru grinzi continue
+interfata = ["pywebview>=6.2; platform_system == 'Windows'"]  # interfața nouă: python -m beam_calculator.desktop
 gui = ["PySide6", "matplotlib"]  # matplotlib: formulele din raportul de calcul
 chestionar = ["PySide6", "numpy", "matplotlib"]
-mcp = ["mcp>=1.10"]  # serverul MCP: python -m beam_calculator.server_mcp
+mcp = ["mcp>=1.10,<2"]  # serverul MCP: python -m beam_calculator.server_mcp
 
 [project.scripts]
 grinzi-cli = "beam_calculator.cli:main"
@@ -17,7 +18,14 @@ grinzi-mcp = "beam_calculator.server_mcp:main"
 
 [project.gui-scripts]
 grinzi = "beam_calculator.gui.__main__:main"
+grinzi-nou = "beam_calculator.desktop.__main__:main"
 grinzi-chestionar = "beam_calculator.chestionar.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["beam_calculator*"]  # nu și „interfata”, sursele paginii
+
+[tool.setuptools.package-data]
+beam_calculator = ["desktop/pagina/*"]  # pagina construită cu `npm run build`
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

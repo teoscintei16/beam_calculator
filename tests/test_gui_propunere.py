@@ -289,7 +289,7 @@ def test_propunerea_insuficienta_ofera_redistribuirea_verticala(app):
     assert dlg.p.status == "insuficient" and dlg.btn_verticala.isHidden()
     dlg.ruleaza(Reguli.din_dict({"redistribuire_verticala": True}))
     assert not dlg.btn_verticala.isHidden()
-    assert any("Redistribuire verticală" in m for m in dlg.p.mesaje)
+    assert any("redistribuirea pe verticală" in m for m in dlg.p.mesaje)
     dlg.btn_verticala.click()
     assert dlg.vrea_verticala
 

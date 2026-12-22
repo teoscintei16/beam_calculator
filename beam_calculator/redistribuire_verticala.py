@@ -275,14 +275,15 @@ def capacitate_maxima(g: GrindaProiect, reguli=None) -> list[dict[str, float]]:
     """MRd maxim posibil pe fiecare față a fiecărei deschideri: cea mai mare armare din profilele de propunere care
     încape în lățime și respectă ρmin (din motorul de propunere)."""
     from .propunere import Reguli
-    from .propunere.motor import _Cautare, construieste_model
+    from .propunere.cautare import Cautare, Memorie
+    from .propunere.model import construieste_model
 
     reguli = reguli or Reguli()
     m = construieste_model(g, reguli)
-    stat: dict = {}
+    memorie = Memorie()
     out: list[dict[str, float]] = [{} for _ in g.deschideri]
-    for ip, prof in enumerate(reguli.profile):
-        c = _Cautare(m, reguli, prof, ip, stat)
+    for prof in reguli.profile:
+        c = Cautare(m, reguli, prof, memorie)
         for e in range(len(m.entitati)):
             for v in c.toate(e):
                 if not v.ok_rho:

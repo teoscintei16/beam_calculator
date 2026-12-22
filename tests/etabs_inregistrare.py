@@ -22,6 +22,8 @@ _STARE = {
     "Results.Setup.SetComboSelectedForOutput", "Results.Setup.SetCaseSelectedForOutput",
     "Results.Setup.GetComboSelectedForOutput", "Results.Setup.GetCaseSelectedForOutput",
     "Results.Setup.SetOptionMultiValuedCombo", "Results.Setup.GetOptionMultiValuedCombo",
+    "DatabaseTables.GetLoadCasesSelectedForDisplay", "DatabaseTables.SetLoadCasesSelectedForDisplay",
+    "DatabaseTables.GetLoadCombinationsSelectedForDisplay", "DatabaseTables.SetLoadCombinationsSelectedForDisplay",
 }
 
 
@@ -62,6 +64,7 @@ class _Stare:
         self.combo = dict(combo)
         self.caz = dict(caz)
         self.multi = list(multi)
+        self.afisate: dict[str, list[str]] = {}  # selecția tabelelor nu schimbă răspunsurile citite prin Results
 
     def cheie(self, cale: str) -> str:
         if cale.startswith("Results.") :
@@ -72,6 +75,12 @@ class _Stare:
     def aplica(self, cale: str, args: tuple):
         """Emulează un apel de stare; întoarce răspunsul în stilul comtypes."""
         nume = cale.rsplit(".", 1)[-1]
+        if cale.startswith("DatabaseTables."):
+            ce = nume[3:]
+            if nume.startswith("Set"):
+                self.afisate[ce] = list(args[0])
+                return 0
+            return [len(self.afisate.get(ce, [])), list(self.afisate.get(ce, [])), 0]
         if nume == "GetPresentUnits":
             return self.unitati
         if nume == "SetPresentUnits":

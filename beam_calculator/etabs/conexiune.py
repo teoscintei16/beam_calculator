@@ -44,7 +44,7 @@ def ataseaza(pid: int | None = None):
         if pid is None:
             obiect = comtypes.client.GetActiveObject(PROG_ID)
         else:
-            helper = comtypes.client.CreateObject("ETABSv1.Helper")
+            helper = _cu_interfata(comtypes.client.CreateObject("ETABSv1.Helper"))
             obiect = helper.GetObjectProcess(PROG_ID, pid)
             if obiect is None:
                 raise EtabsError(f"ETABS nu a expus modelul pentru PID {pid}. Verifică sesiunea Windows și PID-ul.")
@@ -57,6 +57,15 @@ def ataseaza(pid: int | None = None):
         detaliu = f"HRESULT 0x{hresult & 0xFFFFFFFF:08X}, {e}" if hresult is not None else str(e)
         raise EtabsError(f"Conectarea ETABS ({tinta}) a eșuat: {detaliu}. "
                          "Verifică sesiunea Windows, versiunea API sau folosește un export --xml.") from e
+
+
+def _cu_interfata(helper):
+    """Helper-ul cu interfața `cHelper`: `CreateObject` poate întoarce un obiect fără metodele ei."""
+    try:
+        from comtypes.gen.ETABSv1 import cHelper
+    except ImportError:  # biblioteca de tipuri nu e generată: se folosește obiectul așa cum e
+        return helper
+    return helper.QueryInterface(cHelper)
 
 
 @contextmanager

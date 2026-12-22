@@ -3,7 +3,7 @@ același rezultat JSON. Pornire:
 
     python -X utf8 -m beam_calculator.server_mcp
 
-Configurarea în Claude (Code / Desktop) e în docs/mcp.md. Are nevoie de pachetul `mcp` (pip install mcp).
+Configurarea în Claude (Code / Desktop) e în docs/mcp.md. Are nevoie de pachetul `mcp` (pip install "mcp<2").
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def main() -> int:
         import anyio
         import mcp  # noqa: F401
     except ImportError:
-        print("Serverul MCP are nevoie de pachetul „mcp”: pip install mcp", file=sys.stderr)
+        print('Serverul MCP are nevoie de pachetul „mcp”: pip install "mcp<2"', file=sys.stderr)
         return 1
     anyio.run(ruleaza)
     return 0

@@ -38,12 +38,12 @@ from dataclasses import fields, replace
 from pathlib import Path
 
 from . import armare as arm
+from .calcul_grinda import calculeaza_grinda
 from .date_intrare import FORTA_TAIETOARE, SetEtrieri, etrieri_din_liste
 from .formatare import raport as fmt_raport
 from .propunere.etrieri import etrier_text
 from .proiect import (
     _json_sigur,
-    abateri_reguli,
     CAPETE,
     EFORTURI,
     SECTIUNI,
@@ -219,36 +219,6 @@ def _qt_aplicatie():
 
 
 # ---------------------------------------------------------------- calcul
-
-
-def calculeaza_grinda(g: GrindaProiect, prag: float = 0.9, redistribuire: bool = True,
-                      reguli: dict | None = None) -> list[dict]:
-    """Calculează toate deschiderile; scrie rezumatul în proiect (`rezultat`), cu redistribuirea pe reazemele
-    comune și atenționările (după `reguli`, regulile de armare ale proiectului), și îl întoarce."""
-    from .avertizari import rezultat_deschidere
-    from .calcul import calculeaza
-    from .date_intrare import DateInvalide
-
-    out = []
-    for d in g.deschideri:
-        x = {"deschidere": d.index, "eticheta": d.eticheta}
-        try:
-            r = calculeaza(date_deschidere(d, g.materiale, f"{d.eticheta} / {g.etaj} – D{d.index}"))
-        except DateInvalide as e:
-            d.rezultat = None
-            out.append({**x, "ok": None, "erori": list(e.erori)})
-            continue
-        d.rezultat = rezultat_deschidere(g, d, r, reguli)
-        out.append({**x, "armare": {k: arm.text(configuratie(d.intrari, k)) for k in SECTIUNI},
-                    "avertizari": list((d.etabs or {}).get("avertizari", [])) + abateri_reguli(d.intrari)})
-    from . import redistribuire as red
-    transferuri = red.aplica(g, prag, redistribuire)
-    for i, (x, d) in enumerate(zip(out, g.deschideri)):
-        if d.rezultat is not None:
-            x.update({**d.rezultat, "armare": x["armare"], "avertizari": x["avertizari"]})
-            x["mesaje"] = list(x.get("mesaje", [])) + [red.text(g, t) for t in transferuri
-                                                        if i in (t.cedeaza[0], t.preia[0])]
-    return out
 
 
 def _prag(pr: Proiect) -> tuple[float, bool]:
@@ -1453,10 +1423,10 @@ def _setari(a, pr: Proiect | None = None):
     from .etabs.furnizor import SetariEtabs
     seism = lista_combinatii(a.seism if a.seism is not None else pr.combinatie_seismica if pr else "")
     grav = lista_combinatii(a.grav if a.grav is not None else pr.combinatie_gravitationala if pr else "")
-    if len(seism) != 1 or len(grav) != 1:
-        raise EroareCli("Alege o singură combinație ETABS pentru fiecare dintre --seism și --grav, "
-                        "sau folosește selecția salvată în proiect. Vezi `etabs model --json`.")
-    return SetariEtabs(seism[0], grav[0], camp_maxim=a.camp == "maxim")
+    if not seism or len(grav) != 1:
+        raise EroareCli("Alege combinația ETABS pentru --seism (sau o listă „A; B”) și o singură combinație pentru "
+                        "--grav, sau folosește selecția salvată în proiect. Vezi `etabs model --json`.")
+    return SetariEtabs("; ".join(seism), grav[0], camp_maxim=a.camp == "maxim")
 
 
 def _combinatii_schimbate(pr: Proiect, setari) -> bool:
@@ -1578,6 +1548,7 @@ def cmd_etabs_schita(a) -> tuple[dict, str]:
 
 
 def cmd_etabs_importa(a) -> tuple[dict, str]:
+    from .etabs.eforturi import CititorEforturi
     from .etabs.lanturi import grinda_din_lant, lanturi_etaj
     from .etabs.furnizor import citeste_model
     from .proiect import inlocuieste_grinzi, suprapuneri_lant
@@ -1603,7 +1574,7 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
         lanturi = [_lant_ales(ml, a.etaj, a.etichete, a.fortat)]
     else:
         raise EroareCli("dă etichetele grinzilor (ex. B28 B48) sau --toate")
-    adaugate, sarite, inlocuite, atinse = [], [], [], {}
+    adaugate, sarite, inlocuite, atinse, de_citit = [], [], [], {}, []
     existente = {(g.lant_id, g.etaj) for g in pr.grinzi}
     for lant in lanturi:
         if (lant.id, lant.story) in existente and not a.dubluri:
@@ -1613,7 +1584,10 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
         if conflicte:
             sarite.append(f"{ml.titlu(lant)} ({'; '.join(m for _, m in conflicte)})")
             continue
-        g = grinda_din_lant(sap, ml, lant, setari, None)
+        de_citit.append((lant, vechi))
+    with CititorEforturi(sap) as cititor:  # selecțiile ETABS se fac o singură dată, nu la fiecare grindă
+        citite = [(grinda_din_lant(sap, ml, lant, setari, None, cititor), vechi) for lant, vechi in de_citit]
+    for g, vechi in citite:
         calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
         if vechi:
             text, alte = inlocuieste_grinzi(pr, vechi, g)
@@ -1649,6 +1623,7 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
 
 
 def cmd_etabs_reciteste(a) -> tuple[dict, str]:
+    from .etabs.eforturi import CititorEforturi
     from .etabs.lanturi import reciteste_grinda
     from .redistribuire_automata import anuleaza_pentru
     pr = _incarca(a.fisier)
@@ -1671,11 +1646,12 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
         return [(tuple(d.intrari.get(k) for k in chei), d.lumina(), d.separata_de_precedenta)
                 for d in g.deschideri]
 
-    for g in grinzi:
-        inainte = semnatura(g)
-        reciteste_grinda(sap, ml, g, setari)
-        if combinatii_noi or inainte != semnatura(g):
-            schimbate.append(g)
+    with CititorEforturi(sap) as cititor:
+        for g in grinzi:
+            inainte = semnatura(g)
+            reciteste_grinda(sap, ml, g, setari, cititor)
+            if combinatii_noi or inainte != semnatura(g):
+                schimbate.append(g)
     anulate = anuleaza_pentru(pr, schimbate)
     pr.combinatie_seismica = setari.combinatie_seismica
     pr.combinatie_gravitationala = setari.combinatie_gravitationala
@@ -1974,7 +1950,7 @@ def parser() -> argparse.ArgumentParser:
     # etabs
     s = grupa("etabs", "citire din ETABS-ul deschis")
     combinatii = argparse.ArgumentParser(add_help=False)
-    combinatii.add_argument("--seism", help="o combinație etalon pentru M, de regulă o înfășurătoare ETABS")
+    combinatii.add_argument("--seism", help="combinația etalon pentru M, de regulă o înfășurătoare ETABS, sau o listă „A; B”")
     combinatii.add_argument("--grav", help="o combinație gravitațională (ori selecția proiectului)")
     combinatii.add_argument("--camp", choices=("maxim", "mijloc"), default="maxim", help="stația de calcul în câmp")
     geom = argparse.ArgumentParser(add_help=False)

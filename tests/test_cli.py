@@ -1,6 +1,7 @@
 """Linia de comandă (beam_calculator.cli): comenzile fără ETABS, pe un proiect temporar."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -310,10 +311,11 @@ def test_recitirea_noii_combinatii_este_pe_tot_proiectul(proiect, capsys, monkey
     p.grinzi.append(b)
     p.combinatie_seismica, p.combinatie_gravitationala = "S", "G"
     p.salveaza(proiect)
-    monkeypatch.setattr(cli, "_sap", lambda: None)
+    sap = SimpleNamespace(GetPresentUnits=lambda: 6, SetPresentUnits=lambda u: 0)
+    monkeypatch.setattr(cli, "_sap", lambda: sap)
     monkeypatch.setattr(cli, "_model_lanturi", lambda *args: None)
 
-    def reciteste(sap, ml, g, setari):
+    def reciteste(sap, ml, g, setari, cititor=None):
         assert setari.combinatie_gravitationala == "G nou"
         for d in g.deschideri:
             d.intrari["eforturi"]["I"]["V_G"] = 110

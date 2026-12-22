@@ -160,8 +160,8 @@ def test_maximul_din_camp_poate_fi_departe_de_mijloc():
                      gs={0.0: -45, 1.0: -16, 2.475: 5, 4.95: 25})
     assert (d.camp.statie, d.camp.M_max) == (1, 230)
     assert [a[1] for a in sap.apeluri_frameforce] == [("ENVE",), ("GS",)]
-    with pytest.raises(EtabsError, match="singură combinație"):
-        citeste_grinda(sap, "B12", "Story3", SetariEtabs("ENVE; ULS", "GS"))
+    with pytest.raises(EtabsError, match="singură combinație pentru V_G"):
+        citeste_grinda(sap, "B12", "Story3", SetariEtabs("ENVE", "GS; ULS"))
     assert len(sap.apeluri_frameforce) == 2
 
 

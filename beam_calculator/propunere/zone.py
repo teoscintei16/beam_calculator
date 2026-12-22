@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from .. import armare as arm
 from ..calcul import moment_capabil
@@ -129,7 +130,7 @@ class Varianta:
     raport_comun: float | None = field(default=None, compare=False)
     surplus_comun: float | None = field(default=None, compare=False)
 
-    @property
+    @cached_property
     def raport(self) -> float:
         """MRd / MEd pe fața cea mai solicitată; pe un reazem comun cu o față redistribuită, ΣMRd / ΣMEd (≥ 1
         dacă redistribuirea se justifică, altfel raportul feței slabe, sub prag)."""

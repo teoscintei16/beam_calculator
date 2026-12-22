@@ -60,7 +60,7 @@ def test_date_grinda_si_calculul_aplica_redistribuirea():
 def test_propunerea_insuficienta_gaseste_delta_minim(M_cap):
     g = _grinda(1.06 * M_cap)
     p = propune(g)
-    assert p.status == "insuficient" and any("Redistribuire în câmp" in m for m in p.mesaje)
+    assert p.status == "insuficient" and any("redistribuirea din reazeme în câmp" in m for m in p.mesaje)
     r = Reguli.din_dict({"redistribuire_camp": True})
     p = propune(g, r)
     assert p.ok, p.mesaje
