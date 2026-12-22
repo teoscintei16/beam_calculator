@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { locCurent, mergiLa } from '@/comune/navigare';
 
-export type CerereEtaj = 'grinda-noua' | 'ignorate' | 'propune-tot' | 'reciteste-tot';
+export type CerereEtaj = 'grinda-noua' | 'ignorate' | 'propune-tot' | 'reciteste-tot' | 'exporta-etaj' | 'exporta-tot';
 let asteapta: CerereEtaj | null = null;
 let primeste: ((c: CerereEtaj) => void) | null = null;
 

@@ -25,20 +25,23 @@ export function useActiune<K extends NumeSimplu>(nume: K) {
   return useMutation<Da<K>, EroarePunte, Cere<K>>({ mutationKey: [nume], mutationFn: (date) => apeleaza(nume, date) });
 }
 
+/** Pornește o lucrare și îi așteaptă rezultatul; `null` dacă a fost oprită. Pentru comenzi, în afara ecranelor. */
+export async function ruleazaLucrarea<K extends NumeLucrare>(nume: K, date: Cere<K>, laPornire?: (id: string) => void): Promise<Da<K> | null> {
+  const pornita = (await apeleaza(nume, date)) as unknown as StareLucrare;
+  primesteLucrare(pornita);
+  laPornire?.(pornita.id);
+  const sfarsit = await asteaptaSfarsitul(pornita.id);
+  if (sfarsit.stare === 'eroare' && sfarsit.eroare)
+    throw new EroarePunte(sfarsit.eroare.cod, sfarsit.eroare.mesaj, sfarsit.eroare.detalii);
+  return sfarsit.stare === 'gata' ? (sfarsit.rezultat as Da<K>) : null;
+}
+
 /** Lucrare din fundal: `porneste` se rezolvă cu rezultatul, sau cu `null` dacă a fost oprită. */
 export function useLucrare<K extends NumeLucrare>(nume: K) {
   const [id, setId] = useState<string | null>(null);
   const toate = useLucrari();
   const stare = id ? toate.get(id) : undefined;
-  const porneste = useCallback(async (date: Cere<K>): Promise<Da<K> | null> => {
-    const pornita = (await apeleaza(nume, date)) as unknown as StareLucrare;
-    primesteLucrare(pornita);
-    setId(pornita.id);
-    const sfarsit = await asteaptaSfarsitul(pornita.id);
-    if (sfarsit.stare === 'eroare' && sfarsit.eroare)
-      throw new EroarePunte(sfarsit.eroare.cod, sfarsit.eroare.mesaj, sfarsit.eroare.detalii);
-    return sfarsit.stare === 'gata' ? (sfarsit.rezultat as Da<K>) : null;
-  }, [nume]);
+  const porneste = useCallback((date: Cere<K>) => ruleazaLucrarea(nume, date, setId), [nume]);
   const opreste = useCallback(() => {
     if (id) void apeleaza('lucrari.opreste', { id });
   }, [id]);

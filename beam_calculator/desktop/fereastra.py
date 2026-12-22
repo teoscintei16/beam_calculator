@@ -6,6 +6,7 @@ Pagina e un singur fișier de pe disc și vorbește direct cu Python, fără ser
 from __future__ import annotations
 
 import ctypes
+import json
 import sys
 import threading
 from pathlib import Path
@@ -18,6 +19,7 @@ from .tipar import TiparFereastra
 
 TITLU = "Grinzi"
 PAGINA = Path(__file__).resolve().parent / "pagina" / "index.html"
+PICTOGRAMA = Path(__file__).resolve().parent / "grinzi.ico"
 FUNDAL = "#0f1011"
 
 
@@ -82,6 +84,7 @@ class ApiFereastra(Punte):
     def _la_inchidere(self) -> bool:
         """Alt+F4 și bara de activități trec prin aceeași întrebare."""
         if self._permis or not (self._sesiune.modificat or self._sesiune.lucrari.active()):
+            _tine_minte_locul(self._fereastra)
             return True
         threading.Thread(target=self._inchide, daemon=True).start()
         return False
@@ -100,9 +103,37 @@ class DialoguriFereastra:
     def deschide(self, filtru: str, director: str = "") -> str | None:
         return self._cale(self._fereastra.create_file_dialog(self._tip.OPEN, directory=director, file_types=(filtru,)))
 
-    def salveaza(self, filtru: str, nume: str, director: str = "") -> str | None:
+    def salveaza(self, filtru: str | list[str], nume: str, director: str = "") -> str | None:
+        tipuri = (filtru,) if isinstance(filtru, str) else tuple(filtru)
         return self._cale(self._fereastra.create_file_dialog(self._tip.SAVE, directory=director, save_filename=nume,
-                                                             file_types=(filtru,)))
+                                                             file_types=tipuri))
+
+    def folder(self, director: str = "") -> str | None:
+        return self._cale(self._fereastra.create_file_dialog(self._tip.FOLDER, directory=director))
+
+
+def _fisier_loc() -> Path:
+    return director_date() / "fereastra.json"
+
+
+def _tine_minte_locul(fereastra) -> None:
+    """Locul ferestrei, pentru data viitoare; o eroare aici nu are voie să oprească închiderea."""
+    try:
+        from .chenar import citeste_locul
+        loc = citeste_locul(int(fereastra.native.Handle.ToInt64()))
+        _fisier_loc().write_text(json.dumps(loc), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _locul_tinut(sesiune: Sesiune) -> list[int] | None:
+    if not sesiune.setari["aspect.loc_fereastra"]:
+        return None
+    try:
+        loc = json.loads(_fisier_loc().read_text(encoding="utf-8"))
+        return loc if len(loc) == 5 and all(isinstance(x, int) for x in loc) and loc[2] > loc[0] and loc[3] > loc[1] else None
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def leaga_evenimentele(sesiune: Sesiune, fereastra) -> None:
@@ -130,6 +161,12 @@ def porneste(proiect: str | None = None, depanare: bool = False) -> int:
     if not PAGINA.is_file():
         _mesaj("Interfața nu este construită. În folderul „interfata”: npm install, apoi npm run build.")
         return 1
+    if sys.platform == "win32":
+        from .instalare import identifica_procesul, webview2_instalat
+        if not webview2_instalat():  # altfel pywebview ar deschide pagina în Internet Explorer, goală
+            _mesaj("Lipsește Microsoft Edge WebView2 Runtime. Instalează-l de pe site-ul Microsoft și pornește din nou.")
+            return 1
+        identifica_procesul()
     sesiune = Sesiune()
     api = ApiFereastra(sesiune)
     api._incarca(proiect)
@@ -144,11 +181,12 @@ def porneste(proiect: str | None = None, depanare: bool = False) -> int:
     leaga_evenimentele(sesiune, f)
     if sys.platform == "win32":
         from .chenar import pregateste
-        f.events.shown += lambda: pregateste(f)
+        f.events.shown += lambda: pregateste(f, _locul_tinut(sesiune))
     memorie = director_date() / "webview"
     memorie.mkdir(parents=True, exist_ok=True)
     try:
-        webview.start(gui="edgechromium", private_mode=False, storage_path=str(memorie), debug=depanare)
+        webview.start(gui="edgechromium", private_mode=False, storage_path=str(memorie), debug=depanare,
+                      icon=str(PICTOGRAMA))
     except Exception as e:  # noqa: BLE001 – lipsa WebView2 trebuie spusă, nu ascunsă
         _mesaj(f"Fereastra nu a putut porni: {e}\n\nInstalează Microsoft Edge WebView2 Runtime.")
         return 1

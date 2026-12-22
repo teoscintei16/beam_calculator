@@ -1,6 +1,7 @@
 # Interfața nouă – ghid de utilizare
 
-Pornire: `python -m beam_calculator.desktop [proiect.grinzi]`. Interfața veche se mai poate deschide cu
+Pornire: din meniul Start, cu dublu clic pe un fișier `.grinzi` (deschis direct la etaj) sau, din cod,
+`python -m beam_calculator.desktop [proiect.grinzi]`. Instalarea: [instalator.md](instalator.md). Interfața veche se mai poate deschide cu
 `--clasic` (descrisă în [interfata.md](interfata.md)). Cum e construit programul: [arhitectura.md](arhitectura.md).
 
 ## Fereastra
@@ -32,6 +33,8 @@ aplicare vezi ce se schimbă.
   care nu apare pe plan (introdusă manual), deschide-o și alege din **Caută** *Șterge din proiect grinda deschisă*.
 - **Recitește** ia din nou din ETABS geometria și eforturile grinzilor importate ale etajului (din **Caută**: ale
   întregului proiect). Armarea rămâne; la sfârșit vezi ce rapoarte și stări s-au schimbat.
+- **Importă etajul** poate lua și **Toate etajele** modelului, dintr-o singură citire. Grinzile care există deja se sar.
+- Pe ecranul Grinda, din **Caută**: *Recitește din ETABS grinda deschisă*; notificarea spune cum s-a schimbat raportul.
 - **Grindă nouă** (Ctrl+M) adaugă oricând o grindă introdusă manual și o deschide.
 - **Mai multe → Bare ignorate** stabilește barele proiectului care nu se calculează (șabloane ca `dummy*` și
   secțiuni din model). Lista devine și cea a proiectelor noi.
@@ -39,6 +42,41 @@ aplicare vezi ce se schimbă.
 
 Din **Caută** mai ai: *Calculează toate grinzile*, *Propune și calculează tot proiectul* (vezi ce se schimbă
 înainte de aplicare) și *Materialele grinzii deschise devin implicite* (pentru grinzile noi, importate sau introduse manual).
+
+### Grinda: armarea și eforturile
+
+Comutarea **Armare / Eforturi** din antet schimbă ce arată schița și rămâne aleasă la trecerea între grinzi, cât e
+programul deschis. **Eforturi** pune sub elevație, la aceeași abscisă, diagramele întregii grinzi sau ale deschiderii alese:
+
+- **M**, pe fibra întinsă (negativele sus): suprafața e M_Ed, linia groasă e M_Rd pe lungimea barelor desenate.
+  Lungimile sunt schematice (L₀/3 sus); dincolo de barele de sus M_Rd nu e calculat, deci nu se desenează.
+- **V**: suprafața e V_etr pe zonele verificate, linia groasă e V_Rd,s, liniile subțiri sunt V_G și V_Ed = V_G + partea din
+  capacitate. Unde lucrează barele înclinate, V_etr = V_Ed / 2.
+- Partea hașurată e peste capacitate; în culoarea redistribuirii, dacă depășirea e acoperită prin redistribuire. Cu
+  redistribuirea reazem → câmp, linia punctată e momentul dinainte.
+- Cursorul arată valorile din punctul respectiv; clic pe un raport sau pe o bară deschide editorul armăturii.
+- O hașură lângă un reazem cu raport verificat înseamnă că ETABS dă acolo un moment mai mare decât la ultima stație,
+  de unde ia calculul valoarea (ultima stație poate cădea în interiorul peretelui).
+- Valorile de la reazeme și din câmp sunt cele din calcul. Forma dintre ele vine din stațiile ETABS; la grinzile manuale
+  sau importate mai demult e o parabolă prin cele trei valori și nota de sub schiță o spune.
+
+Previzualizarea unei variante propuse merge și aici. Modulul **Diagramele de eforturi** oprit ascunde comutarea.
+
+### Redistribuiri între grinzi
+
+Panoul **Redistribuiri** al grinzii:
+
+- **Analizează** (în plan sau pe verticală) arată, înainte de aplicare, cine cedează, cine preia și cât, în cuvinte și
+  pe desen: etajele vecine unul sub altul, respectiv grinzile paralele la poziția lor din plan. În panou sunt numai
+  cifrele: „−3.7” cedează, „+1.1” preia, în kNm. **Detalii** are textul complet.
+- **Mărește desenul** îl deschide cu zoom, cu numele grinzilor și „cedează” / „preia” în cuvinte (pe verticală și cu
+  factorul momentelor din seism); clic pe altă grindă din desen o deschide pe ea.
+- **Aplică și rearmează** schimbă și recalculează toate grinzile atinse; un singur Ctrl+Z anulează tot.
+- **Transferă** mută moment spre grinzile alese de tine și le recalculează, dar nu schimbă armătura: propune-o din nou.
+- **Caută automat** spune la ce pas a ajuns și se poate opri; proiectul rămâne atunci neschimbat.
+- Ce e deja aplicat se vede pe desen („aplicat”) și la grinda care cedează, și la cele care preiau.
+
+Când mai multe grinzi cedează deodată (cascada), calculul păstrează numai totalul; împărțirea pe săgeți e orientativă.
 
 ### Raport
 
@@ -55,6 +93,15 @@ Toate avertizările, pe grinzi. O cauză repetată pe mai multe secțiuni apare 
 săgeata din stânga le arată pe toate. Filtrezi după gravitate (blocante, atenționări, informative) și etaj. Clic pe
 o avertizare deschide grinda la deschiderea ei. Cât există blocante sau atenționări, informativele stau restrânse
 dedesubt, sub **Informative (n)**.
+
+### Exportul schițelor
+
+- **Exportă** de pe ecranul Grinda scrie vederea de pe ecran (toată grinda sau deschiderea) ca PDF, PNG sau SVG.
+- **Mai multe** de pe ecranul Etaj (și Ctrl+K) exportă schițele etajului sau ale proiectului: la PDF un singur
+  fișier, cu o pagină pe grindă; la PNG și SVG câte un fișier pe grindă într-un folder ales, fără să suprascrie
+  nimic (un nume ocupat primește „(2)”). Exportul are progres și **Oprește**; fișierele deja scrise rămân.
+- PDF-ul e A4, sau A3 când textul nu s-ar mai citi; peisaj, portret numai la desene înalte. PNG-ul are 3200 px
+  lățime. Fundalul e alb. PDF și PNG se pot scrie numai din fereastra programului.
 
 ### Import și export de grinzi
 
@@ -84,7 +131,7 @@ Secțiunile sunt în stânga, iar căutarea lucrează peste toate. Modificările
 | Secțiunea | Ce conține |
 |---|---|
 | Module | profilul și comutatoarele funcționalităților |
-| Aspect | tema (închisă, deschisă, ca Windows), animațiile, densitatea |
+| Aspect | tema (închisă, deschisă, ca Windows), animațiile, densitatea, locul ferestrei ținut minte |
 | Desene | culorile și ce apare pe schiță |
 | ETABS | geometria păstrată, combinațiile, ductilitatea, barele ignorate, peretele traversat maxim |
 | Calcul | calculul automat, procesele folosite la propunere |
@@ -120,6 +167,7 @@ unul câte unul.
 | Redistribuire reazem → câmp, între reazeme, în plan, pe verticală | cele patru redistribuiri |
 | Lista de avertizări | ecranul Avertizări |
 | Previzualizare înainte de suprascriere | arată ce se schimbă înainte de aplicare |
+| Diagramele de eforturi | momentele și forța tăietoare lângă capacitate, pe ecranul Grinda |
 | Raportul de calcul | ecranul Raport |
 | Import din alt proiect | ecranul de import și export de grinzi |
 | Chestionarul de preferințe | învață preferințele de armare |
@@ -148,8 +196,24 @@ rămân în proiect și în calcule. **Verificările din normativ nu se pot opri
 | `+` / `-` / `0` | mărește, micșorează, încadrează planul | planul etajului |
 | Ctrl+Enter | propune armarea grinzii | ecranul Grinda |
 | F9 | calculează grinda | ecranul Grinda |
-| Ctrl+E | exportă schița (SVG) | ecranul Grinda |
+| Ctrl+E | exportă schița în ultimul format ales (la început PDF) | ecranul Grinda |
 | Alt+↑ / Alt+↓ | grinda precedentă / următoare | ecranul Grinda |
 
 F5 și Ctrl+R nu fac nimic: în fereastra programului ar reîncărca pagina (față de interfața veche, calculul e pe F9
 și propunerea pe Ctrl+Enter).
+
+## Dacă vii din interfața veche
+
+| Înainte | Acum |
+|---|---|
+| Schița etajului, „Creează pachetele de calcul” | ecranul **Etaj**, **Importă etajul** (sau **Toate etajele**) |
+| câte un tab pentru fiecare grindă, Ctrl+W | un singur ecran **Grinda**; Alt+↑ / Alt+↓ trec la vecine, Ctrl+K la oricare |
+| schița clasică și schița interactivă, separat | o singură schiță, editabilă direct |
+| Propune armarea…, cu dialog de soluții | variantele se compară pe schiță, înainte de aplicare |
+| vederile „Pe verticală” / „În plan”, cu săgeți între grinzi | panoul **Redistribuiri**: desenul grinzilor legate și **Transferă** |
+| tabul „Diagrama Dn” | vederea **Eforturi**: diagramele M și V lângă capacitate, pentru orice grindă |
+| tabul Rezultate, sumarul HTML | verificările din panoul din dreapta; clic pe un raport de pe schiță |
+| fără anulare | Ctrl+Z / Ctrl+Y pentru orice modificare a proiectului |
+| clic dreapta pentru export | **Exportă** din antet, **Mai multe** pe Etaj, Ctrl+K |
+
+Fișierele `.grinzi` sunt aceleași: un proiect se poate deschide în oricare dintre interfețe.

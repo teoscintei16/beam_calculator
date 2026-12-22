@@ -9,28 +9,36 @@ export interface CerereImport {
   seismica: string;
   gravitationala: string;
   ductilitate: string;
+  /** Toate grinzile modelului, nu numai cele alese. */
+  toate: boolean;
 }
 
-/** Combinațiile și clasa de ductilitate, confirmate înainte de citire. Arată ce lipsește din înfășurătoare. */
-export function DialogImport({ numar, etabs, ductilitate, inchide, porneste }: {
-  numar: number; etabs: StareEtabs; ductilitate: string; inchide: () => void; porneste: (c: CerereImport) => void;
+/** Combinațiile și clasa de ductilitate, confirmate înainte de citire. Arată ce lipsește din înfășurătoare.
+ *  `etaj`: importul e pentru tot etajul, deci se poate extinde la toate etajele. */
+export function DialogImport({ numar, etaj, etabs, ductilitate, inchide, porneste }: {
+  numar: number; etaj?: string; etabs: StareEtabs; ductilitate: string; inchide: () => void; porneste: (c: CerereImport) => void;
 }) {
   const [seismica, setSeismica] = useState(etabs.combinatie_seismica);
   const [gravitationala, setGravitationala] = useState(etabs.combinatie_gravitationala);
   const [dc, setDc] = useState(ductilitate === 'DCM' ? 'DCM' : 'DCH');
+  const [toate, setToate] = useState(false);
   const aleasa = seismica.split(';')[0].trim();
   const verificare = useOperatie('etabs.verifica_combinatii', { seismica: aleasa }, { activ: !!aleasa });
   const lipsa = verificare.data?.lipsa ?? [];
   const cuLipsa = seismica.includes(';');
   const optiuni = (valoare: string) => (etabs.combinatii.includes(valoare) || !valoare ? etabs.combinatii : [valoare, ...etabs.combinatii]);
   return (
-    <Dialog titlu={`Importă ${cate(numar, 'grindă', 'grinzi')}`} subtitlu="Geometria și eforturile se citesc din ETABS. Modelul nu se modifică." marime="medium" inchide={inchide}
+    <Dialog titlu={toate ? 'Importă toate etajele' : `Importă ${cate(numar, 'grindă', 'grinzi')}`} subtitlu="Geometria și eforturile se citesc din ETABS. Modelul nu se modifică." marime="medium" inchide={inchide}
       subsol={
         <>
           <Buton fel="discret" onClick={inchide}>Renunță</Buton>
-          <Buton fel="principal" data-focus disabled={!seismica || !gravitationala} onClick={() => porneste({ seismica, gravitationala, ductilitate: dc })}>Importă</Buton>
+          <Buton fel="principal" data-focus disabled={!seismica || !gravitationala} onClick={() => porneste({ seismica, gravitationala, ductilitate: dc, toate })}>Importă</Buton>
         </>
       }>
+      {etaj !== undefined && etabs.etaje.length > 1 && (
+        <Segmente eticheta="Ce se importă" valoare={toate ? 'toate' : 'etaj'} schimba={(v) => setToate(v === 'toate')}
+          variante={[['etaj', `Etajul ${etaj}`], ['toate', `Toate etajele (${etabs.etaje.length})`]] as const} />
+      )}
       <div className="ui-form-grid">
         <label className="ui-field"><span>Momente, din seism</span>
           <select value={aleasa} onChange={(e) => setSeismica(e.target.value)}>

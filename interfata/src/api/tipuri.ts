@@ -99,8 +99,8 @@ export interface CandidatiRedistribuire {
 export interface CercDesen {
   tip: 'cerc';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -111,7 +111,7 @@ export interface CercDesen {
 
 /** Ce reprezintă elementul: ținta clicului și a săgeților trase. */
 export interface CheieDesen {
-  rol: 'armare' | 'etrieri' | 'inclinate' | 'raport' | 'delta' | 'reazem' | 'factor';
+  rol: 'armare' | 'etrieri' | 'inclinate' | 'raport' | 'delta' | 'reazem' | 'factor' | 'grinda';
   deschidere: number;
   sectiune: 'st' | 'jos' | 'dr' | null;
 }
@@ -132,8 +132,8 @@ export interface ConfigurareMcp {
 export interface CotaDesen {
   tip: 'cota';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -148,6 +148,21 @@ export interface CriteriuDisponibil {
   cheie: string;
   eticheta: string;
   ajutor: string;
+}
+
+/** O linie frântă sau, cu `plin`, suprafața ei închisă. Cât timp are același id și tot atâtea puncte, interfața o */
+export interface CurbaDesen {
+  tip: 'curba';
+  id: string;
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
+  stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
+  cheie: CheieDesen | null;
+  ordine: number;
+  puncte: [number, number][];
+  grosime: number;
+  plin: boolean;
+  punctat: boolean;
 }
 
 /** Redistribuirea reazem → câmp pe o față. */
@@ -181,14 +196,30 @@ export interface DeschidereGrinda {
   erori: string[];
 }
 
-/** Un desen complet: limitele, elementele în ordinea suprapunerii și zonele active. */
+/** Un desen complet: limitele, elementele în ordinea suprapunerii, zonele active și diagramele de citit cu */
 export interface Desen {
-  vedere: 'ansamblu' | 'deschidere' | 'sectiuni';
+  vedere: 'ansamblu' | 'deschidere' | 'sectiuni' | 'eforturi' | 'verticala' | 'plan';
   titlu: string;
   scara_text: number;
   limite: LimiteDesen;
-  elemente: (LinieDesen | TraseuDesen | PoligonDesen | CercDesen | TextDesen | CotaDesen | SageataDesen)[];
+  elemente: (LinieDesen | TraseuDesen | PoligonDesen | CercDesen | TextDesen | CotaDesen | SageataDesen | CurbaDesen)[];
   zone: ZonaDesen[];
+  diagrame: DiagramaDesen[];
+  nota: string;
+}
+
+/** Desenul unei redistribuiri între grinzi; `cheie.deschidere` din desen = indexul în `grinzi`. */
+export interface DesenLegaturi {
+  desen: Desen;
+  aleasa: number;
+  grinzi: GrindaLegata[];
+  mutat: number;
+}
+
+export interface DeseneExportate {
+  cale: string;
+  grinzi: number;
+  nedesenate: string[];
 }
 
 /** Tot ce arată ecranul unei grinzi. */
@@ -201,6 +232,17 @@ export interface DetaliiGrinda {
   familie: string;
   deschideri: DeschidereGrinda[];
   avertizari: AvertizareGrinda[];
+}
+
+/** Locul unei diagrame (de la o față de reazem la cealaltă) și mărimile ei. */
+export interface DiagramaDesen {
+  deschidere: number;
+  unitate: string;
+  x1: number;
+  x2: number;
+  y1: number;
+  y2: number;
+  serii: SerieDesen[];
 }
 
 export interface EforturiCapat {
@@ -263,6 +305,17 @@ export interface GrindaDinFisier {
   sectiune: string;
   existenta: string | null;
   diferente: string[];
+}
+
+/** O grindă din desenul redistribuirii. */
+export interface GrindaLegata {
+  id: string;
+  titlu: string;
+  etaj: string;
+  cedat: number;
+  preluat: number;
+  factor_minim: number;
+  factor_maxim: number;
 }
 
 export interface GrindaPropunereTot {
@@ -348,8 +401,8 @@ export interface LimiteDesen {
 export interface LinieDesen {
   tip: 'linie';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -413,8 +466,8 @@ export interface PlanEtaj {
 export interface PoligonDesen {
   tip: 'poligon';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -575,8 +628,8 @@ export interface RezumatGrinda {
 export interface SageataDesen {
   tip: 'sageata';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -609,6 +662,13 @@ export interface SectiuneGrinzi {
   nume: string;
   bare: number;
   ignorata: boolean;
+}
+
+/** O mărime citită cu cursorul: `puncte` = (abscisa din desen, valoarea reală), liniar între ele. */
+export interface SerieDesen {
+  grup: string;
+  nume: string;
+  puncte: [number, number][];
 }
 
 /** Etrieri cu două ramuri: diametrul, pasul la reazem și, dacă diferă, pasul din câmp (mm). */
@@ -675,8 +735,8 @@ export interface StareRedistribuiri {
 export interface TextDesen {
   tip: 'text';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -706,8 +766,8 @@ export interface TotaluriAvertizari {
 export interface TraseuDesen {
   tip: 'traseu';
   id: string;
-  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire';
-  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata';
+  strat: 'beton' | 'reazem' | 'armare' | 'etrieri' | 'inclinate' | 'cote' | 'rapoarte' | 'redistribuire' | 'eforturi' | 'capacitate';
+  rol: 'beton' | 'stalp' | 'perete' | 'grinda' | 'bara' | 'etrier' | 'inclinata' | 'cota' | 'titlu' | 'nota' | 'eticheta' | 'raport' | 'separator' | 'sageata' | 'diagrama';
   stare: 'ok' | 'nu' | 'redistribuire' | 'neutru';
   cheie: CheieDesen | null;
   ordine: number;
@@ -821,8 +881,8 @@ export interface Operatii {
   'etabs.conecteaza': { cere: { pid?: number | null }; da: StareEtabs; lucrare: true };
   /** Renunță la conexiune; ETABS și modelul lui rămân cum sunt. */
   'etabs.deconecteaza': { cere: Record<string, never>; da: null; lucrare: false };
-  /** Citește grinzile alese și le adaugă în proiect. Cele existente se sar. */
-  'etabs.importa': { cere: { lanturi: LantAles[]; ductilitate?: string | null; inlocuieste?: boolean }; da: RezultatImport; lucrare: true };
+  /** Citește grinzile alese (fără listă: toate, de pe toate etajele) și le adaugă în proiect. Cele existente se sar. */
+  'etabs.importa': { cere: { lanturi?: LantAles[] | null; ductilitate?: string | null; inlocuieste?: boolean }; da: RezultatImport; lucrare: true };
   /** ETABS-urile pornite. Nu se conectează la ele. */
   'etabs.instante': { cere: Record<string, never>; da: InstantaEtabs[]; lucrare: false };
   /** Recitește geometria și eforturile grinzilor; armarea rămâne. Redistribuirile celor schimbate se anulează. */
@@ -847,12 +907,14 @@ export interface Operatii {
   'grinda.adauga_manuala': { cere: { titlu: string; etaj?: string; numar?: number; lungime?: number }; da: RezumatGrinda; lucrare: false };
   /** Calculează grinzile alese sau, fără listă, toate. */
   'grinda.calculeaza': { cere: { ids?: string[] | null }; da: RezumatGrinda[]; lucrare: false };
-  /** Desenul armării: toată grinda, o deschidere (cu secțiunile ei) sau numai secțiunile. `loc`: câți pixeli are */
-  'grinda.desen': { cere: { id: string; vedere: 'ansamblu' | 'deschidere' | 'sectiuni'; deschidere?: number | null; cu_sectiuni?: boolean; loc?: LocEcran | null }; da: Desen; lucrare: false };
+  /** Desenul armării: toată grinda, o deschidere (cu secțiunile ei) sau numai secțiunile; `eforturi`: diagramele M */
+  'grinda.desen': { cere: { id: string; vedere: 'ansamblu' | 'deschidere' | 'sectiuni' | 'eforturi'; deschidere?: number | null; cu_sectiuni?: boolean; loc?: LocEcran | null }; da: Desen; lucrare: false };
   /** Tot ce arată ecranul unei grinzi: materiale, deschideri, armare, rezultate și avertizări. */
   'grinda.detalii': { cere: { id: string }; da: DetaliiGrinda; lucrare: false };
-  /** Scrie desenul ca SVG pentru tipar; întoarce numele fișierului, sau `null` dacă utilizatorul a renunțat. */
-  'grinda.exporta_desen': { cere: { id: string; vedere: 'ansamblu' | 'deschidere'; deschidere?: number | null; cale?: string | null }; da: string | null; lucrare: false };
+  /** Scrie schița unei grinzi; fără `format`, îl dă extensia aleasă. Întoarce numele fișierului, sau `null` dacă */
+  'grinda.exporta_desen': { cere: { id: string; vedere: 'ansamblu' | 'deschidere' | 'eforturi'; deschidere?: number | null; format?: 'svg' | 'png' | 'pdf' | null; cale?: string | null }; da: string | null; lucrare: false };
+  /** Schițele unui etaj (`etaj`), ale grinzilor `ids` sau ale tot proiectului. La PDF, implicit un singur fișier */
+  'grinda.exporta_desene': { cere: { format?: 'svg' | 'png' | 'pdf'; vedere?: 'ansamblu' | 'eforturi'; etaj?: string | null; ids?: string[] | null; un_singur_fisier?: boolean; cale?: string | null }; da: DeseneExportate | null; lucrare: true };
   /** Schimbă barele unei secțiuni; întoarce secțiunile scrise (și fața vecină, când reazemul e comun). */
   'grinda.seteaza_armare': { cere: { id: string; deschidere: number; sectiune: 'st' | 'jos' | 'dr'; randuri: GrupaBare[][] }; da: FataGrinda[]; lucrare: false };
   /** Schimbă eforturile unui capăt sau din câmp (M_max, M_min, V_G); valoarea devine „introdusă”. */
@@ -887,8 +949,8 @@ export interface Operatii {
   'propunere.aplica': { cere: { id: string; varianta?: number }; da: RezumatGrinda; lucrare: false };
   /** Scrie în proiect ultimul rezultat „pe tot”, dacă proiectul nu s-a schimbat între timp. */
   'propunere.aplica_tot': { cere: Record<string, never>; da: RezumatGrinda[]; lucrare: false };
-  /** Desenul grinzii cu o variantă propusă, înainte de aplicare. */
-  'propunere.desen': { cere: { id: string; varianta: number; vedere: 'ansamblu' | 'deschidere' | 'sectiuni'; deschidere?: number | null; cu_sectiuni?: boolean; loc?: LocEcran | null }; da: Desen; lucrare: false };
+  /** Desenul grinzii (sau eforturile ei) cu o variantă propusă, înainte de aplicare. */
+  'propunere.desen': { cere: { id: string; varianta: number; vedere: 'ansamblu' | 'deschidere' | 'sectiuni' | 'eforturi'; deschidere?: number | null; cu_sectiuni?: boolean; loc?: LocEcran | null }; da: Desen; lucrare: false };
   /** Caută armătura grinzii; întoarce variantele, fără să schimbe proiectul. */
   'propunere.grinda': { cere: { id: string; cu_redistribuire_camp?: boolean }; da: RezultatPropunere; lucrare: true };
   /** Armează grinzile alese (fără listă: toate) pe o copie și arată ce s-ar schimba; proiectul rămâne neatins. */
@@ -917,6 +979,8 @@ export interface Operatii {
   'redistribuiri.camp': { cere: { id: string; deschidere: number; fata: 'st' | 'dr'; delta: number }; da: number[]; lucrare: false };
   /** Grinzile vecine care pot prelua moment de la un reazem, cu rezerva lor. */
   'redistribuiri.candidati': { cere: { id: string; deschidere: number; fata: 'st' | 'dr' }; da: CandidatiRedistribuire; lucrare: false };
+  /** Desenul redistribuirii între grinzi: cea propusă (`analiza`) sau cea aplicată deja (`proiect`). `compact`: */
+  'redistribuiri.desen': { cere: { id: string; directie: 'plan' | 'verticala'; sursa: 'analiza' | 'proiect'; loc?: LocEcran | null; compact?: boolean }; da: DesenLegaturi; lucrare: false };
   /** Alege reazemul care preia deficitul altui reazem al grinzii; null = șterge săgeata. */
   'redistribuiri.reazeme': { cere: { id: string; cedeaza: FataGrinda; preia: FataGrinda | null }; da: StareRedistribuiri; lucrare: false };
   /** Redistribuirile active ale grinzii. */

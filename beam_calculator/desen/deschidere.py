@@ -93,7 +93,7 @@ def deschidere(grinda: GrindaProiect, i: int, transferuri=(), *, cu_sectiuni: bo
     A.bare_reazem(P, g, i, "dr", f_dr, continua_rand1="dr" in continue_)
     A.bare_inclinate(P, g, i, f_st, f_dr)
 
-    sus, jos = Asezare(k), Asezare(k, +1)
+    sus, jos = (Asezare(k, sens, P.reazeme()) for sens in (-1, +1))
     _etichete_sus(P, sus, g, i, f_st, f_dr, continue_, d.rezultat)
     _etichete_jos(P, jos, g, i, cx, d.intrari, d.rezultat)
     redistribuiri.deseneaza(P, sus, grinda, [i], transferuri)

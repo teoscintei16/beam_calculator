@@ -7,7 +7,6 @@ calcul ca linia de comandă (dacă setarea „Calcul automat” e pornită; altf
 from __future__ import annotations
 
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Literal, TypedDict
 
 from ... import armare as arm
@@ -31,7 +30,7 @@ from .grinda_date import (
 )
 
 GRUPE_MAXIM = 3
-FILTRU_SVG = "Desen SVG (*.svg)"
+VedereGrinda = Literal["ansamblu", "deschidere", "sectiuni", "eforturi"]
 
 
 # ---------------------------------------------------------------- ajutoare folosite și de celelalte operații
@@ -63,10 +62,17 @@ def transferuri(p: Proiect, g: GrindaProiect) -> list[red.Transfer]:
     return red.analizeaza(g, [red.momente_rezultat(d.rezultat) for d in g.deschideri], prag, activ)
 
 
+def cere_diagramele(s: Sesiune, vedere: str) -> None:
+    """Vederea „eforturi” ține de modulul ei, nu de operație."""
+    if vedere == "eforturi" and not s.setari.modul_activ("diagrame"):
+        raise EroareAplicatie("Diagramele de eforturi sunt oprite. Pornește-le din Setări, la module.", "modul_oprit",
+                              modul="diagrame")
+
+
 def deseneaza(p: Proiect, g: GrindaProiect, vedere: str, i: int | None, cu_sectiuni: bool,
               loc: LocEcran | None = None) -> Desen:
-    """Desenul cerut, cu textele potrivite pentru locul de pe ecran; o geometrie imposibilă devine un mesaj."""
-    if vedere != "ansamblu":
+    """Desenul cerut (eforturile: ale deschiderii i sau, cu None, ale întregii grinzi), cu textele potrivite pentru locul de pe ecran; o geometrie imposibilă devine un mesaj."""
+    if i is not None or vedere in ("deschidere", "sectiuni"):
         alege_deschiderea(g, i or 0)
     try:
         t = transferuri(p, g)
@@ -76,6 +82,8 @@ def deseneaza(p: Proiect, g: GrindaProiect, vedere: str, i: int | None, cu_secti
         def fa(scara: float | None) -> Desen:
             if vedere == "ansamblu":
                 return desen.ansamblu(g, t, titlu=False, scara=scara)
+            if vedere == "eforturi":
+                return desen.eforturi(g, i, titlu=False, scara=scara)
             return desen.deschidere(g, i or 0, t, cu_sectiuni=cu_sectiuni, titlu=False, scara=scara)
 
         return desen.pentru_ecran(fa, loc["latime"], loc["inaltime"]) if loc else fa(None)
@@ -104,36 +112,14 @@ def detalii(s: Sesiune, id: str) -> DetaliiGrinda:  # noqa: A002 – numele din 
 
 
 @operatie("grinda.desen")
-def desenul(s: Sesiune, id: str, vedere: Literal["ansamblu", "deschidere", "sectiuni"],  # noqa: A002
-            deschidere: int | None = None, cu_sectiuni: bool = True, loc: LocEcran | None = None) -> Desen:
-    """Desenul armării: toată grinda, o deschidere (cu secțiunile ei) sau numai secțiunile. `loc`: câți pixeli are
-    pe ecran, ca textele să se citească la încadrare."""
+def desenul(s: Sesiune, id: str, vedere: VedereGrinda, deschidere: int | None = None,  # noqa: A002
+            cu_sectiuni: bool = True, loc: LocEcran | None = None) -> Desen:
+    """Desenul armării: toată grinda, o deschidere (cu secțiunile ei) sau numai secțiunile; `eforturi`: diagramele M
+    și V ale deschiderii sau, fără ea, ale întregii grinzi. `loc`: câți pixeli are pe ecran, ca textele să se citească
+    la încadrare."""
+    cere_diagramele(s, vedere)
     with s.lacat:
         return deseneaza(s.proiect, s.grinda(id), vedere, deschidere, cu_sectiuni, loc)
-
-
-@operatie("grinda.exporta_desen")
-def exporta_desen(s: Sesiune, id: str, vedere: Literal["ansamblu", "deschidere"],  # noqa: A002
-                  deschidere: int | None = None, cale: str | None = None) -> str | None:
-    """Scrie desenul ca SVG pentru tipar; întoarce numele fișierului, sau `null` dacă utilizatorul a renunțat."""
-    with s.lacat:
-        g = s.grinda(id)
-        t = transferuri(s.proiect, g)
-        if vedere == "ansamblu":
-            text = desen.ca_svg(desen.ansamblu(g, t))
-        else:
-            alege_deschiderea(g, deschidere or 0)
-            text = desen.ca_svg(desen.deschidere(g, deschidere or 0, t))
-        nume_fisier = "".join(c if c.isalnum() or c in " -_+" else "_" for c in nume(g)) + ".svg"
-        director = str(s.cale.parent) if s.cale else ""
-    cale = cale or s.dialoguri.salveaza(FILTRU_SVG, nume_fisier, director)
-    if not cale:
-        return None
-    try:
-        Path(cale).write_text(text, encoding="utf-8")
-    except OSError as e:
-        raise EroareAplicatie(f"Desenul nu a putut fi scris: {e}", "salvare", cale=cale) from e
-    return Path(cale).name
 
 
 # ---------------------------------------------------------------- modificări

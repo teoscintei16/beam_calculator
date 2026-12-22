@@ -1,9 +1,10 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { LantPlan, PlanEtaj, RezumatGrinda } from '@/api/tipuri';
 import { EroarePunte, type Da } from '@/api/punte';
 import type { Context } from '@/comune/modul';
 import { locCurent, mergiLa } from '@/comune/navigare';
+import { useNotificari } from '@/comune/notificari';
 import { arata, punteSimulata } from '@/teste/punteSimulata';
 import { cereEtaj } from './cereri';
 import { EcranEtaj } from './EcranEtaj';
@@ -87,6 +88,33 @@ test('importul arată combinațiile lipsă și le poate lua în calcul', async (
   fireEvent.click(screen.getByRole('button', { name: 'Importă' }));
   await waitFor(() => expect(punte.apeluri.find((a) => a.nume === 'etabs.combinatii')?.date).toEqual({ seismica: 'ENVE; SX100', gravitationala: 'GS' }));
   await waitFor(() => expect(punte.apeluri.find((a) => a.nume === 'etabs.importa')?.date).toEqual({ lanturi: [{ id: '2', etaj: 'E1' }], ductilitate: 'DCM', inlocuieste: false }));
+});
+
+test('importul etajului se poate extinde la toate etajele', async () => {
+  const punte = monteaza({ 'etabs.combinatii': { lipsa: [], avertizari: [] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Importă restul' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Toate etajele (2)' }));
+  expect(screen.getByRole('dialog', { name: 'Importă toate etajele' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Importă' }));
+  await waitFor(() => expect(punte.apeluri.find((a) => a.nume === 'etabs.importa')?.date).toMatchObject({ lanturi: null }));
+});
+
+test('grinda deschisă se recitește fără să plece de pe ecranul ei', async () => {
+  let citita = false;
+  const punte = monteaza({
+    'proiect.stare': () => ({ grinzi: [{ ...grinda, raport: citita ? 1.2 : 0.934 }], etaje: ['E1'], schimbate: [], istoric: {} }) as unknown as Da<'proiect.stare'>,
+    'etabs.reciteste': () => {
+      citita = true;
+      return { id: 'L10', nume: 'etabs.reciteste', stare: 'gata', k: 1, n: 1, text: '', eroare: null, rezultat: { adaugate: 0, sarite: 0, inlocuite: 1, erori: [], ids: ['g1'] } } as never;
+    },
+  });
+  const comanda = modul.comenzi?.({ proiect: { etaje: [], grinzi: [{ id: 'g1', titlu: 'B1', sursa: 'etabs' }] }, aplicatie: { module: {}, etabs: { conectat: true } } } as unknown as Context).find((c) => c.id === 'reciteste-grinda');
+  act(() => mergiLa('grinda', { id: 'g1' }));
+  const { result: notificari } = renderHook(() => useNotificari());
+  act(() => comanda?.f());
+  await waitFor(() => expect(notificari.current.map((n) => n.text)).toContain('B1: recitită din ETABS, raport 0.93 → 1.20'));
+  expect(locCurent().ecran).toBe('grinda');
+  expect(punte.apeluri).toContainEqual({ nume: 'etabs.reciteste', date: { ids: ['g1'] } });
 });
 
 test('legarea barelor cere două bare și trimite numele lor', async () => {
@@ -191,6 +219,17 @@ test('paleta oferă comenzile proiectului numai când au rost', () => {
     modul.comenzi?.({ proiect: { etaje: [], grinzi }, aplicatie: { module: { propunere_tot: true }, etabs: { conectat } } } as unknown as Context) ?? [];
   expect(comenzi(false, []).map((c) => c.id)).toEqual(['grinda-noua', 'bare-ignorate']);
   const toate = comenzi(true, [{ id: 'g', sursa: 'etabs' }]);
-  expect(toate.map((c) => c.id)).toEqual(['grinda-noua', 'bare-ignorate', 'calculeaza-tot', 'sterge-grinda', 'propune-tot', 'reciteste']);
+  expect(toate.map((c) => c.id)).toEqual(['grinda-noua', 'bare-ignorate', 'schite-etaj', 'schite-tot', 'calculeaza-tot', 'sterge-grinda', 'propune-tot', 'reciteste', 'reciteste-grinda']);
   expect(toate.flatMap((c) => c.tasta ?? [])).toEqual(['Ctrl+M', 'Shift+F5']);
+});
+
+test('schițele etajului se exportă din meniu și din paletă', async () => {
+  const lucrare = () => ({ id: 'x', nume: 'grinda.exporta_desene', stare: 'gata', k: 1, n: 1, text: '', eroare: null, rezultat: { cale: 'C:/d/s.pdf', grinzi: 1, nedesenate: [] } });
+  mergiLa('start');
+  cereEtaj('exporta-etaj');
+  const punte = monteaza({ 'grinda.exporta_desene': lucrare as never });
+  const trimise = () => punte.apeluri.filter((a) => a.nume === 'grinda.exporta_desene').map((a) => a.date);
+  await waitFor(() => expect(trimise()).toEqual([{ format: 'pdf', etaj: 'E1' }]));
+  fireEvent.click(screen.getByRole('button', { name: 'Schițele etajului, PNG (imagine)…', hidden: true }));
+  await waitFor(() => expect(trimise()[1]).toEqual({ format: 'png', etaj: 'E1' }));
 });

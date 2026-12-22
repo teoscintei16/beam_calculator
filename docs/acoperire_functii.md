@@ -2,15 +2,16 @@
 
 Generat de `python -X utf8 tests/acoperire_functii.py` (toate testele, inclusiv cele pe instantaneele ETABS locale; fără testele live, care cer `--etabs-live`). Funcție publică = funcție de modul sau metodă a unei clase de modul, fără „_” la început. „Atinsă” = apelată măcar o dată de un test; nu spune că rezultatul ei e verificat.
 
-Testele au ieșit cu codul 0. Funcții publice atinse: **916 / 985** (93 %).
+Testele au ieșit cu codul 0. Funcții publice atinse: **966 / 1035** (93 %).
 
 Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după registrul anterior (`beam_calculator.etabs.continuitate.classify:classify`, `beam_calculator.etabs.continuitate.classify:is_beam`, `beam_calculator.etabs.continuitate.classify:slope`, `beam_calculator.gui.panou_deschidere:PanouDeschidere.sterge_etrier`, `beam_calculator.gui.schita_interactiva:EditorEtrieri.propune`).
 
 | modul | atinse | total | neatinse |
 |---|---:|---:|---|
 | `beam_calculator.aplicatie.conexiune_etabs` | 4 | 4 | — |
-| `beam_calculator.aplicatie.dialoguri` | 3 | 3 | — |
+| `beam_calculator.aplicatie.dialoguri` | 5 | 5 | — |
 | `beam_calculator.aplicatie.evenimente` | 2 | 2 | — |
+| `beam_calculator.aplicatie.fisiere` | 3 | 3 | — |
 | `beam_calculator.aplicatie.lucrari` | 9 | 9 | — |
 | `beam_calculator.aplicatie.module` | 3 | 3 | — |
 | `beam_calculator.aplicatie.operatii.aplicatie` | 4 | 4 | — |
@@ -20,13 +21,14 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.aplicatie.operatii.comune` | 8 | 8 | — |
 | `beam_calculator.aplicatie.operatii.etabs` | 8 | 8 | — |
 | `beam_calculator.aplicatie.operatii.etaj` | 6 | 6 | — |
+| `beam_calculator.aplicatie.operatii.export_desen` | 3 | 3 | — |
 | `beam_calculator.aplicatie.operatii.grinda` | 17 | 17 | — |
 | `beam_calculator.aplicatie.operatii.grinda_date` | 2 | 2 | — |
 | `beam_calculator.aplicatie.operatii.mcp` | 1 | 1 | — |
 | `beam_calculator.aplicatie.operatii.proiect` | 3 | 3 | — |
 | `beam_calculator.aplicatie.operatii.propunere` | 5 | 5 | — |
 | `beam_calculator.aplicatie.operatii.raport` | 6 | 6 | — |
-| `beam_calculator.aplicatie.operatii.redistribuiri` | 11 | 11 | — |
+| `beam_calculator.aplicatie.operatii.redistribuiri` | 12 | 12 | — |
 | `beam_calculator.aplicatie.operatii.reguli` | 7 | 7 | — |
 | `beam_calculator.aplicatie.operatii.setari` | 8 | 8 | — |
 | `beam_calculator.aplicatie.registru` | 4 | 4 | — |
@@ -53,20 +55,25 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.desen.ansamblu` | 1 | 1 | — |
 | `beam_calculator.desen.armatura` | 10 | 10 | — |
 | `beam_calculator.desen.asezare` | 3 | 3 | — |
+| `beam_calculator.desen.curbe` | 5 | 5 | — |
 | `beam_calculator.desen.deschidere` | 2 | 2 | — |
+| `beam_calculator.desen.diagrame` | 1 | 1 | — |
 | `beam_calculator.desen.ecran` | 2 | 2 | — |
+| `beam_calculator.desen.elevatie` | 8 | 8 | — |
 | `beam_calculator.desen.etichete` | 8 | 8 | — |
 | `beam_calculator.desen.geometrie` | 5 | 5 | — |
-| `beam_calculator.desen.primitive` | 15 | 15 | — |
+| `beam_calculator.desen.legaturi` | 4 | 4 | — |
+| `beam_calculator.desen.primitive` | 18 | 18 | — |
 | `beam_calculator.desen.redistribuiri` | 3 | 3 | — |
 | `beam_calculator.desen.sectiune` | 2 | 2 | — |
 | `beam_calculator.desen.svg` | 1 | 1 | — |
 | `beam_calculator.desktop.__main__` | 1 | 1 | — |
-| `beam_calculator.desktop.chenar` | 3 | 3 | — |
+| `beam_calculator.desktop.chenar` | 5 | 5 | — |
 | `beam_calculator.desktop.dezvoltare` | 2 | 2 | — |
-| `beam_calculator.desktop.fereastra` | 6 | 6 | — |
+| `beam_calculator.desktop.fereastra` | 7 | 7 | — |
+| `beam_calculator.desktop.instalare` | 7 | 7 | — |
 | `beam_calculator.desktop.punte` | 2 | 2 | — |
-| `beam_calculator.desktop.tipar` | 1 | 1 | — |
+| `beam_calculator.desktop.tipar` | 2 | 2 | — |
 | `beam_calculator.diferente` | 7 | 7 | — |
 | `beam_calculator.etabs.__main__` | 0 | 2 | `main`, `afiseaza` |
 | `beam_calculator.etabs.amprenta` | 1 | 1 | — |
@@ -89,7 +96,7 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.etabs.continuitate.util` | 3 | 3 | — |
 | `beam_calculator.etabs.continuitate.walls` | 5 | 5 | — |
 | `beam_calculator.etabs.eforturi` | 6 | 6 | — |
-| `beam_calculator.etabs.furnizor` | 9 | 9 | — |
+| `beam_calculator.etabs.furnizor` | 10 | 10 | — |
 | `beam_calculator.etabs.instante` | 4 | 4 | — |
 | `beam_calculator.etabs.lanturi` | 29 | 29 | — |
 | `beam_calculator.etabs.xml` | 3 | 6 | `ModelXml.GetModelFilename`, `ModelXml.etaje`, `ModelXml.model_geometric` |
@@ -135,9 +142,10 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.redistribuire` | 21 | 21 | — |
 | `beam_calculator.redistribuire_automata` | 6 | 6 | — |
 | `beam_calculator.redistribuire_camp` | 13 | 13 | — |
+| `beam_calculator.redistribuire_legaturi` | 5 | 5 | — |
 | `beam_calculator.redistribuire_manuala` | 8 | 8 | — |
 | `beam_calculator.redistribuire_plan` | 14 | 14 | — |
-| `beam_calculator.redistribuire_verticala` | 39 | 39 | — |
-| `beam_calculator.schite_redistribuire` | 5 | 5 | — |
+| `beam_calculator.redistribuire_verticala` | 40 | 40 | — |
+| `beam_calculator.schite_redistribuire` | 7 | 7 | — |
 | `beam_calculator.server_mcp` | 3 | 3 | — |
 | `beam_calculator.studiu_redistribuire` | 1 | 1 | — |

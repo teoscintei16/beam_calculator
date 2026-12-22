@@ -12,22 +12,25 @@ from typing import Literal, TypedDict, Union
 
 from .etichete import Cutie, cutie_text
 
-Strat = Literal["beton", "reazem", "armare", "etrieri", "inclinate", "cote", "rapoarte", "redistribuire"]
+# ansamblu / deschidere / sectiuni = armarea; eforturi = diagramele M și V; verticala / plan = grinzile legate
+Vedere = Literal["ansamblu", "deschidere", "sectiuni", "eforturi", "verticala", "plan"]
+Strat = Literal["beton", "reazem", "armare", "etrieri", "inclinate", "cote", "rapoarte", "redistribuire", "eforturi",
+                "capacitate"]
 Rol = Literal["beton", "stalp", "perete", "grinda", "bara", "etrier", "inclinata", "cota", "titlu", "nota", "eticheta",
-              "raport", "separator", "sageata"]
+              "raport", "separator", "sageata", "diagrama"]
 StareElement = Literal["ok", "nu", "redistribuire", "neutru"]
 Punct = tuple[float, float]
 
 # ordinea apariției în animația de desenare
 O_REAZEM, O_BETON, O_JOS, O_SUS, O_INCLINATE, O_ETRIERI, O_ETICHETE, O_RAPOARTE, O_COTE, O_SAGETI = range(10)
-_PLAN = {"stalp": 0, "perete": 0, "grinda": 0, "beton": 1, "etrier": 2, "inclinata": 3, "bara": 3, "cota": 4,
+_PLAN = {"diagrama": 0, "stalp": 0, "perete": 0, "grinda": 0, "beton": 1, "etrier": 2, "inclinata": 3, "bara": 3, "cota": 4,
          "sageata": 6}  # restul (texte): 5
 
 
 class CheieDesen(TypedDict):
     """Ce reprezintă elementul: ținta clicului și a săgeților trase."""
 
-    rol: Literal["armare", "etrieri", "inclinate", "raport", "delta", "reazem", "factor"]
+    rol: Literal["armare", "etrieri", "inclinate", "raport", "delta", "reazem", "factor", "grinda"]  # „grinda”: la redistribuiri, deschidere = rândul
     deschidere: int
     sectiune: Literal["st", "jos", "dr"] | None
 
@@ -160,7 +163,24 @@ class SageataDesen(TypedDict):
     grosime: float
 
 
-ElementDesen = Union[LinieDesen, TraseuDesen, PoligonDesen, CercDesen, TextDesen, CotaDesen, SageataDesen]
+class CurbaDesen(TypedDict):
+    """O linie frântă sau, cu `plin`, suprafața ei închisă. Cât timp are același id și tot atâtea puncte, interfața o
+    duce lin dintr-o stare în alta (un `TraseuDesen` se desenează din nou). `punctat` = starea dinainte."""
+
+    tip: Literal["curba"]
+    id: str
+    strat: Strat
+    rol: Rol
+    stare: StareElement
+    cheie: CheieDesen | None
+    ordine: int
+    puncte: list[Punct]
+    grosime: float
+    plin: bool
+    punctat: bool
+
+
+ElementDesen = Union[LinieDesen, TraseuDesen, PoligonDesen, CercDesen, TextDesen, CotaDesen, SageataDesen, CurbaDesen]
 
 
 class ZonaDesen(TypedDict):
@@ -174,15 +194,38 @@ class ZonaDesen(TypedDict):
     inaltime: float
 
 
-class Desen(TypedDict):
-    """Un desen complet: limitele, elementele în ordinea suprapunerii și zonele active."""
+class SerieDesen(TypedDict):
+    """O mărime citită cu cursorul: `puncte` = (abscisa din desen, valoarea reală), liniar între ele."""
 
-    vedere: Literal["ansamblu", "deschidere", "sectiuni"]
+    grup: str
+    nume: str
+    puncte: list[Punct]
+
+
+class DiagramaDesen(TypedDict):
+    """Locul unei diagrame (de la o față de reazem la cealaltă) și mărimile ei."""
+
+    deschidere: int
+    unitate: str
+    x1: float
+    x2: float
+    y1: float
+    y2: float
+    serii: list[SerieDesen]
+
+
+class Desen(TypedDict):
+    """Un desen complet: limitele, elementele în ordinea suprapunerii, zonele active și diagramele de citit cu
+    cursorul. `nota` = ce trebuie știut despre desen, într-un rând."""
+
+    vedere: Vedere
     titlu: str
     scara_text: float
     limite: LimiteDesen
     elemente: list[ElementDesen]
     zone: list[ZonaDesen]
+    diagrame: list[DiagramaDesen]
+    nota: str
 
 
 def cheie(rol: str, deschidere: int, sectiune: str | None = None) -> CheieDesen:
@@ -200,6 +243,8 @@ class Plansa:
         self.vedere, self.k = vedere, k
         self.elemente: list[dict] = []
         self.zone: list[ZonaDesen] = []
+        self.diagrame: list[DiagramaDesen] = []
+        self.nota = ""
         self._folosite: dict[str, int] = {}
 
     def _pune(self, tip: str, strat: str, rol: str, ordine: int, *, id_: str = "", stare: str = "neutru",
@@ -219,6 +264,10 @@ class Plansa:
     def traseu(self, linii, grosime, strat, rol, ordine, **o) -> dict:
         return self._pune("traseu", strat, rol, ordine, linii=[[(_r(x), _r(y)) for x, y in l] for l in linii],
                           grosime=_r(grosime), **o)
+
+    def curba(self, puncte, grosime, strat, ordine, *, plin=False, punctat=False, **o) -> dict:
+        return self._pune("curba", strat, "diagrama", ordine, puncte=[(_r(x), _r(y)) for x, y in puncte],
+                          grosime=_r(grosime), plin=plin, punctat=punctat, **o)
 
     def dreptunghi(self, x1, y1, x2, y2, grosime, strat, rol, ordine, *, raza=0.0, plin=True, **o) -> dict:
         puncte = [(_r(x), _r(y)) for x, y in ((x1, y1), (x2, y1), (x2, y2), (x1, y2))]
@@ -245,6 +294,16 @@ class Plansa:
         self.zone.append({"deschidere": i, "sectiune": sectiune, "x": _r(x1), "y": _r(y1), "latime": _r(x2 - x1),
                           "inaltime": _r(y2 - y1)})
 
+    def diagrama(self, i: int, unitate: str, x1, x2, y1, y2, serii: list[tuple[str, str, list[Punct]]]) -> None:
+        """`serii`: (grupul, numele, punctele) fiecărei mărimi citite cu cursorul."""
+        self.diagrame.append({"deschidere": i, "unitate": unitate, "x1": _r(x1), "x2": _r(x2), "y1": _r(y1), "y2": _r(y2),
+                              "serii": [{"grup": g, "nume": n, "puncte": [(_r(x), _r(v)) for x, v in p]}
+                                        for g, n, p in serii]})
+
+    def reazeme(self) -> list[Cutie]:
+        """Dreptunghiurile reazemelor desenate, ca etichetele să le ocolească."""
+        return [cutie(e) for e in self.elemente if e["strat"] == "reazem"]
+
     def gaseste(self, rol: str, i: int, sectiune: str | None = None) -> dict | None:
         """Textul cu cheia dată (ancora săgeților și a etichetelor puse lângă el)."""
         c = cheie(rol, i, sectiune)
@@ -256,6 +315,7 @@ class Plansa:
         x2, y2 = max(c[2] for c in cutii) + margine, max(c[3] for c in cutii) + margine
         elemente = sorted(self.elemente, key=lambda e: _PLAN.get(e["rol"], 5) if e["tip"] != "text" else 5)
         return {"vedere": self.vedere, "titlu": titlu, "scara_text": self.k, "elemente": elemente, "zone": self.zone,
+                "diagrame": self.diagrame, "nota": self.nota,
                 "limite": {"x": _r(x1), "y": _r(y1), "latime": _r(x2 - x1), "inaltime": _r(y2 - y1)}}
 
 
@@ -274,7 +334,7 @@ def cutie(e: dict) -> Cutie:
         mx, my = varf_curba(e)
         puncte = [(e["x1"], e["y1"]), (e["x2"], e["y2"]), (mx, my - e["marime"]), (mx, my + e["marime"])]
     else:
-        puncte = e["puncte"] if tip == "poligon" else [p for l in e["linii"] for p in l]
+        puncte = e["puncte"] if "puncte" in e else [p for l in e["linii"] for p in l]
     return (min(p[0] for p in puncte), min(p[1] for p in puncte), max(p[0] for p in puncte),
             max(p[1] for p in puncte))
 

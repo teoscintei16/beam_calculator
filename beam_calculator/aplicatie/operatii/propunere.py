@@ -22,7 +22,7 @@ from ..lucrari import Lucrare
 from ..registru import operatie
 from ..sesiune import Sesiune
 from .comune import RezumatGrinda, rezumat_grinda
-from .grinda import calculeaza_grinzi, deseneaza, nume
+from .grinda import VedereGrinda, calculeaza_grinzi, cere_diagramele, deseneaza, nume
 from .grinda_date import FataGrinda, LocEcran, finit
 
 
@@ -222,9 +222,10 @@ def _varianta_curenta(s: Sesiune, id_: str, k: int) -> tuple[GrindaProiect, _PeG
 
 
 @operatie("propunere.desen", modul="propunere")
-def desen(s: Sesiune, id: str, varianta: int, vedere: Literal["ansamblu", "deschidere", "sectiuni"],  # noqa: A002
-          deschidere: int | None = None, cu_sectiuni: bool = True, loc: LocEcran | None = None) -> Desen:
-    """Desenul grinzii cu o variantă propusă, înainte de aplicare."""
+def desen(s: Sesiune, id: str, varianta: int, vedere: VedereGrinda, deschidere: int | None = None,  # noqa: A002
+          cu_sectiuni: bool = True, loc: LocEcran | None = None) -> Desen:
+    """Desenul grinzii (sau eforturile ei) cu o variantă propusă, înainte de aplicare."""
+    cere_diagramele(s, vedere)
     with s.lacat:
         _, m = _varianta_curenta(s, id, varianta)
         return deseneaza(s.proiect, m.candidati[varianta], vedere, deschidere, cu_sectiuni, loc)

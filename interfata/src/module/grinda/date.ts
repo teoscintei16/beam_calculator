@@ -18,7 +18,7 @@ export const eReazem = (k: Sectiune | null): k is Fata => k === 'st' || k === 'd
 /** Ce se aude la un element al schiței și ce se deschide la alegerea lui. */
 export function descrieCheia(c: CheieDesen, text: string): string {
   const unde = c.sectiune ? numeFata({ deschidere: c.deschidere, sectiune: c.sectiune }) : `deschiderea ${c.deschidere + 1}`;
-  const ce = { armare: 'Armătura', raport: 'MRd / MEd', etrieri: 'Etrierii', inclinate: 'Barele înclinate', delta: 'Redistribuire reazem → câmp', reazem: 'Redistribuire între reazeme', factor: 'Factorul momentelor din seism' }[c.rol];
+  const ce = { armare: 'Armătura', raport: 'MRd / MEd', etrieri: 'Etrierii', inclinate: 'Barele înclinate', delta: 'Redistribuire reazem → câmp', reazem: 'Redistribuire între reazeme', factor: 'Factorul momentelor din seism', grinda: 'Grinda' }[c.rol];
   return `${ce}, ${unde}: ${text}`;
 }
 

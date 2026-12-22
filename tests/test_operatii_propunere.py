@@ -80,6 +80,9 @@ def test_desenul_variantei_si_grinda_schimbata(s):
     t = [e["text"] for e in d["elemente"] if e["tip"] == "text"]
     camp = next(z for z in r["variante"][0]["zone"] if z["fete"][0]["sectiune"] == "jos")
     assert f"jos: {camp['propus']}" in t
+    acum = registru.apeleaza(s, "grinda.desen", {"id": g.id, "vedere": "eforturi"})
+    propus = apel(s, "desen", id=g.id, varianta=0, vedere="eforturi")
+    assert propus["vedere"] == "eforturi" and propus["elemente"] != acum["elemente"]
     registru.apeleaza(s, "grinda.seteaza_geometrie", {"id": g.id, "deschidere": 0, "valori": {"b": 455}})
     for nume, date in (("aplica", {}), ("desen", {"vedere": "ansamblu"})):
         with pytest.raises(EroareAplicatie) as e:

@@ -12,11 +12,13 @@ from .primitive import Desen, triunghi_varf, varf_curba
 TEMA_TIPAR = {
     "fundal": "#ffffff", "beton": "#eceef0", "beton_contur": "#4a4d52", "reazem": "#c9ccd1", "text": "#1c1d1f",
     "text_secundar": "#5c5f66", "armare": "#b3261e", "etrieri": "#1f5fa8", "inclinate": "#b3261e",
-    "redistribuire": "#8a5a00", "ok": "#1e7a3c", "nu": "#b3261e",
+    "redistribuire": "#8a5a00", "eforturi": "#6b6f78", "capacitate": "#1c1d1f", "ok": "#1e7a3c", "nu": "#b3261e",
 }
-_INDICE = re.compile(r"\b(M|V|A|c)_(Rd|Ed|sup|inf|s)\b(.?)")  # semnul de după indice revine pe rând
+_INDICE = re.compile(r"\b(M|V|A|c)_(Rd,s|Rd|Ed|etr|G|sup|inf|s)\b(.?)")  # semnul de după indice revine pe rând
+OPACITATE = ' fill-opacity="0.18"'  # umplerea eforturilor
 _ANCORE = {"stanga": "start", "centru": "middle", "dreapta": "end"}
-_STRATURI = {"armare": "armare", "etrieri": "etrieri", "inclinate": "inclinate", "redistribuire": "redistribuire"}
+_STRATURI = {"armare", "etrieri", "inclinate", "redistribuire", "eforturi", "capacitate"}  # cu culoarea lor din temă
+_DEPASIRI = ("nu", "redistribuire")  # stările hașurate pe diagrame
 
 
 def _n(v: float) -> str:
@@ -27,7 +29,7 @@ def _culoare(e: dict, t: dict) -> str:
     if e["stare"] != "neutru":
         return t[e["stare"]]
     if e["strat"] in _STRATURI:
-        return t[_STRATURI[e["strat"]]]
+        return t[e["strat"]]
     return t["text"] if e["rol"] == "titlu" else t["text_secundar"]
 
 
@@ -44,7 +46,7 @@ def _indici(text: str, marime: float) -> str:
 
 def _text(x, y, text, marime, culoare, ancora="centru", aldin=False) -> str:
     return (f'<text x="{_n(x)}" y="{_n(y + marime * 0.36)}" font-size="{_n(marime)}" fill="{culoare}" '
-            f'text-anchor="{_ANCORE[ancora]}"{" font-weight=" + chr(34) + "600" + chr(34) if aldin else ""}>'
+            f'text-anchor="{_ANCORE[ancora]}" xml:space="preserve"{" font-weight=" + chr(34) + "600" + chr(34) if aldin else ""}>'
             f"{_indici(text, marime)}</text>")
 
 
@@ -59,6 +61,15 @@ def _poligon(e: dict, t: dict) -> str:
         umplere = t["beton"] if e["rol"] == "beton" else t["reazem"]
     return (f'<rect x="{_n(x1)}" y="{_n(y1)}" width="{_n(x2 - x1)}" height="{_n(y2 - y1)}" rx="{_n(e["raza"])}" '
             f'fill="{umplere}" {contur}/>')
+
+
+def _curba(e: dict, t: dict) -> str:
+    c, puncte = _culoare(e, t), _puncte(e["puncte"])
+    if e["plin"]:
+        umplere = f'url(#hasura-{e["stare"]})' if e["stare"] in _DEPASIRI else c
+        return f'<polygon points="{puncte}" fill="{umplere}"{"" if e["stare"] in _DEPASIRI else OPACITATE}/>'
+    linie = f' stroke-dasharray="{_n(4 * e["grosime"])} {_n(3 * e["grosime"])}"' if e["punctat"] else ""
+    return f'<polyline points="{puncte}" fill="none" stroke="{c}" stroke-width="{_n(e["grosime"])}"{linie}/>'
 
 
 def _cota(e: dict, t: dict) -> str:
@@ -91,7 +102,7 @@ def _element(e: dict, t: dict) -> str:
         return f'<circle cx="{_n(e["x"])}" cy="{_n(e["y"])}" r="{_n(e["raza"])}" fill="{c}"/>'
     if tip == "text":
         return _text(e["x"], e["y"], e["text"], e["marime"], c, e["ancora"], e["aldin"])
-    return {"poligon": _poligon, "cota": _cota, "sageata": _sageata}[tip](e, t)
+    return {"poligon": _poligon, "cota": _cota, "sageata": _sageata, "curba": _curba}[tip](e, t)
 
 
 def _hasuri(t: dict) -> str:
@@ -99,7 +110,9 @@ def _hasuri(t: dict) -> str:
     return "<defs>" + "".join(
         f'<pattern id="hasura-{k}" width="80" height="80" patternUnits="userSpaceOnUse"><rect width="80" height="80" '
         f'fill="{t["fundal"]}"/><path d="{d}" stroke="{t["reazem"]}" stroke-width="8"/></pattern>'
-        for k, d in linii.items()) + "</defs>"
+        for k, d in linii.items()) + "".join(
+        f'<pattern id="hasura-{k}" width="60" height="60" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+        f'<path d="M0 0V60" stroke="{t[k]}" stroke-width="26"/></pattern>' for k in _DEPASIRI) + "</defs>"
 
 
 def ca_svg(desen: Desen, tema: dict[str, str] | None = None, latime: int | None = 2400, straturi=None) -> str:

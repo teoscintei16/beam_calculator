@@ -50,6 +50,8 @@ CATALOG: tuple[Modul, ...] = (
     Modul("avertizari", "Lista de avertizări", "Toate avertizările proiectului, pe gravitate", "Lucru", True),
     Modul("previzualizare", "Previzualizare înainte de suprascriere", "Arată ce se schimbă înainte de aplicare",
           "Lucru", True),
+    Modul("diagrame", "Diagramele de eforturi", "Momentele și forța tăietoare de-a lungul grinzii, lângă capacitate",
+          "Rezultate"),
     Modul("raport", "Raportul de calcul", "Pașii 1–14 cu formule, PDF sau HTML", "Rezultate", True),
     Modul("comparare", "Import din alt proiect", "Copiază grinzi între proiecte", "Rezultate"),
     Modul("chestionar", "Chestionarul de preferințe", "Învață preferințele tale de armare", "Extra"),

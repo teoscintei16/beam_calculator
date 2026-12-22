@@ -1,0 +1,11 @@
+/* Redistribuirile între grinzi. Cine cedează și cine preia scrie și în text; culorile rămân cele ale desenului. */
+.legaturi { display: grid; gap: var(--space-2); justify-items: start; margin: 0; }
+.legaturi figcaption { color: var(--text-2); font-size: var(--text-sm); }
+.legaturi > svg { width: 100%; max-height: 300px; border-radius: var(--radius-md); background: var(--plan-fundal); }
+.legaturi .desen .d-nu { --culoare: var(--desen-armare); }
+.legaturi .desen .d-ok { --culoare: var(--desen-etrieri); }
+/* textele stau peste săgețile care trec pe sub ele */
+.legaturi .desen text.d { paint-order: stroke; stroke: var(--plan-fundal); stroke-width: 0.45em; }
+.legaturi-mare { position: relative; }
+.legaturi-mare > svg { height: min(62vh, 620px); max-height: none; touch-action: none; cursor: grab; }
+.legaturi-mare .schita-unelte { position: absolute; right: var(--space-2); bottom: var(--space-2); }

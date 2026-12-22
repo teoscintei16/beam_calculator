@@ -6,7 +6,7 @@ import { arata, punteSimulata } from '@/teste/punteSimulata';
 import { EcranGrinda } from '../EcranGrinda';
 import proba from './proba.json';
 
-export const { detalii, ansamblu, deschidere } = proba as unknown as { detalii: DetaliiGrinda; ansamblu: Desen; deschidere: Desen };
+export const { detalii, ansamblu, deschidere, eforturi } = proba as unknown as { detalii: DetaliiGrinda } & Record<'ansamblu' | 'deschidere' | 'eforturi', Desen>;
 
 const TOATE = { propunere: true, redistribuire_camp: true, redistribuire_reazeme: true, redistribuire_plan: true, redistribuire_verticala: true };
 
@@ -16,7 +16,7 @@ export function monteaza(raspunsuri: Parameters<typeof punteSimulata>[0] = {}, {
     'aplicatie.stare': { module: { ...TOATE, ...module }, setari: { 'calcul.automat': true } } as unknown as Da<'aplicatie.stare'>,
     'proiect.stare': { grinzi, etaje: ['E1'], schimbate: [], istoric: {} } as unknown as Da<'proiect.stare'>,
     'grinda.detalii': detalii,
-    'grinda.desen': (c) => (c.vedere === 'ansamblu' ? ansamblu : deschidere),
+    'grinda.desen': (c) => ({ ansamblu, eforturi }[c.vedere as string] ?? deschidere),
     'redistribuiri.stare': { reazeme: [], camp: [], plan: false, verticala: false, manuala: false, factori: [] },
     ...raspunsuri,
   });

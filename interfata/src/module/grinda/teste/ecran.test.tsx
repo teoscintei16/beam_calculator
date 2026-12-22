@@ -89,11 +89,17 @@ test('comanda de calcul ajunge la grinda deschisă', async () => {
   await waitFor(() => expect(p.date('grinda.calculeaza')).toEqual([{ ids: ['g1'] }]));
 });
 
-test('Exportă schița salvează vederea de pe ecran', async () => {
-  const p = monteaza({ 'grinda.exporta_desen': 'G1.svg' });
+test('Exportă schița salvează vederea de pe ecran, iar Ctrl+E reia ultimul format', async () => {
+  const p = monteaza({ 'grinda.exporta_desen': 'G1.pdf' });
   await peSchita(/^Armătura, D1 câmp/);
+  const trimise = () => p.date('grinda.exporta_desen');
+  const vedere = { id: 'g1', vedere: 'ansamblu', deschidere: null };
   cere('exporta');
-  await waitFor(() => expect(p.date('grinda.exporta_desen')).toEqual([{ id: 'g1', vedere: 'ansamblu', deschidere: null }]));
+  await waitFor(() => expect(trimise()).toEqual([{ ...vedere, format: 'pdf' }]));
+  fireEvent.click(screen.getByRole('button', { name: 'PNG (imagine)', hidden: true }));
+  await waitFor(() => expect(trimise()).toHaveLength(2));
+  cere('exporta');
+  await waitFor(() => expect(trimise().slice(1)).toEqual([{ ...vedere, format: 'png' }, { ...vedere, format: 'png' }]));
 });
 
 test('deschiderile spun verificarea care decide', async () => {

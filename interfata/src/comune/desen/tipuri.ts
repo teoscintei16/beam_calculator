@@ -1,7 +1,7 @@
 /** Tipurile desenului venit din Python (`beam_calculator/desen/`) și ajutoarele de geometrie. */
-import type { CheieDesen, Desen, NumarDesen, SageataDesen, ZonaDesen } from '@/api/tipuri';
+import type { CheieDesen, CurbaDesen, Desen, DiagramaDesen, NumarDesen, SageataDesen, ZonaDesen } from '@/api/tipuri';
 
-export type { CheieDesen, Desen, NumarDesen, SageataDesen, ZonaDesen };
+export type { CheieDesen, CurbaDesen, Desen, DiagramaDesen, NumarDesen, SageataDesen, ZonaDesen };
 export type ElementDesen = Desen['elemente'][number];
 export type Strat = ElementDesen['strat'];
 export type Punct = readonly [number, number];

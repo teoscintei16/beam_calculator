@@ -10,6 +10,12 @@
 - ETABS: se poate alege instanța când sunt mai multe deschise; combinațiile seismice care lipsesc din înfășurătoare sunt semnalate și se pot adăuga; clasa de ductilitate a cadrelor „Secondary” se alege la import, iar cea aleasă nu mai apare ca atenționare; selecția de afișare a tabelelor se restaurează după citire.
 - Formulele raportului se pot scrie ca MathML; raportul din interfața nouă se deschide imediat. Semnul „≥” din nota de redistribuire în câmp apărea ca LaTeX brut.
 - Serverul MCP cere pachetul `mcp` 1.x (`mcp>=1.10,<2`): versiunea 2 a schimbat interfața și serverul nu mai pornea.
+- Diagramele de eforturi M și V stau sub grindă, la aceeași scară cu capacitatea, cu valorile la cursor (**Armare / Eforturi**). Forma vine din stațiile ETABS, salvate acum în proiect.
+- Redistribuirile în plan și pe verticală se văd pe desen, înainte și după aplicare: cine cedează, cine preia și cât. Căutarea automată se poate opri.
+- Schițele se exportă ca PDF, PNG sau SVG, pentru o grindă, un etaj sau tot proiectul.
+- Importul din ETABS poate lua toate etajele deodată (437 de grinzi din 14 etaje în 28 s). O singură grindă se poate reciti din ecranul ei.
+- Fereastra se deschide unde a fost închisă (se poate opri din Setări).
+- Instalator fără Python și fără drepturi de administrator (`instalare/construieste.py`, `docs/instalator.md`): meniul Start, fișierele `.grinzi` și dezinstalarea din Windows. Un proiect deschis cu dublu clic apare direct la etaj.
 - Cod: straturi cu reguli verificate de teste (`docs/arhitectura.md`), operații descoperite automat și tipuri TypeScript generate.
 
 ## 0.2.0 — 2026-12-07

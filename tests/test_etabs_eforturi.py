@@ -8,7 +8,7 @@ from beam_calculator.avertizari import _ETABS_ATENTIE, _e_atentie
 from beam_calculator.etabs import citire, lanturi
 from beam_calculator.etabs.conexiune import EtabsError, unitati
 from beam_calculator.etabs.eforturi import CititorEforturi, StareIesire, sesiune
-from beam_calculator.etabs.furnizor import SetariEtabs
+from beam_calculator.etabs.furnizor import SetariEtabs, infasuratoare_M
 from beam_calculator.etabs.lanturi import bare_de_citit, citeste_deschidere, grinda_din_lant, lant_din_bare
 from tests.etabs_model import SapComplet, etaj_trei_deschideri
 
@@ -167,3 +167,32 @@ def test_recitirea_pastreaza_clasa_aleasa_de_utilizator():
     assert [d.intrari["dc"] for d in g.deschideri] == ["DCM", "DCM", "DCM"]
     lanturi.reciteste_grinda(sap, ml, g, setari)  # fără altă alegere, cea făcută la citire rămâne aleasă
     assert "DCM, aleasă la citire" in next(a for a in g.deschideri[1].etabs["avertizari"] if a.startswith("Clasa"))
+
+
+# ---------------------------------------------------------------- înfășurătoarea M pentru desen
+
+
+def _infasuratori(g):
+    return [d.etabs["infasuratoare_M"] for d in g.deschideri]
+
+
+def test_infasuratoarea_M_la_import_si_recitire_fara_citiri_in_plus():
+    ml, bare, sap = etaj_trei_deschideri()
+    setari = SetariEtabs("ENVE", "GS")
+    g = grinda_din_lant(sap, ml, lant_din_bare(ml, bare), setari)
+    assert len(sap.apeluri_frameforce) == 2 * len(bare)
+    asteptat = [[0.0, 321.44, -568.27], [0.5, 150.0, -20.0], [1.0, 462.5, -421.88]]
+    assert [[list(p) for p in x] for x in _infasuratori(g)] == [asteptat] * 3
+    assert all("infasuratoare_M" not in d.intrari for d in g.deschideri)
+    sap.m.enve[2.475] = (160.0, -25.0)
+    lanturi.reciteste_grinda(sap, ml, g, setari)
+    assert [tuple(x[1]) for x in _infasuratori(g)] == [(0.5, 160.0, -25.0)] * 3
+
+
+def test_infasuratoarea_M_a_unei_liste_si_a_doua_bare():
+    rand = lambda s, m, c="A": citire.RandEfort(s, c, "", 0.0, m, "e", s)  # noqa: E731
+    doua_bare = [rand(0.2, 10), rand(2.0, 5), rand(2.0, 7), rand(4.2, -3)]  # la 2.0 m se întâlnesc barele
+    assert infasuratoare_M(doua_bare) == ((0.0, 10, 10), (0.45, 7, 5), (1.0, -3, -3))
+    lista = doua_bare + [rand(s, -20.126, "B") for s in (0.2, 2.0, 4.2)]
+    assert infasuratoare_M(lista) == ((0.0, 10, -20.13), (0.45, 7, -20.13), (1.0, -3, -20.13))
+    assert infasuratoare_M([rand(1.0, 5)]) == ()

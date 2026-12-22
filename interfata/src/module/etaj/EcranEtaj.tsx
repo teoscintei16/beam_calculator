@@ -7,7 +7,7 @@ import { mergiLa, type Parametri } from '@/comune/navigare';
 import { anunta, anuntaEroarea } from '@/comune/notificari';
 import { Buton, Eroare, Gol, Incarcare } from '@/comune/ui';
 import { ActiuniEtaj } from './ActiuniEtaj';
-import { dezleaga, leaga, useImport, useRecitire } from './actiuni';
+import { dezleaga, leaga, useExportSchite, useImport, useRecitire } from './actiuni';
 import { useCereriEtaj } from './cereri';
 import { type GrindaPlan, grinziPePlan, rezumatEtaje } from './date';
 import { Etaje } from './Etaje';
@@ -32,7 +32,7 @@ export function EcranEtaj({ parametri }: { parametri: Parametri }) {
   const etabs = useOperatie('etabs.stare', {});
   const [aleasa, setAleasa] = useState<string | null>(null);
   const [subCursor, setSubCursor] = useState<string | null>(null);
-  const [deImportat, setDeImportat] = useState<GrindaPlan[] | null>(null);
+  const [deImportat, setDeImportat] = useState<{ grinzi: GrindaPlan[]; totEtajul: boolean } | null>(null);
   const [bareAlese, setBareAlese] = useState<string[] | null>(null);
   const [propus, setPropus] = useState<RezultatPropunereTot | null>(null);
   const [inDeschidere, setInDeschidere] = useState<GrindaPlan | null>(null);
@@ -41,6 +41,14 @@ export function EcranEtaj({ parametri }: { parametri: Parametri }) {
   const { importa, ruleaza } = useImport(etajul);
   const propune = useLucrare('propunere.tot');
   const recitire = useRecitire();
+  const exportaSchite = useExportSchite();
+  // cerută din paletă înainte să se știe etajul: așteaptă planul
+  const [deExportat, setDeExportat] = useState(false);
+  useEffect(() => {
+    if (!deExportat || !etajul) return;
+    setDeExportat(false);
+    void exportaSchite('pdf', etajul);
+  }, [deExportat, etajul, exportaSchite]);
   const [dialog, setDialog] = useState<'grinda-noua' | 'ignorate' | null>(null);
   /** `null` = tot proiectul. */
   const propuneArmarea = async (ids: string[] | null) => {
@@ -53,6 +61,8 @@ export function EcranEtaj({ parametri }: { parametri: Parametri }) {
   useCereriEtaj((c) => {
     if (c === 'propune-tot') void propuneArmarea(null);
     else if (c === 'reciteste-tot') void recitire.reciteste();
+    else if (c === 'exporta-etaj') setDeExportat(true);
+    else if (c === 'exporta-tot') void exportaSchite('pdf', null);
     else setDialog(c);
   });
   const grinzi = useMemo(() => (plan.data && proiect.data ? grinziPePlan(plan.data, proiect.data) : []), [plan.data, proiect.data]);
@@ -105,7 +115,7 @@ export function EcranEtaj({ parametri }: { parametri: Parametri }) {
   const conectat = plan.data.sursa === 'etabs';
   const neimportate = grinzi.filter((x) => !x.grinda);
   const importate = grinzi.flatMap((x) => (x.grinda ? [x.grinda.id] : []));
-  const deschide = (x: GrindaPlan) => (x.grinda ? setInDeschidere(x) : conectat && setDeImportat([x]));
+  const deschide = (x: GrindaPlan) => (x.grinda ? setInDeschidere(x) : conectat && setDeImportat({ grinzi: [x], totEtajul: false }));
   const deschisa = (x: GrindaPlan) => {
     memorie.deschisa = x.cheie;
     mergiLa('grinda', { id: x.grinda?.id });
@@ -125,12 +135,14 @@ export function EcranEtaj({ parametri }: { parametri: Parametri }) {
             leaga={conectat && bareAlese === null ? () => setBareAlese([]) : undefined}
             importa={conectat && neimportate.length > 0 ? {
               text: `Importă ${importate.length ? 'restul' : 'etajul'}`, principal: !importate.length,
-              oprit: ruleaza || !etabs.data, f: () => setDeImportat(neimportate),
+              oprit: ruleaza || !etabs.data, f: () => setDeImportat({ grinzi: neimportate, totEtajul: true }),
             } : undefined}
             reciteste={conectat && importate.length > 0 ? { oprit: recitire.ruleaza, f: () => void recitire.reciteste(importate) } : undefined}
             propune={module.propunere_tot && importate.length > 0 ? { oprit: propune.ruleaza, f: () => void propuneArmarea(importate) } : undefined}
             grindaNoua={() => setDialog('grinda-noua')}
             ignorate={() => setDialog('ignorate')}
+            schiteEtaj={importate.length > 0 ? (format) => void exportaSchite(format, etajul) : undefined}
+            schiteTot={proiect.data.grinzi.length > 0 ? () => void exportaSchite('pdf', null) : undefined}
           />
         </header>
         {proiect.data.schimbate.length > 0 && (
@@ -153,11 +165,11 @@ export function EcranEtaj({ parametri }: { parametri: Parametri }) {
       </section>
       <aside className="etaj-panou">
         <Lista grinzi={grinzi} aleasa={aleasa} alege={setAleasa} arata={setSubCursor} deschide={deschide}
-          detalii={(g) => <Detalii g={g} deschide={() => deschide(g)} importa={() => setDeImportat([g])} dezleaga={() => void dezleaga(g.lant.titlu)} />} />
+          detalii={(g) => <Detalii g={g} deschide={() => deschide(g)} importa={() => setDeImportat({ grinzi: [g], totEtajul: false })} dezleaga={() => void dezleaga(g.lant.titlu)} />} />
       </aside>
       {deImportat && etabs.data && (
-        <DialogImport numar={deImportat.length} etabs={etabs.data} ductilitate={String(aplicatie.data?.setari['etabs.ductilitate_secundare'] ?? '')}
-          inchide={() => setDeImportat(null)} porneste={(c) => { setDeImportat(null); void importa(deImportat, c); }} />
+        <DialogImport numar={deImportat.grinzi.length} etaj={deImportat.totEtajul ? etajul : undefined} etabs={etabs.data} ductilitate={String(aplicatie.data?.setari['etabs.ductilitate_secundare'] ?? '')}
+          inchide={() => setDeImportat(null)} porneste={(c) => { setDeImportat(null); void importa(deImportat.grinzi, c); }} />
       )}
       {suprapuneri}
     </div>

@@ -49,7 +49,7 @@ function Candidati({ id, deschidere, sectiune }: { id: string; deschidere: numbe
         ))}
       </ul>
       <CampNumar eticheta="Reducerea momentului" unitate="%" valoare={Math.round(cat * 10) / 10} scrie={setReducere} />
-      <p className="ui-note">Factorul momentelor: {data.factor.toFixed(3)} acum, cel puțin {data.factor_minim.toFixed(3)} după reguli.</p>
+      <p className="ui-note">Factorul momentelor: {data.factor.toFixed(3)} acum, cel puțin {data.factor_minim.toFixed(3)} după reguli. Armătura rămâne cea de acum; după transfer, propune din nou armarea.</p>
       <Buton fel="principal" disabled={spre.length === 0 || cat <= 0 || transfera.isPending} onClick={scrie}>Transferă</Buton>
     </>
   );

@@ -3,7 +3,9 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { Comanda } from '@/comune/modul';
 import { locCurent, mergiInapoi, mergiLa, pazeste } from '@/comune/navigare';
 import { confirma } from '@/comune/confirmare';
-import { arata } from '@/teste/punteSimulata';
+import { arata, punteSimulata } from '@/teste/punteSimulata';
+import type { Operatii } from '@/api/tipuri';
+import { Aplicatie } from './Aplicatie';
 import { Paleta } from './Paleta';
 import { Plasa } from './Plasa';
 import { useTaste } from './taste';
@@ -101,4 +103,14 @@ test('în afara dezvoltării, tastele browserului sunt blocate și cu un dialog 
   expect(apasa('p', true)).toBe(false);
   expect(f).toHaveBeenCalledOnce();
   vi.unstubAllEnvs();
+});
+
+test.each([['C:/P/E3.grinzi', 'etaj'], [null, 'start']])('pornit cu proiectul %s, programul se deschide pe %s', async (cale, ecran) => {
+  punteSimulata({
+    'aplicatie.stare': { versiune: '1', setari: {}, module: {}, etabs: {} } as unknown as Operatii['aplicatie.stare']['da'],
+    'proiect.stare': { cale, nume: 'E3', grinzi: [], etaje: [], schimbate: [], istoric: {} } as unknown as Operatii['proiect.stare']['da'],
+  });
+  arata(<Aplicatie />);
+  await screen.findByRole('main');
+  expect(locCurent().ecran).toBe(ecran);
 });

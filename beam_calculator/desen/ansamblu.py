@@ -7,108 +7,46 @@ from ..proiect import GrindaProiect
 from . import armatura as A
 from . import redistribuiri
 from .asezare import Asezare
+from .elevatie import Elevatie
 from .etichete import (
     NOTA, TEXT, TEXT_MIC, raport_sectiune, redistribuire_sectiune, text_armare, linii_etrieri,
 )
-from .geometrie import Geometrie, abscise
 from .primitive import O_COTE, O_RAPOARTE, O_SAGETI, Desen, Plansa, cheie, cutie, muta
 
 
-class _Ansamblu:
-    """Starea desenării: planșa, geometria deschiderilor și locurile ocupate deasupra și dedesubt."""
+class _Ansamblu(Elevatie):
+    """Elevația cu etichete: ține minte locurile ocupate deasupra și dedesubt."""
 
     def __init__(self, g: GrindaProiect, scara: float | None):
-        self.g = g
-        self.geo = [Geometrie(d, g.materiale) for d in g.deschideri]
-        self.xs = abscise(g, self.geo)
-        self.x_st, self.x_dr = self.xs[0], self.xs[-1] + self.geo[-1].L
-        self.k = scara or min(max((self.x_dr - self.x_st) / 7000, 1.0), 2.5)  # textul crește cu lungimea grinzii
-        self.P = Plansa("ansamblu", self.k)
-        self.h = max(z.h for z in self.geo)
-        self.sus, self.jos = Asezare(self.k), Asezare(self.k, +1)
-        self.comune: list[tuple[int, float]] = []  # (reazemul i, abscisa) cu armătura comună
-        self.capete: list[tuple[int, str, float, str]] = []  # (deschiderea, fața, abscisa, ancora)
-
-    # -------------------------------------------------------- grinda
-
-    def reazeme(self) -> None:
-        """Un reazem interior e un singur dreptunghi, între fețele deschiderilor vecine (și un perete traversat)."""
-        n = len(self.geo)
-        for i in range(n + 1):
-            st, dr = self.geo[i - 1] if i else None, self.geo[i] if i < n else None
-            nod_st = self.xs[i - 1] + st.L if st else 0.0
-            nod_dr = self.xs[i] if dr else 0.0
-            if st and dr and st.tip_dr == dr.tip_st and nod_dr - nod_st <= st.dr_out + dr.st_out + 1:
-                A.reazem(self.P, nod_st - st.dr_in, nod_dr + dr.st_in, self.h, st.tip_dr, f"reazem-{i}")
-                continue
-            if st:
-                A.reazem(self.P, nod_st - st.dr_in, nod_st + st.dr_out, self.h, st.tip_dr, f"reazem-{i}")
-            if dr:
-                A.reazem(self.P, nod_dr - dr.st_out, nod_dr + dr.st_in, self.h, dr.tip_st, f"reazem-{i}")
+        super().__init__(g, "ansamblu", scara)
+        self.reazeme()
+        self.sus, self.jos = (Asezare(self.k, sens, self.P.reazeme()) for sens in (-1, +1))
 
     def deschidere(self, i: int) -> None:
-        P, k, x0, z = self.P, self.k, self.xs[i], self.geo[i]
-        f_st, f_dr = z.fete(x0)
+        P, k, z, (f_st, f_dr) = self.P, self.k, self.geo[i], self.fete(i)
         d, cx = self.g.deschideri[i], (f_st + f_dr) / 2
-        A.beton(P, i, f_st, f_dr, z.h)
-        A.zone(P, i, f_st, f_dr, z.h, x0 - z.st_out, x0 + z.L + z.dr_out)
-        A.etrieri(P, z, i, f_st, f_dr)
-        A.bare_jos(P, z, i, x0)
-        A.bare_inclinate(P, z, i, f_st, f_dr)
-        self.jos.pune(P.text(f"jos: {text_armare(z.arm['jos'])}", cx, z.h + 170 * k, TEXT_MIC, "centru",
-                             strat="armare", aldin=True, id_=f"text-{i}-jos", tinta=cheie("armare", i, "jos")))
+        self.corp(i)
+        # rândurile rămân împreună: dacă unul nu încape între reazeme, coboară toate sub ele
+        randuri = [P.text(f"jos: {text_armare(z.arm['jos'])}", cx, z.h + 170 * k, TEXT_MIC, "centru",
+                          strat="armare", aldin=True, id_=f"text-{i}-jos", tinta=cheie("armare", i, "jos"))]
         r = raport_sectiune(d.rezultat, "jos", "M_Rd / M_Ed = ")
         if r:
-            self.jos.pune(self._raport(r, i, "jos", cx, z.h + 300 * k, "centru"))
+            randuri.append(self._raport(r, i, "jos", cx, z.h + 300 * k, "centru"))
+        y = z.h + 420 * k
         for text in linii_etrieri(d.intrari):
-            self.jos.pune(P.text(text, cx, z.h + 420 * k, TEXT_MIC * 0.9, "centru", strat="etrieri",
-                                 id_=f"text-{i}-etrieri", tinta=cheie("etrieri", i)))
+            randuri.append(P.text(text, cx, y, TEXT_MIC * 0.9, "centru", strat="etrieri",
+                                  id_=f"text-{i}-etrieri", tinta=cheie("etrieri", i)))
+            y += 120 * k
         if z.inclinate:
-            self.jos.pune(P.text(f"{z.inclinate[0]}Ø{z.inclinate[1]:g} înclinate / dir.", cx, z.h + 540 * k,
-                                 TEXT_MIC * 0.9, "centru", strat="inclinate", id_=f"text-{i}-inclinate",
-                                 tinta=cheie("inclinate", i)))
+            randuri.append(P.text(f"{z.inclinate[0]}Ø{z.inclinate[1]:g} înclinate / dir.", cx, y, TEXT_MIC * 0.9,
+                                  "centru", strat="inclinate", id_=f"text-{i}-inclinate", tinta=cheie("inclinate", i)))
+        self.jos.pune(*randuri)
 
-    # -------------------------------------------------------- armătura de sus
-
-    def _eticheta(self, i: int, fata: str, text: str, x: float, ancora: str) -> None:
+    def eticheta(self, i: int, fata: str, text: str, x: float, ancora: str, *, calareti: bool = False) -> None:
         y = -A.SUS_REAZEM - 80 * self.k if ancora == "centru" else -170 * self.k  # pe reazem: deasupra lui
         self.sus.pune(self.P.text(text, x, y, TEXT_MIC, ancora, strat="armare", aldin=True,
-                                  id_=f"text-{i}-{fata}", tinta=cheie("armare", i, fata)))
-
-    def reazem(self, i: int) -> None:
-        """Barele de pe reazemul dintre deschiderile i − 1 și i (sau de la un capăt al grinzii)."""
-        n = len(self.geo)
-        st, dr = self.geo[i - 1] if i > 0 else None, self.geo[i] if i < n else None
-        f_st = self.xs[i - 1] + st.L - st.dr_in if st else 0.0
-        f_dr = self.xs[i] + dr.st_in if dr else 0.0
-        if st and dr and self._comun(i, st, dr, f_st, f_dr):
-            return
-        for z, j, fata, x, ancora in ((st, i - 1, "dr", f_st - 40, "dreapta"), (dr, i, "st", f_dr + 40, "stanga")):
-            if z is not None:
-                A.bare_reazem(self.P, z, j, fata, f_st if fata == "dr" else f_dr)
-                self._eticheta(j, fata, text_armare(z.arm[fata]), x, ancora)
-                self.capete.append((j, fata, x, ancora))
-
-    def _comun(self, i: int, st: Geometrie, dr: Geometrie, f_st: float, f_dr: float) -> bool:
-        """Armătura comună peste reazem: toată, sau numai rândul 1 cu călăreți pe fiecare parte."""
-        d, a, b = self.g.deschideri[i], st.arm["dr"], dr.arm["st"]
-        rand1 = d.rand1_comun_cu_precedenta
-        if not ((self.g.armare_continua or rand1) and not d.separata_de_precedenta and a and b
-                and (a[0] == b[0] if rand1 else a == b)):
-            return False
-        A.bare_comune(self.P, st, dr, i, f_st, f_dr, 1 if rand1 else len(a))
-        cx = (f_st + f_dr) / 2
-        self._eticheta(i, "st", f"{text_armare(a[:1])} continuu" if rand1 else text_armare(a), cx, "centru")
-        if rand1:
-            for z, j, fata, x, spre in ((st, i - 1, "dr", f_st, -1), (dr, i, "st", f_dr, 1)):
-                if len(z.arm[fata]) > 1:
-                    A.bare_reazem(self.P, z, j, fata, x, primul_rand=2)
-                    self.sus.pune(self.P.text(f"D{j + 1} +{text_armare(z.arm[fata][1:])} călăreți", x + spre * 40,
-                                              -170 * self.k, TEXT_MIC, "dreapta" if spre < 0 else "stanga",
-                                              strat="armare", aldin=True, id_=f"text-{j}-{fata}-calareti",
-                                              tinta=cheie("armare", j, fata)))
-        self.comune.append((i, cx))
-        return True
+                                  id_=f"text-{i}-{fata}" + ("-calareti" if calareti else ""),
+                                  tinta=cheie("armare", i, fata)))
 
     # -------------------------------------------------------- rapoarte
 
@@ -198,7 +136,6 @@ def ansamblu(g: GrindaProiect, transferuri=(), *, titlu: bool = True, scara: flo
         P.text("Grinda nu are deschideri.", 0, 0, TEXT, rol="nota")
         return P.desen(nume)
     a = _Ansamblu(g, scara)
-    a.reazeme()
     for i in range(len(a.geo)):
         a.deschidere(i)
     for i in range(len(a.geo) + 1):

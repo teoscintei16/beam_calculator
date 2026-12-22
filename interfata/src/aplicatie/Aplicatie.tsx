@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useOperatie } from '@/api/folosire';
 import { useIntrebare } from '@/comune/confirmare';
@@ -41,6 +41,16 @@ function comenzileProgramului(context: Context): Comanda[] {
   ];
 }
 
+/** Pornit cu un proiect (dublu clic pe fișier): direct la etaj, nu la Start. */
+function useEcranInitial(context: Context | null) {
+  const asezat = useRef(false);
+  useLayoutEffect(() => {
+    if (!context || asezat.current) return;
+    asezat.current = true;
+    if (context.proiect.cale) mergiLa('etaj');
+  }, [context]);
+}
+
 export function Aplicatie() {
   const aplicatie = useOperatie('aplicatie.stare', {});
   const proiect = useOperatie('proiect.stare', {});
@@ -56,6 +66,7 @@ export function Aplicatie() {
   useEffect(() => {
     if (context) document.title = `${context.proiect.modificat ? '• ' : ''}${context.proiect.nume} – Grinzi`;
   }, [context]);
+  useEcranInitial(context);
 
   if (!context)
     return (

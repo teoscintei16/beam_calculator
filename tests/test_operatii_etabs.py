@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from beam_calculator.aplicatie import registru
@@ -110,6 +112,14 @@ def test_import_repetat_si_inlocuire(mediu):
     assert [g.id for g in s.proiect.grinzi] == r["ids"] and len(s.proiect.grinzi[0].deschideri) == 3
     s.anuleaza()
     assert len(s.proiect.grinzi[0].deschideri) == 1
+
+
+def test_import_din_toate_etajele(mediu):
+    s = conectat(mediu)
+    s.etabs.model.date = replace(s.etabs.model.date, etaje=["S1"])  # geometria simulată are alte nume de etaje decât modelul simulat
+    r = op.importa(s, lucrare())
+    assert r["adaugate"] == len(s.proiect.grinzi) > 0 and not r["erori"]
+    assert op.importa(s, lucrare())["sarite"] == r["adaugate"]
 
 
 def test_import_cu_lista_si_ductilitate(mediu):

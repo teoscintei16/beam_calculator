@@ -85,8 +85,10 @@ def _recalculeaza(grinzi, pr: Proiect, fara_reazem_comun=()) -> None:
         calculeaza_grinda(x, prag, activ and x.id not in fara_reazem_comun, pr.reguli_armare)
 
 
-def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:
-    """Încearcă redistribuirile în ordine pentru `g`; modifică proiectul doar dacă se găsește o armare."""
+def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI, progres=None) -> Rezolvare:
+    """Încearcă redistribuirile în ordine pentru `g`; modifică proiectul doar dacă se găsește o armare. `progres(k, n,
+    text)` se cheamă înaintea fiecărei căutări; o excepție ridicată de el oprește lucrul la mijloc (proiectul rămâne
+    cum era atunci, deci cine vrea să poată opri dă o copie)."""
     from .propunere import Reguli, aplica, propune
     reguli = deepcopy(reguli or (Reguli.din_dict(pr.reguli_armare) if pr.reguli_armare else Reguli()))
     r_camp = deepcopy(reguli)
@@ -95,7 +97,12 @@ def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:
     inst = _instantaneu(pr)
     atinse: dict[str, GrindaProiect] = {}
 
+    def anunta(text: str) -> None:
+        if progres:
+            progres(len(rez.folosite), len(pasi) + 1, text)
+
     def incearca(eticheta: str) -> bool:
+        anunta(f"{eticheta}: se caută armarea")
         p = propune(g, r_camp)
         if p.ok and p.solutie.ok_etrieri and all(v["ok"] for v in p.verificare):
             aplica(g, p.solutie)
@@ -110,7 +117,9 @@ def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:
     if incearca("Reazemele grinzii" + (" + reazem → câmp" if "camp" in pasi else "")):
         return _final(pr, rez, atinse, True, inst)
     s_camp = rc.Setari.din_reguli(r_camp)
-    if "camp" in pasi:  # δ parțial (≤ limită) pe țintă, ca pașii următori să vadă momentele reduse
+    if "camp" in pasi:
+        anunta("Reazem → câmp: se caută δ necesar")
+        # δ parțial (≤ limită) pe țintă, ca pașii următori să vadă momentele reduse
         delte, motive = rc.necesar(g, r_camp, s_camp, partial=True)
         if delte is not None:
             rc.seteaza(g, delte, s_camp, "necesar")
@@ -119,20 +128,22 @@ def rezolva(pr: Proiect, g: GrindaProiect, reguli=None, pasi=PASI) -> Rezolvare:
             rez.pasi.append("Reazem → câmp: " + "; ".join(rc.text(g)))
         rez.pasi += [f"   {m}" for m in motive]
     if "plan" in pasi:
+        anunta("În plan: se verifică grinzile paralele")
         an = rp.analizeaza(pr, g, reguli, partial=True)
         rez.pasi += ["   " + x for x in rp.text(an).splitlines()]
         if an.aplicabil:
-            for x, _st in rp.aplica_si_rearmeaza(pr, an, r_camp):
+            for x, _st in rp.aplica_si_rearmeaza(pr, an, r_camp, anunta):
                 atinse[x.id] = x
             rez.folosite.append("plan")
             _recalculeaza(list(atinse.values()), pr)
             if incearca("După redistribuirea în plan"):
                 return _final(pr, rez, atinse, True, inst)
     if "verticala" in pasi:
+        anunta("Pe verticală: se verifică etajele vecine")
         an = rv.analizeaza(pr, g, reguli)
         rez.pasi += ["   " + x for x in rv.text(an).splitlines()]
         if an.aplicabil:
-            for x, _st in rv.aplica_si_rearmeaza(pr, an, r_camp):
+            for x, _st in rv.aplica_si_rearmeaza(pr, an, r_camp, anunta):
                 atinse[x.id] = x
             rez.folosite.append("verticala")
             _recalculeaza(list(atinse.values()), pr)

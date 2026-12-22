@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Wand } from 'lucide-react';
 import type { AnalizaRedistribuire, DetaliiGrinda, RezultatAutomat, RezultatRedistribuire } from '@/api/tipuri';
-import { useActiune, useLucrare, useOperatie } from '@/api/folosire';
+import { useActiune, useClient, useLucrare, useOperatie } from '@/api/folosire';
 import { cate } from '@/comune/formatare';
 import { anunta, anuntaEroarea } from '@/comune/notificari';
 import { Buton, Incarcare } from '@/comune/ui';
 import { Sectiune } from '../panou/Sectiune';
+import { DesenLegaturi, PANOU } from './DesenLegaturi';
 import { Transfer } from './Transfer';
 
 const DIRECTII = [
@@ -21,9 +22,10 @@ export function PanouRedistribuiri({ detalii }: { detalii: DetaliiGrinda }) {
   return (
     <>
       <Automat id={detalii.rezumat.id} />
-      {intreGrinzi.map((d) => <Directie key={d.cheie} id={detalii.rezumat.id} {...d} />)}
+      {intreGrinzi.map((d) => <Directie key={d.cheie} id={detalii.rezumat.id} revizie={detalii.revizie} {...d} />)}
       {intreGrinzi.length > 0 && <Transfer detalii={detalii} />}
       <Active id={detalii.rezumat.id} />
+      {DIRECTII.map((d) => <Aplicata key={d.cheie} id={detalii.rezumat.id} {...d} />)}
     </>
   );
 }
@@ -31,7 +33,7 @@ export function PanouRedistribuiri({ detalii }: { detalii: DetaliiGrinda }) {
 const rezumat = (r: RezultatRedistribuire) => anunta(`${r.ok ? 'Redistribuit' : 'Redistribuit parțial'}: ${cate(r.grinzi.length, 'grindă recalculată', 'grinzi recalculate')}.`);
 
 function Automat({ id }: { id: string }) {
-  const { porneste, ruleaza, opreste } = useLucrare('redistribuiri.automat');
+  const { porneste, ruleaza, opreste, stare } = useLucrare('redistribuiri.automat');
   const [r, setR] = useState<RezultatAutomat | null>(null);
   const ruleazaAcum = async () => {
     try {
@@ -49,29 +51,49 @@ function Automat({ id }: { id: string }) {
         <Buton fel="principal" pictograma={<Wand size={14} />} disabled={ruleaza} onClick={() => void ruleazaAcum()}>{ruleaza ? 'Se caută' : 'Caută automat'}</Buton>
         {ruleaza && <Buton onClick={opreste}>Oprește</Buton>}
       </div>
+      {ruleaza && stare?.text && <p className="ui-note" role="status">{stare.text}</p>}
       {r && !r.ok && <p className="nota-redistribuire">Nici cu toate redistribuirile armătura nu ajunge. Proiectul a rămas neschimbat; deficitul e în jurnal.</p>}
       {r && <details className="ui-details"><summary>Jurnalul căutării</summary><pre className="jurnal">{r.jurnal.join('\n')}</pre></details>}
     </Sectiune>
   );
 }
 
-function Directie({ id, cheie, titlu, detaliu }: { id: string; cheie: 'plan' | 'verticala'; titlu: string; detaliu: string }) {
+function Directie({ id, revizie, cheie, titlu, detaliu }: { id: string; revizie: number; cheie: 'plan' | 'verticala'; titlu: string; detaliu: string }) {
   const analiza = useActiune(`redistribuiri.analiza_${cheie}`), aplica = useActiune(`redistribuiri.aplica_${cheie}`);
-  const a: AnalizaRedistribuire | undefined = analiza.data;
-  const scrie = () => aplica.mutate({ id }, { onSuccess: (r) => { rezumat(r); analiza.reset(); }, onError: anuntaEroarea });
+  const client = useClient();
+  const [facutaLa, setFacutaLa] = useState<number | null>(null);
+  // după orice modificare a grinzii (și după aplicarea celeilalte direcții) analiza veche nu mai e adevărată
+  const a: AnalizaRedistribuire | undefined = facutaLa === revizie ? analiza.data : undefined;
+  const analizeaza = () => {
+    setFacutaLa(revizie);
+    analiza.mutate({ id }, {
+      // desenul vechi poate fi de dinaintea unei modificări la o grindă vecină
+      onSuccess: () => void client.invalidateQueries({ queryKey: ['redistribuiri.desen'] }), onError: anuntaEroarea,
+    });
+  };
+  const scrie = () => aplica.mutate({ id }, { onSuccess: rezumat, onError: anuntaEroarea });
   return (
-    <Sectiune titlu={titlu} actiune={<Buton mic disabled={analiza.isPending} onClick={() => analiza.mutate({ id }, { onError: anuntaEroarea })}>Analizează</Buton>}>
+    <Sectiune titlu={titlu} actiune={<Buton mic disabled={analiza.isPending} onClick={analizeaza}>Analizează</Buton>}>
       <p className="ui-note">{detaliu}</p>
       {analiza.isPending && <Incarcare randuri={3} />}
       {a && (
         <>
           <p>{!a.necesara ? 'Nu este necesară: armătura maximă ajunge.' : a.aplicabila ? 'Grinzile vecine pot prelua deficitul.' : 'Grinzile vecine nu au destulă rezervă.'}</p>
-          <details className="ui-details" open={a.necesara}><summary>Analiza</summary><pre className="jurnal">{a.text}</pre></details>
-          {a.aplicabila && <Buton fel="principal" disabled={aplica.isPending} onClick={scrie}>Aplică și rearmează</Buton>}
+          {a.necesara && <DesenLegaturi id={id} directie={cheie} sursa="analiza" />}
+          {a.avertizari.map((t) => <p key={t} className="nota-redistribuire">{t}</p>)}
+          {a.aplicabila && <Buton fel="principal" disabled={aplica.isPending} onClick={scrie}>{aplica.isPending ? 'Se rearmează' : 'Aplică și rearmează'}</Buton>}
+          <details className="ui-details"><summary>Detalii</summary><pre className="jurnal">{a.text}</pre></details>
         </>
       )}
     </Sectiune>
   );
+}
+
+/** Transferurile deja aplicate pe o direcție, fie că grinda cedează, fie că preia. */
+function Aplicata({ id, cheie, titlu }: { id: string; cheie: 'plan' | 'verticala'; titlu: string }) {
+  const { data } = useOperatie('redistribuiri.desen', { id, directie: cheie, sursa: 'proiect', loc: PANOU }, { pastreaza: false });
+  if (!data || data.mutat <= 0) return null;
+  return <Sectiune titlu={`${titlu}, aplicat`}><DesenLegaturi id={id} directie={cheie} sursa="proiect" /></Sectiune>;
 }
 
 function Active({ id }: { id: string }) {

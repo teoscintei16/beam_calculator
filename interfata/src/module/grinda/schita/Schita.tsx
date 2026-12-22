@@ -2,7 +2,7 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEf
 import type { Desen, DetaliiGrinda, FataGrinda } from '@/api/tipuri';
 import { useOperatie } from '@/api/folosire';
 import { clase } from '@/comune/clase';
-import { DesenArmare, straturiAscunse } from '@/comune/desen';
+import { CursorDiagrame, DesenArmare, Indici, straturiAscunse } from '@/comune/desen';
 import { useVedere } from '@/comune/vedere';
 import { useCereri } from '../cereri';
 import { descrieCheia, eReazem } from '../date';
@@ -14,6 +14,8 @@ import { useCadru } from './useCadru';
 import { MARGINE } from './useLocEcran';
 import { useTragere, zonaLa } from './useTragere';
 
+const NOTA_BARE = 'Lungimile barelor sunt schematice; ancorarea și înnădirile nu sunt calculate.';
+
 interface Proprietati {
   desen: Desen;
   detalii: DetaliiGrinda;
@@ -21,6 +23,7 @@ interface Proprietati {
   /** Se arată o variantă propusă: nu se editează, iar secțiunile schimbate sunt marcate. */
   schimbate: readonly FataGrinda[] | null;
   lucreaza: boolean;
+  /** Ce se vede (o variantă propusă), scris sub schiță în locul notei. */
   children?: ReactNode;
 }
 
@@ -47,7 +50,7 @@ export function Schita({ desen, detalii, ecran, schimbate, lucreaza, children }:
     e.preventDefault();
     f();
   };
-  const editabila = schimbate === null;
+  const editabila = schimbate === null, eforturi = desen.vedere === 'eforturi';
   const zonaDe = (e: MouseEvent) => {
     const m = vedere.continut.current?.getScreenCTM?.();
     if (!m) return null;
@@ -57,7 +60,7 @@ export function Schita({ desen, detalii, ecran, schimbate, lucreaza, children }:
   const reazemAles = aleasa && eReazem(aleasa.sectiune) ? { deschidere: aleasa.deschidere, sectiune: aleasa.sectiune } : null;
   return (
     <div className={clase('schita', lucreaza && 'lucreaza', tragere && 'trage')} onKeyDown={tasta}>
-      <svg ref={vedere.svg} role="group" aria-label={`Schița armării: ${desen.titlu}`}
+      <svg ref={vedere.svg} role="group" aria-label={`${eforturi ? 'Diagramele de eforturi' : 'Schița armării'}: ${desen.titlu}`}
         onClick={(e) => {
           if (aTras()) return;
           const z = editabila ? zonaDe(e) : null;
@@ -65,7 +68,7 @@ export function Schita({ desen, detalii, ecran, schimbate, lucreaza, children }:
         }}
         onDoubleClick={(e) => {
           const z = zonaDe(e);
-          if (z && desen.vedere === 'ansamblu') arata(z.deschidere);
+          if (z && ecran.deschidere === null) arata(z.deschidere);
         }}>
         <g ref={vedere.continut}>
           <DesenArmare key={vederea} desen={desen} ascunse={straturiAscunse(setari)} aleasa={aleasa} alege={editabila ? alegeCheia : undefined} descrie={descrieCheia} />
@@ -76,15 +79,15 @@ export function Schita({ desen, detalii, ecran, schimbate, lucreaza, children }:
                   aleasa?.deschidere === z.deschidere && aleasa.sectiune === z.sectiune && 'aleasa')} />
             ))}
           </g>
-          {editabila && redistribuiri.active && <Manere zone={desen.zone} activ={reazemAles} />}
+          {editabila && !eforturi && redistribuiri.active && <Manere zone={desen.zone} activ={reazemAles} />}
+          {eforturi && <CursorDiagrame svg={vedere.svg} continut={vedere.continut} diagrame={desen.diagrame} />}
           {tragere && <SageataTrasa tragere={tragere} zone={desen.zone} admisa={(z) => redistribuiri.admisa(tragere.dela, z)} eticheta={redistribuiri.eticheta(tragere.dela, tragere.tinta)} />}
         </g>
       </svg>
       <div className="schita-subsol">
-        <p className="nota-schita">Lungimile barelor sunt schematice; ancorarea și înnădirile nu sunt calculate.</p>
+        {children || <p className="nota-schita" title={desen.nota || undefined}><Indici text={desen.nota || NOTA_BARE} /></p>}
         <Unelte vedere={vedere} />
       </div>
-      {children}
     </div>
   );
 }

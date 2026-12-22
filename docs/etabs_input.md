@@ -101,6 +101,10 @@ la sfârșit, inclusiv la eroare sau la oprire. `preincarca(bare, combinații, p
 deschid una proprie. Selecția de afișare: ETABS 22 completează lista cu nume goale și întoarce cod 1 când nu e nimic
 selectat, deci se păstrează numele nevide, iar codul se ignoră.
 
+Din aceleași citiri rămâne în `etabs["infasuratoare_M"]` înfășurătoarea momentelor din combinația seismică, ca
+(x relativ 0…1, M_max, M_min) pe toată deschiderea, la import și la recitire. Servește numai la desenul diagramelor;
+calculul folosește în continuare cele trei secțiuni. Proiectele mai vechi nu o au până la recitire.
+
 **Combinațiile** (`combinatii.py`): `seismice_lipsa` întoarce combinațiile seismice ale modelului pe care selecția nu le
 cuprinde; înfășurătorile se desfac recursiv, iar o componentă cu alt factor decât 1 nu contează ca acoperită. Pentru M
 se poate da o listă „A; B; C”: programul ia maximul și minimul pe fiecare stație din toate. Pentru V_G rămâne o

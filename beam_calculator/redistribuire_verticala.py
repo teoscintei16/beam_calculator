@@ -672,18 +672,28 @@ def scrie(pr: Proiect, g: GrindaProiect, sensuri: list[AnalizaSens], tip_: str, 
     return list(atinse.values())
 
 
-def aplica_si_rearmeaza(pr: Proiect, analiza: AnalizaVerticala, reguli=None) -> list[tuple[GrindaProiect, str]]:
+def aplica_si_rearmeaza(pr: Proiect, analiza: AnalizaVerticala, reguli=None, progres=None
+                        ) -> list[tuple[GrindaProiect, str]]:
     """`aplica`, apoi (cu `Setari.rearmare`) propune și aplică armarea grinzilor atinse. Întoarce (grinda, starea
     propunerii: „ok” / „insuficient” / „date” / „—” fără re-armare). Recalculul rămâne în grija apelantului."""
+    return rearmeaza(pr, aplica(pr, analiza), analiza.setari, reguli, progres)
+
+
+def rearmeaza(pr: Proiect, atinse: list[GrindaProiect], setari, reguli=None, progres=None
+              ) -> list[tuple[GrindaProiect, str]]:
+    """Propune și aplică armarea grinzilor atinse, dacă `setari.rearmare`; comună redistribuirilor pe verticală și în
+    plan. `progres(text)`, dacă există, se cheamă înaintea fiecărei grinzi și poate opri lucrarea cu o excepție."""
     from .propunere import Reguli
     from .propunere import aplica as aplica_armarea
     from .propunere import propune
     reguli = reguli or (Reguli.din_dict(pr.reguli_armare) if pr.reguli_armare else Reguli())
     out = []
-    for x in aplica(pr, analiza):
-        if not analiza.setari.rearmare:
+    for x in atinse:
+        if not setari.rearmare:
             out.append((x, "—"))
             continue
+        if progres:
+            progres(f"Se rearmează {x.titlu} / {x.etaj}")
         p = propune(x, reguli)
         if p.ok:
             aplica_armarea(x, p.solutie)

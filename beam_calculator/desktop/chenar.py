@@ -51,6 +51,29 @@ def zona_de_lucru(u, hwnd) -> wintypes.RECT:
     return info.lucru
 
 
+class _Asezare(ctypes.Structure):  # WINDOWPLACEMENT
+    _fields_ = [("marime", wintypes.UINT), ("semne", wintypes.UINT), ("stare", wintypes.UINT),
+                ("minim", wintypes.POINT), ("maxim", wintypes.POINT), ("normal", wintypes.RECT)]
+
+
+MAXIMIZATA, NORMALA = 3, 1
+
+
+def citeste_locul(hwnd: int) -> list[int]:
+    """[stânga, sus, dreapta, jos, maximizată]: locul ferestrei nemaximizate și starea ei."""
+    a = _Asezare(marime=ctypes.sizeof(_Asezare))
+    ctypes.windll.user32.GetWindowPlacement(wintypes.HWND(hwnd), ctypes.byref(a))
+    r = a.normal
+    return [r.left, r.top, r.right, r.bottom, int(a.stare == MAXIMIZATA)]
+
+
+def pune_locul(hwnd: int, loc: list[int]) -> None:
+    """Așază fereastra ca în `citeste_locul`. Dacă monitorul de atunci lipsește, Windows o aduce pe ecran."""
+    a = _Asezare(marime=ctypes.sizeof(_Asezare))
+    a.stare, a.normal = MAXIMIZATA if loc[4] else NORMALA, wintypes.RECT(*loc[:4])
+    ctypes.windll.user32.SetWindowPlacement(wintypes.HWND(hwnd), ctypes.byref(a))
+
+
 def _pe_fir(fereastra, f) -> None:
     """Rulează `f(hwnd)` pe firul ferestrei. O eroare lasă fereastra simplă, fără chenar."""
     try:
@@ -63,9 +86,13 @@ def _pe_fir(fereastra, f) -> None:
         traceback.print_exc()
 
 
-def pregateste(fereastra) -> None:
-    """Pune stilul redimensionabil și preia calculul cadrului."""
-    _pe_fir(fereastra, _preia_cadrul)
+def pregateste(fereastra, loc: list[int] | None = None) -> None:
+    """Pune stilul redimensionabil, preia calculul cadrului și, la cerere, așază fereastra (vezi `citeste_locul`)."""
+    def f(hwnd: int) -> None:
+        _preia_cadrul(hwnd)
+        if loc:
+            pune_locul(hwnd, loc)
+    _pe_fir(fereastra, f)
 
 
 def trage(fereastra, zona: str) -> None:

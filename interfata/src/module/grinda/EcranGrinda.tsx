@@ -39,12 +39,12 @@ export function EcranGrinda({ parametri }: { parametri: Parametri }) {
 
 function Grinda({ detalii }: { detalii: DetaliiGrinda }) {
   const id = detalii.rezumat.id;
-  const ecran = useStareEcran(detalii.deschideri.length);
+  const { module, setari } = useOperatie('aplicatie.stare', {}).data ?? {};
+  const ecran = useStareEcran(detalii.deschideri.length, !!module && module.diagrame !== false);
   const { deschidePanoul } = ecran;
   const propunere = usePropunere(id, useCallback(() => deschidePanoul('context'), [deschidePanoul]));
   const locul = useRef<HTMLDivElement>(null);
-  const setari = useOperatie('aplicatie.stare', {}).data?.setari;
-  const { desen, eroare } = useDesen(id, ecran.deschidere, setari?.['desen.sectiuni'] !== false, propunere.previzualizare, useLocEcran(locul));
+  const { desen, eroare } = useDesen(id, ecran.strat, ecran.deschidere, setari?.['desen.sectiuni'] !== false, propunere.previzualizare, useLocEcran(locul));
   return (
     <div className="ecran-grinda">
       <Antet detalii={detalii} ecran={ecran} propunere={propunere} />

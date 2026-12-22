@@ -48,6 +48,7 @@ from .furnizor import (
     _eforturi_statii,
     _verifica_combinatii,
     extreme_statii,
+    infasuratoare_M,
     text_ductilitate,
 )
 from ..date_intrare import ClasaDuctilitate
@@ -496,6 +497,7 @@ def citeste_deschidere(
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(grav), extreme=extreme_statii(seism, grav),
+        infasuratoare_M=infasuratoare_M(seism),
         ductilitate_presupusa=None if dc else presupusa, ductilitate_motiv="" if dc else motiv,
     )
 

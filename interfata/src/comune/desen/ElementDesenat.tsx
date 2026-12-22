@@ -3,6 +3,7 @@ import { type CSSProperties, memo } from 'react';
 import { motion, steps } from 'motion/react';
 import { clase } from '../clase';
 import { linie, tranzitie } from '../miscare';
+import { CurbaDesenata } from './CurbaDesenata';
 import { NumarDesenat } from './NumarDesenat';
 import { TextCuIndici } from './TextCuIndici';
 import { cale, caleCurba, type ElementDesen, mijlocCurba, type SageataDesen, varf } from './tipuri';
@@ -40,6 +41,8 @@ export const ElementDesenat = memo(function ElementDesenat({ e, intarziere }: Pr
           <text x={(e.x1 + e.x2) / 2} y={e.y - (1.2 - CENTRARE) * e.marime} fontSize={e.marime} textAnchor="middle">{e.text}</text>
         </motion.g>
       );
+    case 'curba':
+      return <CurbaDesenata e={e} clasa={clasa} intarziere={intarziere} />;
     case 'sageata':
       return <Sageata e={e} clasa={clasa} intarziere={intarziere} />;
   }

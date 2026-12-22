@@ -37,9 +37,13 @@ export const DesenArmare = memo(function DesenArmare({ desen, ascunse, aleasa = 
   );
 });
 
-/** Cheia React: aceeași cât timp elementul arată la fel. Rapoartele o păstrează, ca numărul să continue de unde era. */
+/**
+ * Cheia React: aceeași cât timp elementul arată la fel. Rapoartele și curbele o păstrează, ca numărul să continue de unde
+ * era, iar curba să curgă spre forma nouă.
+ */
 function semnatura(e: ElementDesen): string {
   if (e.tip === 'traseu') return `${e.id}|${e.grosime}|${e.linii.length}|${e.linii[0]?.join(';')}|${e.linii.at(-1)?.join(';')}`;
+  if (e.tip === 'curba') return `${e.id}|${e.puncte.length}|${e.stare}`;
   if (e.tip === 'text' && !e.numar) return `${e.id}|${e.text}`;
   return e.id;
 }
@@ -66,6 +70,9 @@ function Tinta({ e, activa, alege, descrie, children }: Pick<PropDesen, 'alege' 
 const Hasuri = () => (
   <defs>
     <pattern id="hasura-perete" width="80" height="80" patternUnits="userSpaceOnUse"><path d="M0 80L80 0" /></pattern>
+    {(['nu', 'redistribuire'] as const).map((stare) => (
+      <pattern key={stare} id={`hasura-${stare}`} width="60" height="60" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V60" /></pattern>
+    ))}
     <pattern id="hasura-grinda" width="80" height="80" patternUnits="userSpaceOnUse"><path d="M0 80L80 0M0 0L80 80" /></pattern>
   </defs>
 );

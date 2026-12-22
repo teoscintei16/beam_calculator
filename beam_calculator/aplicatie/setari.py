@@ -60,6 +60,8 @@ SCHEMA: tuple[Setare, ...] = (
     Setare("aspect.densitate", "alegere", "normala", "Densitate", A, variante=(("aerisita", "Aerisită"),
                                                                                ("normala", "Normală"),
                                                                                ("compacta", "Compactă"))),
+    Setare("aspect.loc_fereastra", "comutator", True, "Ține minte locul ferestrei", A,
+           "Fereastra se deschide unde ai închis-o, cu aceeași mărime."),
     Setare("desen.color", "comutator", True, "Culoare în desene", D, "Oprit: totul în tonuri de gri."),
     Setare("desen.culoare_armare", "culoare", "#f09595", "Culoarea armăturii longitudinale", D),
     Setare("desen.culoare_etrieri", "culoare", "#85b7eb", "Culoarea etrierilor", D),

@@ -7,10 +7,14 @@ from copy import deepcopy
 
 import pytest
 
+from beam_calculator import avertizari
 from beam_calculator import redistribuire as red
 from beam_calculator import redistribuire_camp as rc
+from beam_calculator import redistribuire_plan as rp
+from beam_calculator import redistribuire_verticala as rv
 from beam_calculator.aplicatie import registru
 from beam_calculator.aplicatie.erori import EroareAplicatie
+from beam_calculator.aplicatie.operatii.grinda import calculeaza_grinzi
 from beam_calculator.aplicatie.sesiune import Sesiune
 from beam_calculator.aplicatie.setari import Setari
 from beam_calculator.cli import calculeaza_grinda
@@ -90,16 +94,94 @@ def test_transfer_ales_intre_grinzi_si_anulare(s):
         apel(s, "transfera", id=g.id, deschidere=0, fata="st", spre=["alta"], reducere=0.01)
 
 
+def supraincarca(s, peste=1.03):
+    """Prima grindă ajunge cu `peste` mai încărcată decât poate duce armarea maximă din reguli, vecinele cu 0.85."""
+    g = s.proiect.grinzi[0]
+    cap = rv.capacitate_maxima(g, avertizari.reguli_din(s.proiect.reguli_armare))
+    f = min(rv._cap(rv._momente_efective(d.intrari, sens), c) for d, c in zip(g.deschideri, cap) for sens in rv.SENSURI)
+    ef = deepcopy(g.deschideri[0].intrari["eforturi"])
+    with s.modifica("Eforturi mai mari") as p:
+        for x in p.grinzi:
+            k = f * (peste if x is g else 0.85)
+            for d in x.deschideri:
+                d.intrari["eforturi"] = {c: {**v, "M_max": v["M_max"] * k, "M_min": v["M_min"] * k}
+                                         for c, v in ef.items()}
+            calculeaza_grinda(x)
+    return g
+
+
 @pytest.mark.parametrize("directie", ["plan", "verticala"])
-def test_analiza_si_aplicarea(s, directie):
+def test_analiza_neaplicabila_nu_schimba_nimic(s, directie):
     g = s.proiect.grinzi[0]
     a = apel(s, f"analiza_{directie}", id=g.id)
-    assert a["text"]
-    if not a["aplicabila"]:
-        revizie = s.revizie
-        with pytest.raises(EroareAplicatie) as e:
-            apel(s, f"aplica_{directie}", id=g.id)
-        assert e.value.cod == "redistribuire_neaplicabila" and s.revizie == revizie
+    assert a["text"] and not a["necesara"] and not a["aplicabila"]
+    revizie = s.revizie
+    with pytest.raises(EroareAplicatie) as e:
+        apel(s, f"aplica_{directie}", id=g.id)
+    assert e.value.cod == "redistribuire_neaplicabila" and s.revizie == revizie
+
+
+@pytest.mark.parametrize("directie", ["plan", "verticala"])
+def test_aplica_rearmeaza_tot_ce_atinge_intr_un_singur_pas(s, directie):
+    with s.modifica("Limite", None) as p:
+        p.reguli_armare = {"redistribuire_plan_limita": 0.1, "redistribuire_verticala_limita": 0.1}
+    g = supraincarca(s)
+    assert apel(s, f"analiza_{directie}", id=g.id)["aplicabila"]
+    propus = apel(s, "desen", id=g.id, directie=directie, sursa="analiza")
+    inainte = deepcopy(s.proiect)
+    r = apel(s, f"aplica_{directie}", id=g.id)
+    participa = {x["id"] for x in propus["grinzi"] if x["cedat"] or x["preluat"]}
+    assert r["ok"] and {x["id"] for x in r["grinzi"]} == participa
+    copie = deepcopy(s.proiect)  # rezultatele sunt cele ale unui calcul nou, cu factorii și armarea de acum
+    calculeaza_grinzi(copie, copie.grinzi)
+    assert [d.rezultat for x in copie.grinzi for d in x.deschideri] == [
+        d.rezultat for x in s.proiect.grinzi for d in x.deschideri]
+    aplicat = apel(s, "desen", id=g.id, directie=directie, sursa="proiect")
+    assert aplicat["mutat"] == pytest.approx(propus["mutat"], abs=0.1) and aplicat["mutat"] > 0
+    s.anuleaza()
+    assert s.proiect == inainte
+    assert apel(s, "desen", id=g.id, directie=directie, sursa="proiect")["mutat"] == 0
+
+
+def test_desenul_si_textul_folosesc_aceeasi_analiza(s, monkeypatch):
+    g, apeluri, analizeaza = s.proiect.grinzi[0], [], rv.analizeaza
+    monkeypatch.setattr(rv, "analizeaza", lambda *a, **k: apeluri.append(1) or analizeaza(*a, **k))
+    apel(s, "analiza_verticala", id=g.id)
+    d = apel(s, "desen", id=g.id, directie="verticala", sursa="analiza", loc={"latime": 300, "inaltime": 200})
+    assert len(apeluri) == 1 and d["grinzi"][d["aleasa"]]["id"] == g.id
+    supraincarca(s)  # alt conținut: analiza veche nu mai e bună
+    d = apel(s, "desen", id=g.id, directie="verticala", sursa="analiza")
+    assert len(apeluri) == 2 and [x["etaj"] for x in d["grinzi"]] == ["E3", "E2"]
+    s.setari.seteaza_modul("redistribuire_verticala", False)
+    with pytest.raises(EroareAplicatie) as e:
+        apel(s, "desen", id=g.id, directie="verticala", sursa="analiza")
+    assert e.value.cod == "modul_oprit"
+    assert apel(s, "desen", id=g.id, directie="verticala", sursa="proiect")["mutat"] == 0
+
+
+def test_automat_se_opreste_intre_cautari(s, monkeypatch):
+    g = supraincarca(s, 1.3)
+    final, primite, ajuns = threading.Event(), [], []
+
+    def abonat(nume, d):
+        if nume == "lucrare" and d["stare"] != "ruleaza":
+            primite.append(d)
+            final.set()
+
+    def camp(*a, **k):  # prima etapă de după armarea obișnuită: aici se cere oprirea
+        s.lucrari.opreste(id_lucrare)
+        ajuns.append("camp")
+        return None, []
+
+    s.evenimente.aboneaza(abonat)
+    monkeypatch.setattr(rc, "necesar", camp)
+    monkeypatch.setattr(rp, "analizeaza", lambda *a, **k: ajuns.append("plan"))
+    inainte = deepcopy(s.proiect)
+    with s.lacat:  # lucrarea așteaptă lacătul sesiunii până când îi știm id-ul
+        id_lucrare = apel(s, "automat", id=g.id)["id"]
+    assert final.wait(180)
+    assert primite[0]["stare"] == "anulata" and ajuns == ["camp"]
+    assert s.proiect == inainte
 
 
 def test_modulul_oprit_refuza(s):

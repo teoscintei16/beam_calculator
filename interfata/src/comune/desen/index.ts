@@ -1,3 +1,4 @@
+export { CursorDiagrame } from './CursorDiagrame';
 export { DesenArmare } from './DesenArmare';
 export { Indici } from './TextCuIndici';
 export * from './tipuri';

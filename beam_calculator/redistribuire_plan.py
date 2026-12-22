@@ -182,22 +182,9 @@ def aplica(pr: Proiect, an: AnalizaPlan) -> list[GrindaProiect]:
     return rv.scrie(pr, an.grinda, an.sensuri, TIP, PREFIX)
 
 
-def aplica_si_rearmeaza(pr: Proiect, an: AnalizaPlan, reguli=None) -> list[tuple[GrindaProiect, str]]:
+def aplica_si_rearmeaza(pr: Proiect, an: AnalizaPlan, reguli=None, progres=None) -> list[tuple[GrindaProiect, str]]:
     """`aplica`, apoi (cu `Setari.rearmare`) propune și aplică armarea grinzilor atinse."""
-    from .propunere import Reguli
-    from .propunere import aplica as aplica_armarea
-    from .propunere import propune
-    reguli = reguli or (Reguli.din_dict(pr.reguli_armare) if pr.reguli_armare else Reguli())
-    out = []
-    for x in aplica(pr, an):
-        if not an.setari.rearmare:
-            out.append((x, "—"))
-            continue
-        p = propune(x, reguli)
-        if p.ok:
-            aplica_armarea(x, p.solutie)
-        out.append((x, p.status))
-    return out
+    return rv.rearmeaza(pr, aplica(pr, an), an.setari, reguli, progres)
 
 
 # ---------------------------------------------------------------- text

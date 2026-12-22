@@ -136,6 +136,28 @@ def test_etichetele_nu_se_suprapun(g):
                 assert not comun, (a["text"], b["text"])
 
 
+def test_textele_unei_deschideri_scurte_ocolesc_reazemele():
+    """Ca B277 + B276 + B271 de la E3: 3.40, 8.65 și 2.15 m, cu stâlpi de 1.2 m între ele."""
+    g = GrindaProiect(titlu="Scurtă", etaj="E3", deschideri=deschideri_manuale(3, 3.4))
+    for d, L in zip(g.deschideri, (3.4, 8.65, 2.15)):
+        d.intrari["L"] = L
+        d.intrari["eforturi"] = {"I": {"M_max": 280.0, "M_min": -430.0, "V_G": -109.0},
+                                 "camp": {"M_max": 283.0, "M_min": -160.0, "V_G": -44.0},
+                                 "J": {"M_max": 290.0, "M_min": -240.0, "V_G": -36.0}}
+        d.intrari["armare_detaliu"] = {k: [[[4, 22.0], [2, 16.0]], [[3, 20.0]]] for k in ("st", "jos", "dr")}
+        d.reazem_st = d.reazem_dr = {"tip": "stâlp", "zona": 0.4, "dincolo": 0.4}
+    calculeaza_grinda(g)
+    vederi = [lambda k: ansamblu(g, scara=k), lambda k: ansamblu(g, titlu=False, scara=k),
+              *(lambda k, i=i: deschidere(g, i, titlu=False, scara=k) for i in range(3))]
+    for fa in vederi:
+        for d in (fa(None), pentru_ecran(fa, 1040, 560)):
+            texte_ = [(e["text"], cutie(e)) for e in dupa(d, tip="text") if e["text"] != "|"]
+            restul = [(e["id"], cutie(e)) for e in d["elemente"] if e["strat"] == "reazem" or e["tip"] == "cota"]
+            for nr, (a, x) in enumerate(texte_):
+                for b, y in texte_[nr + 1:] + restul:
+                    assert not (x[0] < y[2] - 1 and y[0] < x[2] - 1 and x[1] < y[3] - 1 and y[1] < x[3] - 1), (a, b)
+
+
 def test_animatia_porneste_de_la_beton_la_cote(g):
     d = ansamblu(g)
     ordine = {rol: min(e["ordine"] for e in dupa(d, rol=rol)) for rol in ("beton", "bara", "etrier", "raport")}
@@ -175,6 +197,7 @@ def test_textele_se_citesc_la_incadrare(g, latime, inaltime):
 def test_indicii_din_svg(g):
     t = ca_svg(ansamblu(g))
     assert "M_Rd" not in t.split("</title>")[1] and ">Rd</tspan>" in t
+    assert 'xml:space="preserve"' in t  # altfel unele programe pierd spațiul de după indice
 
 
 def test_etrierii_pe_mai_multe_randuri(g):

@@ -13,11 +13,11 @@ from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Literal, TypedDict
-from uuid import uuid4
 
 from ...proiect import CAMPURI_ANTET, GrindaProiect, Proiect
 from ...raport import raport_proiect
 from ..erori import EroareAplicatie
+from ..fisiere import cu_extensia, nume_sigur, scrie_intreg
 from ..lucrari import Lucrare
 from ..registru import operatie
 from ..sesiune import Sesiune
@@ -174,37 +174,16 @@ def exporta(s: Sesiune, lucrare: Lucrare, cale: str | None = None, ids: list[str
     cale = cale or s.dialoguri.salveaza(FILTRE[format], _nume_fisier(s, grinzi if ids else None, format))
     if not cale:
         return None
-    destinatie = _cu_extensia(Path(cale), format)
+    destinatie = cu_extensia(Path(cale), format)
     n = 2 * len(grinzi) + 1
     text, _ = _compune(proiect, grinzi, alese, lucrare.progres)
     lucrare.progres(n - 1, n, "Se scrie PDF-ul…" if format == "pdf" else "Se salvează fișierul…")
-    _scrie(destinatie, (lambda t: s.tipar.pdf(text, str(t))) if format == "pdf"
-           else (lambda t: t.write_text(text, encoding="utf-8")))
+    scrie_intreg(destinatie, (lambda t: s.tipar.pdf(text, str(t))) if format == "pdf"
+                 else (lambda t: t.write_text(text, encoding="utf-8")), "Raportul")
     lucrare.progres(n, n, "Raport salvat.")
     return RaportExportat(cale=str(destinatie), grinzi=len(grinzi))
 
 
-def _cu_extensia(cale: Path, format: str) -> Path:  # noqa: A002
-    """Extensia potrivită formatului; un alt „punct” din nume (ex. „raport v1.2”) rămâne."""
-    if cale.suffix.lower() in ((".pdf",) if format == "pdf" else (".html", ".htm")):
-        return cale
-    alta = cale.suffix.lower() in (".pdf", ".html", ".htm")
-    return cale.with_suffix(f".{format}") if alta else cale.with_name(f"{cale.name}.{format}")
-
-
 def _nume_fisier(s: Sesiune, grinzi: list[GrindaProiect] | None, format: str) -> str:  # noqa: A002
     baza = grinzi[0].titlu if grinzi and len(grinzi) == 1 else s.cale.stem if s.cale else "proiect"
-    return "raport_" + "".join(c if c.isalnum() or c in "-+_" else "_" for c in baza) + f".{format}"
-
-
-def _scrie(destinatie: Path, scriitor: Callable[[Path], object]) -> None:
-    """Fișier întreg sau deloc: `scriitor` scrie alături, apoi fișierul se redenumește."""
-    temporar = destinatie.with_name(f"~{uuid4().hex[:12]}{destinatie.suffix}")  # încă nu există
-    try:
-        scriitor(temporar)
-        temporar.replace(destinatie)
-    except OSError as e:
-        raise EroareAplicatie(f"Raportul nu a putut fi salvat în „{destinatie}”: {e.strerror or e}. "
-                              "Închide fișierul dacă e deschis sau alege alt folder.", "fisier") from e
-    finally:
-        temporar.unlink(missing_ok=True)
+    return "raport_" + nume_sigur(baza) + f".{format}"

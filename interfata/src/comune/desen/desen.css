@@ -14,6 +14,7 @@
 .desen .d-etrieri { --culoare: var(--desen-etrieri); }
 .desen .d-inclinate { --culoare: var(--desen-inclinate); }
 .desen .d-redistribuire { --culoare: var(--desen-redistribuire); }
+.desen .d-capacitate,
 .desen .d-rapoarte,
 .desen .d-titlu { --culoare: var(--desen-text); }
 .desen .d-nota { --culoare: var(--desen-cote); }
@@ -43,6 +44,32 @@
 .desen rect.d-grinda { fill: url('#hasura-grinda'); }
 .desen pattern path { fill: none; stroke: var(--desen-beton-contur); stroke-width: 6; }
 .desen rect.d-etrieri { fill: none; stroke: var(--desen-etrieri); }
+
+/* Diagramele: eforturile sunt umplute discret, capacitatea e linia groasă, ce trece de ea e hașurat */
+.desen path.d-diagrama.plin { fill: var(--culoare); fill-opacity: 0.16; stroke: none; }
+.desen path.d-diagrama.plin.d-nu { fill: url('#hasura-nu'); fill-opacity: 1; }
+.desen path.d-diagrama.plin.d-redistribuire { fill: url('#hasura-redistribuire'); fill-opacity: 1; }
+.desen #hasura-nu path { stroke: var(--desen-text); stroke-width: 26; }
+.desen #hasura-redistribuire path { stroke: var(--desen-redistribuire); stroke-width: 26; }
+.linie-cursor { stroke: var(--accent); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.valori-cursor {
+  position: absolute;
+  z-index: 2;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(14px, -50%);
+}
+.valori-cursor.spre-stanga { transform: translate(calc(-100% - 14px), -50%); }
+.valori-cursor p { color: var(--text-3); font-size: var(--text-xs); }
+.valori-cursor th { padding-right: var(--space-3); color: var(--text-2); font-weight: var(--weight-regular); text-align: left; vertical-align: top; }
+.valori-cursor td { text-align: right; }
 
 /* Ce se poate alege */
 .desen .tinta { cursor: pointer; outline: none; }

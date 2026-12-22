@@ -103,11 +103,14 @@ def test_evenimentele_ajung_in_pagina(s):
 def test_dialogurile_intorc_o_cale(intors, cale):
     class Webview:
         class FileDialog:
-            OPEN, SAVE = 1, 2
+            OPEN, SAVE, FOLDER = 1, 2, 3
     f = FereastraSimulata(cale=intors)
     d = DialoguriFereastra(f, Webview)
     assert d.deschide("x (*.x)") == cale and d.salveaza("x (*.x)", "a.x") == cale
-    assert f.chemate[1]["save_filename"] == "a.x"
+    assert f.chemate[1]["save_filename"] == "a.x" and f.chemate[1]["file_types"] == ("x (*.x)",)
+    d.salveaza(["x (*.x)", "y (*.y)"], "a")
+    assert d.folder("C:/d") == cale and f.chemate[2]["file_types"] == ("x (*.x)", "y (*.y)")
+    assert f.chemate[3] == {"directory": "C:/d"}
 
 
 def test_zonele_de_redimensionare():
@@ -173,7 +176,7 @@ def test_tiparul_incarca_pagina_ascuns_si_inchide_mereu_fereastra(monkeypatch, t
         create.append(_FereastraTipar(url, se_incarca))
         return create[-1]
 
-    monkeypatch.setattr(TiparFereastra, "_tipareste", staticmethod(lambda f, cale: scrise.append(cale)))
+    monkeypatch.setattr(TiparFereastra, "_tipareste", staticmethod(lambda f, cale, _pagina: scrise.append(cale)))
     tipar, cale = TiparFereastra(SimpleNamespace(create_window=create_window)), tmp_path / "r.pdf"
     if se_incarca:
         tipar.pdf("<p>Ødiametru</p>", str(cale))
@@ -182,6 +185,19 @@ def test_tiparul_incarca_pagina_ascuns_si_inchide_mereu_fereastra(monkeypatch, t
             tipar.pdf("<p>Ødiametru</p>", str(cale))
     assert create[0].inchisa and create[0].pagina == "<p>Ødiametru</p>"
     assert scrise == ([str(cale.resolve())] if se_incarca else [])
+
+
+def test_imaginea_se_face_din_fereastra_ascunsa(monkeypatch, tmp_path):
+    create = []
+
+    def create_window(_titlu, url, **_):
+        create.append(_FereastraTipar(url, True))
+        return create[-1]
+
+    monkeypatch.setattr(TiparFereastra, "_imagine", staticmethod(lambda f, svg, latime: f"{svg}:{latime}".encode()))
+    cale = tmp_path / "d.png"
+    TiparFereastra(SimpleNamespace(create_window=create_window)).png("<svg/>", str(cale), 800)
+    assert cale.read_bytes() == b"<svg/>:800" and create[0].inchisa
 
 
 def test_pagina_construita_e_un_singur_fisier_complet():
@@ -246,6 +262,7 @@ def test_pornirea_leaga_fereastra_de_program(monkeypatch, tmp_path):
     f, = ferestre
     assert f.adresa == fereastra.PAGINA.as_uri() and f.optiuni["frameless"]
     assert f.pornire["gui"] == "edgechromium" and Path(f.pornire["storage_path"]).is_relative_to(tmp_path)
+    assert Path(f.pornire["icon"]).is_file()
     api = f.optiuni["js_api"]
     assert api._la_inchidere in f.events.closing and json.loads(api.apel("proiect.stare", {}))["ok"]
     f.events.maximized[0]()
@@ -254,12 +271,36 @@ def test_pornirea_leaga_fereastra_de_program(monkeypatch, tmp_path):
     assert api._maximizata is False
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="numai pe Windows")
+def test_locul_ferestrei_se_tine_minte(monkeypatch, tmp_path, s):
+    import ctypes
+    monkeypatch.setenv("GRINZI_DATE", str(tmp_path))
+    u = ctypes.WinDLL("user32")
+    u.CreateWindowExW.restype = ctypes.c_void_p
+    h = u.CreateWindowExW(0, "STATIC", "proba", 0x00CF0000, 10, 10, 300, 200, None, None, None, None)
+    try:
+        chenar.pune_locul(h, [120, 90, 620, 490, 0])
+        api = fereastra.ApiFereastra(s)
+        api._fereastra = SimpleNamespace(native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: h)))
+        assert api._la_inchidere() is True
+        assert fereastra._locul_tinut(s) == chenar.citeste_locul(h) == [120, 90, 620, 490, 0]
+        s.setari.seteaza("aspect.loc_fereastra", False)
+        assert fereastra._locul_tinut(s) is None
+        s.setari.seteaza("aspect.loc_fereastra", True)
+        (tmp_path / "fereastra.json").write_text("[1, 2]", encoding="utf-8")
+        assert fereastra._locul_tinut(s) is None
+    finally:
+        u.DestroyWindow(ctypes.c_void_p(h))
+
+
 def test_pornirea_spune_ce_lipseste(monkeypatch, tmp_path):
     monkeypatch.setenv("GRINZI_DATE", str(tmp_path))
     mesaje = []
     monkeypatch.setattr(fereastra, "_mesaj", mesaje.append)
     _webview_simulat(monkeypatch, RuntimeError("fără WebView2"))
     assert fereastra.porneste() == 1 and "WebView2 Runtime" in mesaje[-1]
+    monkeypatch.setattr("beam_calculator.desktop.instalare.webview2_instalat", lambda: False)
+    assert fereastra.porneste() == 1 and "Lipsește Microsoft Edge WebView2" in mesaje[-1]
     monkeypatch.setattr(fereastra, "PAGINA", tmp_path / "lipsa.html")
     assert fereastra.porneste() == 1 and "npm run build" in mesaje[-1]
     monkeypatch.setitem(sys.modules, "webview", None)

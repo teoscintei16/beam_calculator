@@ -12,6 +12,6 @@ export default definesteModul({
       { id: 'grinda-precedenta', titlu: 'Grinda precedentă', grup: 'Grinda', tasta: 'Alt+ArrowUp', f: () => cere('precedenta') },
       { id: 'grinda-incadreaza', titlu: 'Încadrează schița', grup: 'Grinda', f: () => cere('incadreaza') },
       { id: 'grinda-calculeaza', titlu: 'Calculează grinda', grup: 'Grinda', tasta: 'F9', f: () => cere('calculeaza') },
-      { id: 'grinda-exporta', titlu: 'Exportă schița', grup: 'Grinda', detaliu: 'SVG', tasta: 'Ctrl+E', f: () => cere('exporta') },
+      { id: 'grinda-exporta', titlu: 'Exportă schița', grup: 'Grinda', detaliu: 'ultimul format', tasta: 'Ctrl+E', f: () => cere('exporta') },
     ],
 });

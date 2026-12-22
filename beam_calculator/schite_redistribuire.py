@@ -37,6 +37,7 @@ class Celula:
     k: float = 1.0
     dS: float = 0.0  # kNm, + = preia
     rol: str = "fara"  # cedeaza / preia / fara
+    lipsa: float = 0.0  # kNm, deficitul pe care nu îl poate prelua nimeni (analiza fără soluție)
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Rand:
     L: list[float]
     celule: list[dict[str, Celula]] = field(default_factory=list)  # pe deschideri: sens → Celula
     tinta: bool = False
+    grinda: object = None  # `GrindaProiect` a rândului
 
 
 def randuri_analiza(an) -> list[Rand]:
@@ -55,37 +57,45 @@ def randuri_analiza(an) -> list[Rand]:
     for a in an.sensuri:
         for m in a.membri:
             r = randuri.setdefault(id(m.grinda), Rand(m.etaj, m.dz, [float(d.intrari["L"]) for d in m.grinda.deschideri],
-                                                     [{} for _ in m.grinda.deschideri], m.grinda is g))
+                                                     [{} for _ in m.grinda.deschideri], m.grinda is g, m.grinda))
             if not a.necesar:
                 continue
             rol = ("cedeaza" if m is a.tinta or m in a.cedeaza else "preia" if m in a.donatori and m.dk > 1e-6
                    else "fara")
-            r.celule[a.deschidere][a.sens] = Celula(m.k, m.dk * m.S, rol)
+            r.celule[a.deschidere][a.sens] = Celula(m.k, m.dk * m.S, rol,
+                                                    0.0 if a.ok or m is not a.tinta else a.deficit)
     if not randuri:
         randuri[id(g)] = Rand(g.etaj, 0, [float(d.intrari["L"]) for d in g.deschideri],
-                              [{} for _ in g.deschideri], True)
+                              [{} for _ in g.deschideri], True, g)
     return sorted(randuri.values(), key=lambda r: -r.dz)
 
 
-def randuri_proiect(pr, g) -> list[Rand]:
-    """Rândurile elevației din transferurile aplicate (factorii salvați) ai grinzilor aliniate cu `g`."""
+def randuri_proiect(pr, g, tip: str | None = None) -> list[Rand]:
+    """Rândurile elevației din transferurile aplicate (factorii salvați) ai grinzilor aliniate cu `g`; `tip`: numai
+    transferurile de un fel („verticala” / „plan”)."""
     from . import redistribuire_verticala as rv
     s = rv.Setari.din_reguli(_reguli(pr))
-    out = []
-    for x, dz in rv.stiva(pr, g, s, raza=max(rv.raza_maxima(s), 15)):
-        r = Rand(x.etaj, dz, [float(d.intrari["L"]) for d in x.deschideri], [{} for _ in x.deschideri], x is g)
-        atins = False
-        for j, d in enumerate(x.deschideri):
-            for sens in rv.SENSURI:
-                k = rv.factor(d.intrari, sens)
-                if abs(k - 1) > 1e-6:
-                    atins = True
-                    ef = d.intrari["eforturi"]
-                    S = sum(abs(float(ef[c][m])) for _f, c, m in rv.FETE_SENS[sens])
-                    r.celule[j][sens] = Celula(k, (k - 1) * S, "cedeaza" if k < 1 else "preia")
-        if atins or x is g:
-            out.append(r)
-    return out
+    randuri = [rand_aplicat(x, dz, x is g, tip) for x, dz in rv.stiva(pr, g, s, raza=max(rv.raza_maxima(s), 15))]
+    return [r for r in randuri if r.tinta or any(r.celule)]
+
+
+def rand_aplicat(x, dz: int = 0, tinta: bool = False, tip: str | None = None) -> Rand:
+    """Rândul unei grinzi, din factorii salvați în ea."""
+    from . import redistribuire_verticala as rv
+    r = Rand(x.etaj, dz, [float(d.intrari["L"]) for d in x.deschideri], [{} for _ in x.deschideri], tinta, x)
+    for celule, d in zip(r.celule, x.deschideri):
+        for sens in rv.SENSURI:
+            k = rv.factor(d.intrari, sens, doar_tip=tip)
+            if abs(k - 1) > 1e-6:
+                celule[sens] = Celula(k, (k - 1) * suma_momente(d.intrari, sens), "cedeaza" if k < 1 else "preia")
+    return r
+
+
+def suma_momente(intrari: dict, sens: str) -> float:
+    """S = |M_I| + |M_J| pe un sens seismic, din calcul (kNm)."""
+    from .redistribuire_verticala import FETE_SENS
+    ef = intrari["eforturi"]
+    return sum(abs(float(ef[c][m])) for _f, c, m in FETE_SENS[sens])
 
 
 def _reguli(pr):

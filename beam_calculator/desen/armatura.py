@@ -16,14 +16,15 @@ GROSIME_MIN = 14.0  # mm, grosimea minimă a unei bare desenate
 _FETE = {"st": +1, "dr": -1}  # sensul în care intră în deschidere barele de pe reazem
 
 
-def reazem(P: Plansa, x1: float, x2: float, h: float, tip: str, nume: str) -> None:
+def reazem(P: Plansa, x1: float, x2: float, h: float, tip: str, nume: str,
+           sub_grinda: float = JOS_REAZEM) -> None:
     if tip == "liber":  # capătul liber al unei console
         return
     if "grind" in tip:  # grindă care reazemă: secțiunea ei, pe înălțimea grinzii
         P.dreptunghi(x1, -40, x2, h + 40, 6, "reazem", "grinda", O_REAZEM, id_=nume)
         return
     rol = "perete" if "perete" in tip else "stalp"
-    P.dreptunghi(x1, -SUS_REAZEM, x2, h + JOS_REAZEM, 6, "reazem", rol, O_REAZEM, id_=nume)
+    P.dreptunghi(x1, -SUS_REAZEM, x2, h + sub_grinda, 6, "reazem", rol, O_REAZEM, id_=nume)
 
 
 def beton(P: Plansa, i: int, x1: float, x2: float, h: float) -> None:

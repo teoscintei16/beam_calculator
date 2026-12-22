@@ -80,6 +80,8 @@ class DateEtabs:
     extreme: dict[str, citire.RandEfort] = field(default_factory=dict)
     ductilitate_presupusa: str | None = None  # clasa pusă de program sau aleasă la citire, fiindcă ETABS nu o dă
     ductilitate_motiv: str = ""  # de ce nu o dă ETABS
+    # (x relativ 0…1 între prima și ultima stație, M_max, M_min), kNm; numai pentru desen, nu intră în calcul
+    infasuratoare_M: tuple[tuple[float, float, float], ...] = ()
 
     @property
     def L_liber(self) -> float:
@@ -225,6 +227,7 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         clasa_ductilitate=ClasaDuctilitate(dc) if dc else None,
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(randuri_grav),
+        infasuratoare_M=infasuratoare_M(randuri_seism),
         extreme=extreme_statii(randuri_seism, randuri_grav),
         ductilitate_presupusa=None if dc else setari.ductilitate_implicita, ductilitate_motiv="" if dc else motiv,
     )
@@ -262,6 +265,17 @@ def _diagrama_V_G(randuri: list[citire.RandEfort]) -> tuple[tuple[float, float],
         return ()
     return tuple(((s - inceput) / (sfarsit - inceput), max(abs(r.V2) for r in grupate[s]))
                  for s in sorted(grupate))
+
+
+def infasuratoare_M(randuri: list[citire.RandEfort]) -> tuple[tuple[float, float, float], ...]:
+    """(x relativ, M_max, M_min) pe stații, din toate rândurile combinației sau ale listei „A; B”. Unde barele se
+    întâlnesc, stația apare o dată, cu extremele ambelor capete."""
+    grupate = _grupeaza(randuri)
+    inceput, sfarsit = min(grupate), max(grupate)
+    if sfarsit <= inceput:
+        return ()
+    return tuple((round((s - inceput) / (sfarsit - inceput), 4), round(max(r.M3 for r in grupate[s]), 2),
+                  round(min(r.M3 for r in grupate[s]), 2)) for s in sorted(grupate))
 
 
 def extreme_statii(seism: list[citire.RandEfort], grav: list[citire.RandEfort]) -> dict[str, citire.RandEfort]:

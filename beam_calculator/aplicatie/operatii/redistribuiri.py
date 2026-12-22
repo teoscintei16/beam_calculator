@@ -8,15 +8,19 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from copy import deepcopy
+from functools import partial
 from typing import Literal, TypedDict
+from weakref import WeakKeyDictionary
 
-from ... import avertizari
+from ... import avertizari, desen
 from ... import redistribuire as red
 from ... import redistribuire_automata as ra
 from ... import redistribuire_camp as rc
+from ... import redistribuire_legaturi as rl
 from ... import redistribuire_manuala as rm
 from ... import redistribuire_plan as rp
 from ... import redistribuire_verticala as rv
+from ...desen import Desen
 from ...proiect import GrindaProiect
 from ..erori import EroareAplicatie
 from ..lucrari import Lucrare
@@ -24,7 +28,7 @@ from ..registru import operatie
 from ..sesiune import Sesiune
 from .comune import RezumatGrinda, rezumat_grinda
 from .grinda import alege_deschiderea, calculeaza_grinzi, dupa_modificare, nume, transferuri
-from .grinda_date import Fata, FataGrinda
+from .grinda_date import Fata, FataGrinda, LocEcran
 
 SENS = {"st": "I", "dr": "J"}
 Directie = Literal["plan", "verticala"]
@@ -67,6 +71,27 @@ class AnalizaRedistribuire(TypedDict):
     aplicabila: bool
     text: str
     avertizari: list[str]
+
+
+class GrindaLegata(TypedDict):
+    """O grindă din desenul redistribuirii."""
+
+    id: str
+    titlu: str
+    etaj: str
+    cedat: float  # kNm, pe toate deschiderile și sensurile
+    preluat: float
+    factor_minim: float  # factorul momentelor din seism, cel mai mic / cel mai mare
+    factor_maxim: float
+
+
+class DesenLegaturi(TypedDict):
+    """Desenul unei redistribuiri între grinzi; `cheie.deschidere` din desen = indexul în `grinzi`."""
+
+    desen: Desen
+    aleasa: int  # indexul grinzii cerute
+    grinzi: list[GrindaLegata]
+    mutat: float  # kNm, în total
 
 
 class CandidatRedistribuire(TypedDict):
@@ -190,9 +215,18 @@ def reazeme(s: Sesiune, id: str, cedeaza: FataGrinda, preia: FataGrinda | None) 
 # ---------------------------------------------------------------- între grinzi
 
 
+_analize: WeakKeyDictionary[Sesiune, dict] = WeakKeyDictionary()  # (id, directia) → (revizia, analiza)
+
+
 def _analiza(s: Sesiune, id_: str, directie: Directie):
-    g = s.grinda(id_)
-    return g, _ANALIZE[directie].analizeaza(s.proiect, g, avertizari.reguli_din(s.proiect.reguli_armare))
+    """Analiza grinzii. Cea făcută pentru aceeași revizie a proiectului se refolosește: textul, desenul și aplicarea
+    pornesc de la aceleași numere, iar căutarea armării maxime a vecinilor (partea lentă) se face o singură dată."""
+    g, pastrate = s.grinda(id_), _analize.setdefault(s, {})
+    revizie, an = pastrate.get((id_, directie), (None, None))
+    if revizie != s.revizie:
+        an = _ANALIZE[directie].analizeaza(s.proiect, g, avertizari.reguli_din(s.proiect.reguli_armare))
+        pastrate[id_, directie] = s.revizie, an
+    return g, an
 
 
 def _arata(s: Sesiune, id_: str, directie: Directie) -> AnalizaRedistribuire:
@@ -216,6 +250,31 @@ def _aplica(s: Sesiune, id_: str, directie: Directie) -> RezultatRedistribuire:
         return RezultatRedistribuire(ok=all((d.rezultat or {}).get("ok") for x in atinse for d in x.deschideri),
                                      mesaj="; ".join(f"{nume(x)}: {st}" for x, st in rezultat),
                                      grinzi=_rezumate(atinse))
+
+
+def _legata(r) -> GrindaLegata:
+    celule = [c for v in r.celule for c in v.values()]
+    k = [1.0, *(c.k for c in celule)]
+    return GrindaLegata(id=r.grinda.id, titlu=r.grinda.titlu, etaj=r.grinda.etaj, factor_minim=float(min(k)),
+                        factor_maxim=float(max(k)), cedat=float(-sum(c.dS for c in celule if c.dS < 0)),
+                        preluat=float(sum(c.dS for c in celule if c.dS > 0)))
+
+
+@operatie("redistribuiri.desen")
+def desenul(s: Sesiune, id: str, directie: Directie, sursa: Literal["analiza", "proiect"],  # noqa: A002
+            loc: LocEcran | None = None, compact: bool = False) -> DesenLegaturi:
+    """Desenul redistribuirii între grinzi: cea propusă (`analiza`) sau cea aplicată deja (`proiect`). `compact`:
+    numai săgețile și cifrele, pentru un loc mic."""
+    if sursa == "analiza" and not s.setari.modul_activ(f"redistribuire_{directie}"):
+        raise EroareAplicatie("Redistribuirea este oprită. O poți porni din Setări.", "modul_oprit")
+    with s.lacat:
+        g = s.grinda(id)
+        legaturi = rl.din_analiza(_analiza(s, id, directie)[1], directie) if sursa == "analiza" else \
+            rl.din_proiect(s.proiect, g, directie)
+        fa = partial(desen.verticala if directie == "verticala" else desen.plan, legaturi, compact=compact)
+        return DesenLegaturi(desen=desen.pentru_ecran(fa, loc["latime"], loc["inaltime"]) if loc else fa(),
+                             aleasa=next(i for i, r in enumerate(legaturi.randuri) if r.tinta),
+                             grinzi=[_legata(r) for r in legaturi.randuri], mutat=float(legaturi.cedat))
 
 
 @operatie("redistribuiri.analiza_plan", modul="redistribuire_plan")
@@ -301,16 +360,17 @@ def transfera(s: Sesiune, id: str, deschidere: int, fata: Fata, spre: list[str],
 @operatie("redistribuiri.automat", lucrare=True)
 def automat(s: Sesiune, lucrare: Lucrare, id: str) -> RezultatAutomat:  # noqa: A002
     """Încearcă redistribuirile în ordine (câmp, plan, verticală), numai cu modulele pornite; dacă nici așa armătura
-    nu ajunge, proiectul rămâne neschimbat și se întoarce jurnalul."""
+    nu ajunge, proiectul rămâne neschimbat și se întoarce jurnalul. Se poate opri între două căutări."""
     pasi = tuple(x for x in ra.PASI if s.setari.modul_activ(f"redistribuire_{x}"))
     if not pasi:
         raise EroareAplicatie("Toate redistribuirile sunt oprite. Le poți porni din Setări.", "modul_oprit")
     with s.lacat:
         g = s.grinda(id)
-        lucrare.progres(0, 1, f"Se caută redistribuirile pentru {nume(g)}")
+        lucrare.progres(0, len(pasi) + 1, f"Se caută redistribuirile pentru {nume(g)}")
         candidat, revizie = deepcopy(s.proiect), s.revizie
-    rez = ra.rezolva(candidat, candidat.grinda(id), avertizari.reguli_din(candidat.reguli_armare), pasi)
-    lucrare.progres(1, 1)
+    rez = ra.rezolva(candidat, candidat.grinda(id), avertizari.reguli_din(candidat.reguli_armare), pasi,
+                     lucrare.progres)
+    lucrare.progres(len(pasi) + 1, len(pasi) + 1)
     if not rez.ok:
         return RezultatAutomat(ok=False, folosite=[], jurnal=list(rez.pasi), grinzi=[])
     with s.lacat:

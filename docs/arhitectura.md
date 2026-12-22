@@ -6,6 +6,7 @@ le atingă pe celelalte.
 ## Straturile
 
 ```
+instalare/  instalatorul (docs/instalator.md); nu face parte din program
 interfata/  (React + TypeScript)      ce se vede; nu calculează nimic
      │  apel("etaj.plan", {...})   ↑ evenimente
 desktop/    fereastra WebView2 și puntea (un singur punct de trecere)

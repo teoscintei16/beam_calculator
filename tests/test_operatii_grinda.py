@@ -170,6 +170,20 @@ def test_desenul_pe_vederi(s, g):
         apel(s, "desen", id=g.id, vedere="deschidere", deschidere=9)
 
 
+def test_eforturile_grinzii_si_ale_unei_deschideri(s, g):
+    apel(s, "calculeaza", ids=[g.id])
+    toata, una = (apel(s, "desen", id=g.id, vedere="eforturi", deschidere=i, loc={"latime": 1100, "inaltime": 560})
+                  for i in (None, 0))
+    assert toata["vedere"] == una["vedere"] == "eforturi"
+    assert {d["deschidere"] for d in toata["diagrame"]} == set(range(len(g.deschideri)))
+    assert {d["deschidere"] for d in una["diagrame"]} == {0}
+    s.setari.seteaza_modul("diagrame", False)
+    with pytest.raises(EroareAplicatie) as e:
+        apel(s, "desen", id=g.id, vedere="eforturi")
+    assert e.value.cod == "modul_oprit"
+    apel(s, "desen", id=g.id, vedere="ansamblu")
+
+
 def test_exportul_scrie_svg_in_tema_de_tipar(s, g, tmp_path):
     cale = tmp_path / "grinda.svg"
     assert apel(s, "exporta_desen", id=g.id, vedere="ansamblu", cale=str(cale)) == "grinda.svg"

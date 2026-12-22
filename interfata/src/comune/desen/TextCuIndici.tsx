@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 
-const INDICE = /\b([MVAc])_(Rd,s|Rd|Ed|etr|sup|inf|s)\b/;
+const INDICE = /\b([MVAc])_(Rd,s|Rd|Ed|etr|G|sup|inf|s)\b/;
 
 /** „M_Rd / M_Ed” scris cu indici, în text obișnuit. */
 export const Indici = ({ text }: { text: string }) => text.split(INDICE).map((b, i) => (i % 3 === 2 ? <sub key={i}>{b}</sub> : <Fragment key={i}>{b}</Fragment>));

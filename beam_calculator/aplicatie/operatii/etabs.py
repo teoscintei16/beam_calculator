@@ -233,14 +233,15 @@ def _cere_analiza(m: ModelDeschis) -> None:
 
 
 @operatie("etabs.importa", lucrare=True)
-def importa(s: Sesiune, lucrare: Lucrare, lanturi: list[LantAles], ductilitate: str | None = None,
+def importa(s: Sesiune, lucrare: Lucrare, lanturi: list[LantAles] | None = None, ductilitate: str | None = None,
             inlocuieste: bool = False) -> RezultatImport:
-    """Citește grinzile alese și le adaugă în proiect. Cele existente se sar."""
+    """Citește grinzile alese (fără listă: toate, de pe toate etajele) și le adaugă în proiect. Cele existente se sar."""
     def citeste(m: ModelDeschis):
         _actualizeaza(s, m)
         _cere_analiza(m)
         setari = _setari_citire(s, m, ductilitate)
-        alese, erori = _lanturi_alese(s.proiect, m.geometrie, lanturi)
+        alese, erori = ([c for e in m.date.etaje for c in lt.lanturi_etaj(m.geometrie, e, s.proiect.reguli)[0]], []) \
+            if lanturi is None else _lanturi_alese(s.proiect, m.geometrie, lanturi)
         existente = {(g.lant_id, g.etaj) for g in s.proiect.grinzi}
         noi = [c for c in alese if (c.id, c.story) not in existente]
         noi, conflicte = _fara_conflicte(s.proiect, m.geometrie, noi, inlocuieste)

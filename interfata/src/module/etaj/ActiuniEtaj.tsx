@@ -1,5 +1,6 @@
 /** Acțiunile din antetul etajului: cele principale la vedere, restul în antet sau în meniu, după lățime. */
 import { Download, Link2, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { FORMATE, type FormatSchita } from '@/comune/export';
 import { Buton, Meniu } from '@/comune/ui';
 import { useLat } from './lat';
 
@@ -10,9 +11,12 @@ export interface Actiuni {
   propune?: { oprit: boolean; f: () => void };
   grindaNoua: () => void;
   ignorate: () => void;
+  /** Schițele etajului, respectiv ale tot proiectului; lipsesc când nu au ce exporta. */
+  schiteEtaj?: (format: FormatSchita) => void;
+  schiteTot?: () => void;
 }
 
-export function ActiuniEtaj({ leaga, importa, reciteste, propune, grindaNoua, ignorate }: Actiuni) {
+export function ActiuniEtaj({ leaga, importa, reciteste, propune, grindaNoua, ignorate, schiteEtaj, schiteTot }: Actiuni) {
   const lat = useLat();
   const secundare = (
     <>
@@ -61,6 +65,16 @@ export function ActiuniEtaj({ leaga, importa, reciteste, propune, grindaNoua, ig
       )}
       <Meniu eticheta="Mai multe">
         {!lat && secundare}
+        {schiteEtaj && FORMATE.map(([format, nume]) => (
+          <Buton key={format} fel="discret" onClick={() => schiteEtaj(format)}>
+            Schițele etajului, {nume}…
+          </Buton>
+        ))}
+        {schiteTot && (
+          <Buton fel="discret" onClick={schiteTot}>
+            Schițele proiectului, PDF…
+          </Buton>
+        )}
         <Buton fel="discret" onClick={ignorate}>
           Bare ignorate…
         </Buton>
