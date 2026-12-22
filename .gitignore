@@ -16,3 +16,5 @@ verificare_*/
 tests/date_etabs_locale/
 # interfața: dependențele de construire (pagina construită din beam_calculator/desktop/pagina se comite)
 interfata/node_modules/
+# instalatorul construit (instalare/construieste.py)
+instalare/iesire/

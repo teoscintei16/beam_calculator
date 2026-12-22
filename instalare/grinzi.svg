@@ -1,0 +1,11 @@
+<!-- Pictograma programului: semnul din interfata/src/comune/Semn.tsx, cu linii mai groase ca să se vadă mic.
+     După o schimbare: python instalare/pictograma.py -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7" fill="#17181a"/>
+  <g fill="none" stroke="#f2f3f4" stroke-linecap="round" stroke-linejoin="round" transform="translate(16 16) scale(.84) translate(-16 -17.6)">
+    <path d="M3 8H29V18.6H3Z" stroke-width="2.7"/>
+    <path d="M7.4 18.6V27.4M24.6 18.6V27.4" stroke-width="2.9"/>
+    <path d="M6.6 15H25.4" stroke="#e0693f" stroke-width="2.1"/>
+    <path d="M10.5 11.4V15M16 11.4V15M21.5 11.4V15" stroke-width="1.5"/>
+  </g>
+</svg>

@@ -25,7 +25,7 @@ grinzi-chestionar = "beam_calculator.chestionar.__main__:main"
 include = ["beam_calculator*"]  # nu și „interfata”, sursele paginii
 
 [tool.setuptools.package-data]
-beam_calculator = ["desktop/pagina/*"]  # pagina construită cu `npm run build`
+beam_calculator = ["desktop/pagina/*", "desktop/grinzi.ico"]  # pagina construită cu `npm run build` și pictograma
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

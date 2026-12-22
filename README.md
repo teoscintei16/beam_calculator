@@ -19,7 +19,10 @@ Are patru feţe care folosesc același nucleu:
 
 ## Instalare
 
-Python ≥ 3.10 (dezvoltat pe 3.10, Windows 11).
+**Cu instalatorul** (fără Python): `Grinzi-<versiune>.exe`, numai pentru utilizatorul curent, fără drepturi de
+administrator. Cum se construiește: [docs/instalator.md](docs/instalator.md).
+
+**Din cod:** Python ≥ 3.10 (dezvoltat pe 3.10, Windows 11).
 
 ```powershell
 pip install -e ".[interfata,gui,etabs,test]"
