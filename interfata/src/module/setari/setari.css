@@ -1,0 +1,233 @@
+.setari {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  height: 100%;
+}
+.setari > aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4) var(--space-3);
+  border-right: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.setari nav {
+  display: grid;
+  gap: 2px;
+}
+.setari nav button {
+  height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-2);
+  text-align: left;
+}
+.setari nav button:hover {
+  background: var(--surface-3);
+}
+.setari nav button[aria-current] {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+.setari-fisier {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+}
+.setari-continut {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  /* se derulează pe toată lățimea; numai conținutul are lățime maximă */
+  grid-template-columns: minmax(0, 880px);
+  overflow: auto;
+  padding: var(--space-5) var(--space-6);
+}
+.setari-rand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--rand-h);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.setari-rand:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.setari-rand > div:first-child {
+  min-width: 0;
+}
+.setari-rand strong {
+  font-weight: var(--weight-medium);
+}
+.setari-rand p {
+  max-width: 62ch;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.setari-rand[data-oprit='true'] strong {
+  color: var(--text-3);
+}
+.setari-control {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.setari-control .ui-select {
+  width: auto;
+  max-width: 280px;
+}
+.setari-camp-text {
+  display: grid;
+  gap: 3px;
+  justify-items: end;
+  width: 220px;
+}
+.setari-camp-text input[aria-invalid='true'] {
+  border-style: dashed;
+  border-color: var(--line-focus);
+}
+.setari-camp-text small {
+  color: var(--text);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+.setari-culoare {
+  width: 48px;
+  height: var(--control-h);
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+.setari-stare {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.setari-profil,
+.setari-bara,
+.setari-nota {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.setari-bara p {
+  flex: 1;
+}
+.setari-recalcul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.setari-recalcul[data-schimbate='true'] {
+  border: 1px dashed var(--line-focus);
+  color: var(--text);
+}
+.setari-nota {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.setari-rand .setari-avertisment {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-1);
+  padding: 4px 8px;
+  border: 1px dashed var(--line-focus);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+}
+.setari-criterii {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setari-criterii li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--rand-h);
+}
+.setari-criterii li > span {
+  width: 20px;
+  color: var(--text-3);
+}
+.setari-criterii strong {
+  flex: 1;
+  font-weight: var(--weight-medium);
+}
+.setari-criterii li[data-oprit='true'] strong {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.setari-criterii label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.setari-criterii .setari-camp-text {
+  width: 64px;
+}
+.setari-profile td {
+  padding: 4px;
+}
+.setari-profile .ui-input {
+  width: 76px;
+}
+.setari-profile [data-coloana='nume'] .ui-input {
+  width: 170px;
+}
+.setari-profile [data-coloana='descriere'] .ui-input {
+  width: 320px;
+}
+.setari-nimic:not(:only-child) {
+  display: none;
+}
+.setari-bloc {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.setari-bloc > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.setari-bloc pre {
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  font-size: var(--text-xs);
+  user-select: text;
+}

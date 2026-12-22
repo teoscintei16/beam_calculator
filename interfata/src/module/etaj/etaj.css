@@ -1,0 +1,414 @@
+.etaj {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 310px;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+
+/* ---------- Clădirea ---------- */
+.etaje {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) 8px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.etaje button {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-2);
+  text-align: left;
+}
+.etaje button > .activ {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-4);
+}
+.etaje button > :not(.activ) {
+  position: relative;
+}
+.etaje button:hover,
+.etaje button[aria-current] {
+  color: var(--text);
+}
+.etaje strong {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.etaje small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.bara-etaj {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+.bara-etaj b {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--durata-lunga) var(--curba);
+}
+
+/* ---------- Planul ---------- */
+.etaj-plan {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-width: 0;
+  background: var(--plan-fundal);
+}
+.etaj-plan > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+}
+.etaj-plan h1 {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+}
+.etaj-plan header p {
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.mod-legare {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-5);
+  padding: 6px 6px 6px 12px;
+  border: 1px dashed var(--line-focus);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+.mod-legare span {
+  flex: 1;
+}
+.plan {
+  position: relative;
+  grid-row: 3;
+  overflow: hidden;
+  min-height: 0;
+}
+.plan > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.plan > svg:active {
+  cursor: grabbing;
+}
+.plan-unelte {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 4px;
+}
+.structura {
+  animation: ui-fade var(--durata-medie) ease-out;
+}
+.structura .perete {
+  fill: var(--plan-perete);
+}
+.structura .stalp {
+  fill: var(--plan-stalp);
+}
+.structura .ignorata {
+  stroke: var(--plan-perete);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+.plan .grinda {
+  outline: none;
+  cursor: pointer;
+}
+.plan .grinda line {
+  vector-effect: non-scaling-stroke;
+}
+.plan .tinta {
+  stroke: transparent;
+  stroke-width: 18;
+}
+.plan .linie {
+  stroke: var(--plan-lant);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke var(--duration), stroke-width var(--duration);
+}
+.plan .neimportata .linie {
+  stroke: var(--plan-bara);
+  stroke-width: 1.5;
+}
+.plan .necalculata .linie {
+  stroke-width: 2;
+}
+.plan .nu .linie {
+  stroke: var(--plan-activ);
+  stroke-width: 5;
+}
+.plan .atentie .linie {
+  stroke-width: 4;
+}
+.plan .grinda:hover .linie,
+.plan .sub-cursor .linie,
+.plan .grinda:focus-visible .linie {
+  stroke: var(--plan-activ);
+  stroke-width: 5;
+}
+.plan .activa .linie {
+  stroke: var(--plan-activ);
+  stroke-width: 7;
+}
+.plan .nume {
+  fill: var(--text-3);
+  font-size: calc(11px / var(--k, 1));
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--plan-fundal);
+  stroke-width: calc(3px / var(--k, 1));
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.plan .nume {
+  transform-box: fill-box;
+  transform-origin: center;
+  /* 9px = DEPARTARE din etichete.ts */
+  translate: 0 calc(var(--parte, 1) * -9px / var(--k, 1));
+  dominant-baseline: central;
+}
+.plan .nume.vertical {
+  rotate: -90deg;
+  translate: calc((var(--parte, 1) * -9px - 2px) / var(--k, 1)) 0;
+}
+.plan .nume .raport {
+  fill: var(--text);
+  font-weight: var(--weight-semibold);
+}
+.plan .nume.evident,
+.plan .activa .nume {
+  fill: var(--text);
+}
+.legenda {
+  position: absolute;
+  bottom: var(--space-4);
+  left: var(--space-5);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  margin: 0;
+  padding: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  list-style: none;
+  pointer-events: none;
+}
+.legenda li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.legenda i {
+  width: 18px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--plan-lant);
+}
+.legenda .atentie {
+  height: 4px;
+}
+.legenda .nu {
+  height: 5px;
+  background: var(--plan-activ);
+}
+.legenda .necalculata {
+  height: 2px;
+}
+.legenda .neimportata {
+  height: 1.5px;
+  background: var(--plan-bara);
+}
+
+/* ---------- Panoul din dreapta ---------- */
+.etaj-panou {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-4);
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.sub-rand {
+  overflow: hidden;
+}
+.detalii {
+  display: grid;
+  gap: var(--space-3);
+  margin: 2px 0 8px;
+  padding: 6px 8px var(--space-3);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--accent-soft);
+}
+.lista-grinzi {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lista-grinzi .rand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--rand-h);
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  text-align: left;
+  transition: background var(--duration);
+}
+.lista-grinzi .rand:hover {
+  background: var(--surface-3);
+}
+.lista-grinzi .rand[aria-expanded='true'] {
+  background: var(--accent-soft-2);
+}
+.lista-grinzi .rand > span:first-child {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.lista-grinzi .rand strong {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lista-grinzi .rand small {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+/* ---------- Importul ---------- */
+.import-lipsa {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px dashed var(--line-focus);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+.import-lipsa svg {
+  flex-shrink: 0;
+}
+.import-lipsa p {
+  margin: 4px 0 8px;
+  color: var(--text-2);
+}
+.import-dc {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+@media (width < 1100px) {
+  .etaj {
+    grid-template-columns: 72px minmax(0, 1fr) 250px;
+  }
+}
+
+/* ---------- Propunerea pe etaj ---------- */
+.plan.lucreaza .grinda:not(.neimportata) .linie {
+  animation: etaj-lucreaza 1.4s ease-in-out infinite alternate;
+}
+@keyframes etaj-lucreaza {
+  to {
+    stroke: var(--plan-activ);
+    stroke-width: 5;
+  }
+}
+.propuse,
+.schimbari {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.propuse > li {
+  border-bottom: 1px solid var(--line-subtle);
+}
+.propuse > li > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 100px 14px;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 9px 4px;
+  border: 0;
+  background: none;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.propuse > li > button:enabled:hover {
+  background: var(--surface-3);
+}
+.propuse strong {
+  font-weight: var(--weight-medium);
+}
+.propuse .num {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.propuse small,
+.propuse .num svg {
+  color: var(--text-3);
+}
+.propuse .sageata {
+  transition: rotate var(--durata-scurta, 0.18s) var(--curba);
+}
+.propuse [aria-expanded='true'] .sageata {
+  rotate: 180deg;
+}
+.schimbari {
+  padding: 0 4px 10px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.schimbari li {
+  padding: 2px 0;
+}
+.nota-schimbate {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-5) var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}

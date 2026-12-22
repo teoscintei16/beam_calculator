@@ -1,0 +1,2 @@
+# pagina construită din interfata/: un singur fișier generat, fără diferențe rând cu rând
+beam_calculator/desktop/pagina/index.html -text -diff linguist-generated

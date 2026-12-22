@@ -1,0 +1,170 @@
+/*
+ * Singurul loc pentru culori, spații, text, umbre și durate.
+ * Paleta vine din Mira Suite: grafit neutru. Culoarea apare numai în desene (--desen-*);
+ * stările se disting prin simbol, contur și umplere, nu doar prin ton.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #0f1011;
+  --surface-1: #161718;
+  --surface-2: #1c1d1f;
+  --surface-3: #232427;
+  --surface-4: #2b2c30;
+  --overlay: rgb(6 7 8 / 72%);
+
+  --line-subtle: #222326;
+  --line: #2e3034;
+  --line-strong: #3d3f44;
+  --line-focus: #d9dadd;
+
+  --text: #e8e9eb;
+  --text-2: #b4b6bb;
+  --text-3: #8f9197;
+  --text-disabled: #5c5e63;
+  --text-inverse: #111214;
+
+  --accent: #f1f2f4;
+  --accent-hover: #ffffff;
+  --accent-soft: rgb(241 242 244 / 8%);
+  --accent-soft-2: rgb(241 242 244 / 14%);
+
+  --state-ok: #d6d8dc;
+  --state-warn: #b9bbc0;
+  --state-nok: #f4f5f7;
+  --state-error: #f4f5f7;
+  --state-na: #6e7076;
+
+  /* Desene. Armătura și etrierii se pot schimba din Setări. */
+  --desen-armare: #f09595;
+  --desen-etrieri: #85b7eb;
+  --desen-inclinate: #d9b46c;
+  --desen-redistribuire: #e8d27a;
+  --desen-beton: #1f2023;
+  --desen-beton-contur: #5c5e63;
+  --desen-reazem: #2b2c30;
+  --desen-cote: #85878d;
+  --desen-text: #e8e9eb;
+
+  /* Planul etajului */
+  --plan-fundal: #121314;
+  --plan-perete: #34363a;
+  --plan-stalp: #6e7076;
+  --plan-bara: #5c5e63;
+  --plan-lant: #a3a5ab;
+  --plan-activ: #ffffff;
+
+  --font-sans:
+    'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 24px;
+  --text-3xl: 34px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 40%), 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-3: 0 24px 64px rgb(0 0 0 / 55%), 0 2px 6px rgb(0 0 0 / 35%);
+
+  --control-h: 30px;
+  --control-h-sm: 26px;
+  --titlu-h: 44px;
+  --rand-h: 34px;
+
+  /* Mișcare. Aceleași curbe sunt în comune/miscare.ts. */
+  --duration: 120ms;
+  --durata-medie: 260ms;
+  --durata-lunga: 620ms;
+  --curba: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-tema='deschisa'] {
+  color-scheme: light;
+  --bg: #eeeff1;
+  --surface-1: #f7f7f8;
+  --surface-2: #ffffff;
+  --surface-3: #ecedef;
+  --surface-4: #e0e1e4;
+  --overlay: rgb(40 42 46 / 38%);
+  --line-subtle: #e4e5e8;
+  --line: #d5d7da;
+  --line-strong: #b9bbc0;
+  --line-focus: #2b2c30;
+  --text: #17181a;
+  --text-2: #45474c;
+  --text-3: #64666c;
+  --text-disabled: #a3a5ab;
+  --text-inverse: #ffffff;
+  --accent: #1c1d1f;
+  --accent-hover: #000000;
+  --accent-soft: rgb(20 21 23 / 6%);
+  --accent-soft-2: rgb(20 21 23 / 12%);
+  --state-ok: #2b2c30;
+  --state-warn: #55575d;
+  --state-nok: #17181a;
+  --state-error: #17181a;
+  --state-na: #8f9197;
+  --desen-armare: #b42318;
+  --desen-etrieri: #1f5fa8;
+  --desen-inclinate: #8a5a00;
+  --desen-redistribuire: #8a6d00;
+  --desen-beton: #f1f2f4;
+  --desen-beton-contur: #8f9197;
+  --desen-reazem: #dcdee2;
+  --desen-cote: #64666c;
+  --desen-text: #17181a;
+  --plan-fundal: #fbfbfc;
+  --plan-perete: #c9cbd0;
+  --plan-stalp: #6e7076;
+  --plan-bara: #a3a5ab;
+  --plan-lant: #55575d;
+  --plan-activ: #000000;
+  --shadow-1: 0 1px 2px rgb(20 21 23 / 10%);
+  --shadow-2: 0 8px 24px rgb(20 21 23 / 14%), 0 1px 2px rgb(20 21 23 / 10%);
+  --shadow-3: 0 24px 64px rgb(20 21 23 / 22%), 0 2px 6px rgb(20 21 23 / 12%);
+}
+[data-desen='gri'] {
+  --desen-armare: var(--text);
+  --desen-etrieri: var(--text-3);
+  --desen-inclinate: var(--text-2);
+  --desen-redistribuire: var(--text-2);
+}
+[data-densitate='compacta'] {
+  --control-h: 26px;
+  --rand-h: 28px;
+  --space-3: 9px;
+  --space-4: 12px;
+}
+[data-densitate='aerisita'] {
+  --control-h: 34px;
+  --rand-h: 42px;
+  --space-3: 14px;
+  --space-4: 20px;
+}
+[data-animatii='reduse'] {
+  --durata-lunga: 160ms;
+}
+[data-animatii='fara'] *,
+[data-animatii='fara'] *::before,
+[data-animatii='fara'] *::after {
+  transition: none !important;
+  animation: none !important;
+}

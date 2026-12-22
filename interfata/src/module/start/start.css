@@ -1,0 +1,85 @@
+.start {
+  display: grid;
+  align-content: center;
+  gap: var(--space-8);
+  width: min(1040px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6);
+}
+.start header {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+.start h1 {
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.03em;
+}
+.start header p {
+  color: var(--text-3);
+  font-size: var(--text-lg);
+}
+.start-coloane {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+.start-instante.evidentiata .ui-card {
+  border-color: var(--line-focus);
+}
+.start-lista {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.start-lista li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.start-lista li > button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  text-align: left;
+  transition: background var(--duration);
+}
+.start-lista li > button:first-child:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+.start-lista li > button:first-child:disabled {
+  color: var(--text-disabled);
+}
+.start-lista svg {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+.start-lista span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.start-lista strong,
+.start-lista small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-lista strong {
+  font-weight: var(--weight-medium);
+}
+.start-lista small,
+.start-lista time {
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}

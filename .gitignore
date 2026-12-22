@@ -14,3 +14,5 @@ API ETABS/
 verificare_*/
 # instantanee ETABS din proiecte reale (tests/captura_etabs.py) – doar local
 tests/date_etabs_locale/
+# interfața: dependențele de construire (pagina construită din beam_calculator/desktop/pagina se comite)
+interfata/node_modules/

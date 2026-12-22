@@ -1,0 +1,391 @@
+/* Cadrul: bara de titlu, ecranul, subsolul și ce apare peste ele. */
+.cadru {
+  display: grid;
+  grid-template-rows: var(--titlu-h) auto minmax(0, 1fr) 26px;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+.cadru > main {
+  grid-row: 3;
+  position: relative;
+  min-height: 0;
+}
+.ecran {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+
+.bara-titlu {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-3);
+  padding-left: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+  user-select: none;
+}
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  font-size: var(--text-lg);
+}
+.marca strong {
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+}
+.bara-titlu nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.bara-titlu nav button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  transition: color var(--duration);
+}
+.bara-titlu nav button > i {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-4);
+}
+.bara-titlu nav button > :not(i) {
+  position: relative;
+}
+.bara-titlu nav button:hover,
+.bara-titlu nav button[aria-current] {
+  color: var(--text);
+}
+.titlu-proiect {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.nesalvat {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.unelte {
+  padding-right: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cauta,
+.pastila {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  transition: border-color var(--duration), color var(--duration);
+}
+.cauta:hover,
+.pastila:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.pastila {
+  max-width: 210px;
+  border-radius: 999px;
+  border-style: dashed;
+}
+.pastila span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pastila[data-conectat='true'] {
+  border-style: solid;
+  color: var(--text);
+}
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+}
+.comenzi-fereastra {
+  display: flex;
+}
+.comenzi-fereastra button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  transition: background var(--duration);
+}
+.comenzi-fereastra button:hover {
+  background: var(--surface-4);
+}
+.comenzi-fereastra .inchide:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+@media (width < 1180px) {
+  .cauta span,
+  .cauta kbd,
+  .titlu-proiect {
+    display: none;
+  }
+  .unelte {
+    margin-left: auto;
+  }
+}
+@media (width < 940px) {
+  .bara-titlu nav button span,
+  .pastila span {
+    display: none;
+  }
+}
+
+.subsol {
+  grid-row: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface-1);
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.umplere {
+  flex: 1;
+}
+
+.lucrare {
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+.lucrare-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lucrare progress {
+  width: 220px;
+  height: 4px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface-4);
+}
+.lucrare progress::-webkit-progress-bar {
+  background: var(--surface-4);
+}
+.lucrare progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--accent);
+  transition: width var(--durata-medie) var(--curba);
+}
+.se-invarte {
+  animation: se-invarte 1.1s linear infinite;
+}
+@keyframes se-invarte {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.notificari {
+  position: fixed;
+  right: var(--space-5);
+  bottom: 40px;
+  z-index: 200;
+  display: grid;
+  justify-items: end;
+  gap: var(--space-2);
+}
+.notificare {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 460px;
+  padding: 7px 7px 7px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-4);
+  box-shadow: var(--shadow-2);
+  font-size: var(--text-sm);
+}
+.notificare.eroare {
+  border-left: 3px solid var(--state-error);
+}
+
+.paleta-fundal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding-top: 12vh;
+  background: var(--overlay);
+}
+.paleta {
+  width: min(620px, calc(100vw - 48px));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-3);
+}
+.paleta-camp {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+}
+.paleta-camp input {
+  flex: 1;
+  height: 48px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-lg);
+}
+.paleta ul {
+  max-height: 46vh;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  list-style: none;
+}
+.paleta li {
+  display: grid;
+  grid-template-columns: 76px auto 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.paleta li[aria-selected='true'] {
+  background: var(--accent-soft-2);
+}
+.paleta li small,
+.paleta li em,
+.paleta .nimic {
+  color: var(--text-3);
+  font-style: normal;
+}
+.paleta li strong {
+  font-weight: var(--weight-medium);
+}
+.paleta .nimic {
+  display: block;
+}
+
+.pornire {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  height: 100dvh;
+}
+.pornire > .comenzi-fereastra {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 40px;
+}
+.pornire h1 {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+}
+.pornire p {
+  color: var(--text-3);
+}
+
+/* ---------- Marginile ferestrei ---------- */
+.margine {
+  position: fixed;
+  z-index: 300;
+}
+.margine.sus,
+.margine.jos {
+  right: 10px;
+  left: 10px;
+  height: 5px;
+  cursor: ns-resize;
+}
+.margine.stanga,
+.margine.dreapta {
+  top: 10px;
+  bottom: 10px;
+  width: 5px;
+  cursor: ew-resize;
+}
+.margine[class*='sus'] {
+  top: 0;
+}
+.margine[class*='jos'] {
+  bottom: 0;
+}
+.margine[class*='stanga'] {
+  left: 0;
+}
+.margine[class*='dreapta'] {
+  right: 0;
+}
+.margine[class*='-'] {
+  width: 10px;
+  height: 10px;
+}
+.margine.stanga-sus,
+.margine.dreapta-jos {
+  cursor: nwse-resize;
+}
+.margine.dreapta-sus,
+.margine.stanga-jos {
+  cursor: nesw-resize;
+}
