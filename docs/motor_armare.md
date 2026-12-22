@@ -18,7 +18,11 @@ soluția pe zone, alternativele, profilele încercate și verificarea fiecărei 
 | `candidati.py` | configurațiile admise de un profil pentru o lățime: rânduri uniforme și mixte, spațiul liber dintre bare |
 | `zone.py` | `Sectiune`, `Parte`, `Zona`, `Entitate`; `evalueaza(entitate, configurație)` → `Varianta` (As, MEd, MRd) |
 | `criterii.py` | metricile unei soluții și comparatorul lexicografic (aceleași funcții pentru o zonă și pentru grindă) |
+| `model.py` | `construieste_model(grinda, reguli) → Model`: zonele, vecinătățile, simetriile, reazemele cu rând 1 comun; bilanțul redistribuirii |
+| `metrici_stare.py` | metricile unei soluții parțiale, adunate incremental (`Extindere`) sau de la zero (`metrici_complete`); dau aceleași valori |
+| `cautare.py` | `Cautare(model, reguli, profil, memorie).cauta()`: variantele valide și beam search; `Memorie` = ce se refolosește între profile |
 | `motor.py` | `propune(grinda, reguli) → Propunere`, `aplica(grinda, solutie)`, `verifica(grinda, solutie)` |
+| `paralel.py` | `propune_multe(grinzi, reguli, procese, progres)`: mai multe grinzi deodată, pe procese |
 | `etrieri.py` | etrierii propuși pe deschideri (Φ, pas, ramuri), după armarea longitudinală |
 
 Configurațiile folosesc modelul general din `beam_calculator/armare.py`: rânduri de la margine spre interior,
@@ -93,7 +97,7 @@ stațiile și utilizatorul definește un pas de câmp, se folosește maximumul i
 din forța acelui capăt, iar barele înclinate (±45°) restul. Se propun cele
 mai puține bare pe direcție între `inclinate_min_bare` (2, simetric pe lățime) și `inclinate_max_bare` (6), apoi
 cel mai mic diametru din `inclinate_diametre` (Φ12 … Φ25) cu n·πΦ²/4 ≥ A_si,nec. Dacă nici 6Φ25 nu ajung,
-etrierii deschiderii sunt marcați „nu ajung” (mărește secțiunea). Barele înclinate se scriu în deschidere
+etrierii deschiderii sunt marcați „nu ajung”, cu deficitul raportat. Barele înclinate se scriu în deschidere
 (`intrari["inclinate"]`), apar pe schiță și se verifică în calcul (pasul 13: A_si ≥ A_si,nec).
 
 ### Redistribuirea
@@ -163,7 +167,7 @@ Algoritmul, pe fiecare deschidere și sens seismic (sensul „J” = moment nega
      până când rezerva etajelor cu capacitate (ex. E6, E7, E1) acoperă suma deficitelor – „E5 dă la E6 sau E7”.
      Echilibrul se păstrează pe toată fereastra; pe lanț fiecare etaj transmite cel mult N niveluri, deci un gol
      mai mare de N etaje (grinda lipsește din proiect) oprește lanțul. Un vecin deficitar peste limită nu cedează
-     (rămâne de mărit), dar fereastra trece de el;
+     (deficitul lui se raportează), dar fereastra trece de el;
 5. „Aplică” scrie transferurile în `intrari["redistribuire_verticala"]` ale grinzilor implicate, le re-armează
    (propunerea, opțional) și le recalculează; calculul aplică factorii (mesaj la rezultate, notă în raport la pasul
    1). „Anulează transferurile” le șterge – și dintr-o grindă care a cedat în cascada altei ținte (se anulează
@@ -193,8 +197,8 @@ Parametrii (Setări → Reguli de armare → **Redistribuire verticală**):
 CLI: `vertical P.grinzi B37@E3 [--aplica | --anuleaza] [--etaje N] [--limita 0.2] [--permite] [--fara-cascada]
 [--cascada-max 8] [--schita elevatie.svg]` (docs/cli.md).
 Exemplu real (B37, E1–E5, 400 × 650, MRd,max = 811 kNm cu 5Φ25 / 3Φ25): toate etajele au MEd = 803 … 948 kNm pe
-sensul „J”, rezerva totală e 16 kNm față de un deficit de 194 kNm la E3 – redistribuirea nu ajunge, grinda trebuie
-mărită pe toată verticala.
+sensul „J”, rezerva totală e 16 kNm față de un deficit de 194 kNm la E3 – redistribuirea nu ajunge, iar
+programul raportează deficitul rămas, fără să schimbe grinda.
 
 ### Redistribuirea reazem → câmp (modulul `redistribuire_camp.py`)
 
@@ -310,7 +314,7 @@ scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "pla
 | Momentul capabil | text: z = d − 0.4x; pseudocod: 0.85·As·fyd·d pe rânduri | **„nucleu”**, ca verificarea programului | `metoda_Mrd`, `coef_simplificat` |
 | Regula de 50 % | pseudocod „≥”, algoritmul de verificare (7.3) „>” | **strict >**, ca verificarea | — |
 
-Testele `tests/test_propunere.py` verifică exemplele de alegeri din documente, regulile hard pe soluții, profilele,
+Testele `tests/test_propunere_cautare.py` compară căutarea rapidă cu calculul de la zero. `tests/test_propunere.py` verifică exemplele de alegeri din documente, regulile hard pe soluții, profilele,
 simetria, reazemele comune și separate, secțiunile diferite, redistribuirea, numărul de familii și JSON-ul regulilor.
 
 ### Setul de situații (`tests/scenarii.py`)
@@ -329,7 +333,19 @@ Probleme găsite și corectate: alternativele se repetau când `oprire_la_primul
 multe profile); o deschidere cu `L = 0` (sau alte date pe care nucleul le refuză) primea o propunere — acum motorul
 validează datele ca nucleul (fără armătură) și dă starea „date”. Observație: cu `procent_camp` sub 0.5, verificarea
 finală semnalează în continuare regula de 50 % (7.3), fiindcă e cerință de cod, nu doar regulă a motorului.
-Timp: o deschidere ~0.01 s, 5 deschideri ~0.4–1 s pe profil; cu toate profilele comparate, până la ~5 s.
+
+### Viteza
+
+Toate profilele comparate, o grindă de 3 deschideri: ~1.4 s (înainte ~5 s). 28 de grinzi (etajul P al modelului real):
+16 s pe un proces și ~4 s pe 4–6 procese (înainte, 52 s). Măsurat pe 8 nuclee, cu alte programe pornite.
+
+- Comparatorul are praguri și **nu e tranzitiv**: ordinea soluțiilor depinde de succesiunea comparațiilor. Sortările
+  din `cautare.py` se fac numai cu `cmp_to_key`, pornind de la aceeași listă; o cheie de sortare obișnuită sau altă
+  ordine inițială ar schimba rezultatele.
+- `propune_multe` folosește cel mult *nuclee − 2* procese (0 = automat), numai de la 4 grinzi în sus. Grinzile sunt
+  independente, deci rezultatul nu depinde de numărul de procese. Dacă procesele nu pornesc, se calculează pe rând.
+- În „Propune și calculează tot” se împart pe procese numai propunerile; redistribuirile automate leagă grinzile
+  între ele și rămân pe rând.
 
 Motorul se poate rula și din linia de comandă: `python -m beam_calculator propune …` ([cli.md](cli.md)).
 

@@ -204,7 +204,7 @@ python -m beam_calculator etabs reciteste P.grinzi [G1 …]
   Dacă alegi combinații noi, comanda recitește toate grinzile ETABS și elimină transferurile afectate.
 
 Combinațiile se aleg explicit după `etabs model --json`, care listează tipurile, componentele și factorii
-combinațiilor. Transmite un singur nume ETABS cu `--seism` pentru M și un singur nume cu `--grav` pentru V_G,
+combinațiilor. Transmite cu `--seism` un nume ETABS sau o listă „A; B” pentru M și un singur nume cu `--grav` pentru V_G,
 sau salvează selecția în proiect. Dacă ai nevoie de o anvelopă, alege combinația de tip Envelope definită în ETABS.
 Aplicația citește exclusiv cele două combinații alese, iar pentru maximul de câmp caută în stațiile interioare
 raportate de ETABS pentru M. Folosește `--ignorate "dummy*" …` pentru barele ignorate și

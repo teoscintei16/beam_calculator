@@ -1,5 +1,17 @@
 # Istoricul aplicației
 
+## În lucru — interfața nouă
+
+- Interfață nouă (`Porneste interfata noua.cmd` sau `grinzi-nou`): planul etajului ca ecran principal, grinda editabilă direct pe schiță, propunerea comparată pe schiță, avertizările grupate, raportul previzualizat. Interfața PySide6 rămâne, cu `--clasic`.
+- Module care se pornesc și se opresc din Setări, cu profilurile Simplu, Complet și Personalizat. Verificările din normativ nu se pot opri.
+- La deschidere, rezultatele salvate se refac cu verificările de acum. Interfața nouă spune câte grinzi au ieșit mai slab decât la salvare.
+- Raportul arătat în liste și pe plan este cel mai mic dintre moment, tăiere și barele înclinate, cu verificarea din care vine.
+- Motorul de propunere dă aceleași rezultate de circa zece ori mai repede (28 de grinzi: 54 s → 5 s).
+- ETABS: se poate alege instanța când sunt mai multe deschise; combinațiile seismice care lipsesc din înfășurătoare sunt semnalate și se pot adăuga; clasa de ductilitate a cadrelor „Secondary” se alege la import, iar cea aleasă nu mai apare ca atenționare; selecția de afișare a tabelelor se restaurează după citire.
+- Formulele raportului se pot scrie ca MathML; raportul din interfața nouă se deschide imediat. Semnul „≥” din nota de redistribuire în câmp apărea ca LaTeX brut.
+- Serverul MCP cere pachetul `mcp` 1.x (`mcp>=1.10,<2`): versiunea 2 a schimbat interfața și serverul nu mai pornea.
+- Cod: straturi cu reguli verificate de teste (`docs/arhitectura.md`), operații descoperite automat și tipuri TypeScript generate.
+
 ## 0.2.0 — 2026-12-07
 
 - `calcul --json` scrie `null` pentru rapoarte fără cerere. Toate comenzile emit JSON fără `Infinity` sau `NaN`.

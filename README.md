@@ -6,11 +6,12 @@ simple și continue, eforturile citite direct din ETABS, verificarea secțiunilo
 longitudinale și a etrierilor, redistribuirile de momente (pe reazemul comun, reazem → câmp, în plan, pe verticală),
 schițele de armare și raportul de calcul cu formule.
 
-Are trei feţe care folosesc același nucleu:
+Are patru feţe care folosesc același nucleu:
 
 | Față | Pornire | Pentru |
 |---|---|---|
 | **Interfața grafică** (PySide6) | `python -m beam_calculator.gui` (sau `grinzi`) | lucrul curent: proiect, ETABS, schițe, schița interactivă, raport |
+| **Interfața nouă** (în lucru) | `python -m beam_calculator.desktop` (sau `grinzi-nou`) | același lucru, în fereastra nouă; cea de sus rămâne până când aceasta face tot ce face ea |
 | **Linia de comandă** | `python -m beam_calculator <comandă>` (sau `grinzi-cli`) | scripturi, AI, rulări pe etaje întregi; `--json` pe orice comandă |
 | **Biblioteca** | `from beam_calculator import calculeaza, DateGrinda, …` | calculul unei secțiuni / deschideri din cod |
 
@@ -21,9 +22,10 @@ Are trei feţe care folosesc același nucleu:
 Python ≥ 3.10 (dezvoltat pe 3.10, Windows 11).
 
 ```powershell
-pip install -e ".[gui,etabs,test]"
+pip install -e ".[interfata,gui,etabs,test]"
 ```
 
+- `interfata` – pywebview (interfața nouă; folosește Microsoft Edge WebView2, prezent în Windows 10 / 11);
 - `gui` – PySide6 (interfața, schițele PNG / SVG, PDF-ul raportului prin QtWebEngine);
 - `etabs` – comtypes, pandas, numpy (legătura COM cu ETABS și citirea geometriei);
 - `test` – pytest.
@@ -147,7 +149,9 @@ $env:QT_QPA_PLATFORM = "offscreen"; python -m pytest -q
 | Fișier | Conținut |
 |---|---|
 | [Algoritm_grinzi_simple.md](Algoritm_grinzi_simple.md) | algoritmul de verificare, pașii 1–14, cu formulele |
-| [docs/interfata.md](docs/interfata.md) | interfața grafică, fluxul, schița interactivă, scurtături |
+| [docs/interfata_noua.md](docs/interfata_noua.md) | interfața nouă: ecranele, setările și modulele, scurtăturile |
+| [docs/arhitectura.md](docs/arhitectura.md) | cum e împărțit codul și cum se adaugă o funcție, un ecran sau o setare |
+| [docs/interfata.md](docs/interfata.md) | interfața grafică veche, fluxul, schița interactivă, scurtături |
 | [docs/cli.md](docs/cli.md) | toate comenzile CLI |
 | [docs/mcp.md](docs/mcp.md) | serverul MCP: comenzile CLI ca unelte pentru un asistent AI (Claude Code / Desktop) |
 | [docs/motor_armare.md](docs/motor_armare.md) | motorul de propunere, etrierii, toate redistribuirile, regulile |

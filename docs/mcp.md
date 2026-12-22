@@ -11,7 +11,7 @@ echivalența (`tests/test_server_mcp.py`).
 python -X utf8 -m beam_calculator.server_mcp
 ```
 
-Serverul comunică prin stdin / stdout (protocolul MCP, cu SDK-ul oficial `mcp`, instalat cu `pip install mcp`).
+Serverul comunică prin stdin / stdout (protocolul MCP, cu SDK-ul oficial `mcp`, instalat cu `pip install "mcp<2"`).
 Nu se pornește de mână: îl pornește clientul, după configurarea de mai jos.
 
 **Important:** pe calculator mai există o copie veche instalată a programului (`beam_calculator` 0.1.0). Ca
