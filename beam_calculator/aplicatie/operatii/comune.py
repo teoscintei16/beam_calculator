@@ -25,6 +25,7 @@ class RezumatGrinda(TypedDict):
 
     id: str
     titlu: str
+    etichete: str  # din ETABS, când grinda are alt nume; altfel „”
     etaj: str
     sursa: str
     lant_id: str
@@ -95,7 +96,7 @@ def rezumat_grinda(g: GrindaProiect) -> RezumatGrinda:
     critica = min((d for d in deschideri if d["raport"] is not None), key=lambda d: d["raport"], default=None)
     sectiuni = dict.fromkeys(f"{d.intrari['b']:g} × {d.intrari['h']:g}" for d in g.deschideri)
     return RezumatGrinda(
-        id=g.id, titlu=g.titlu, etaj=g.etaj, sursa=g.sursa, lant_id=g.lant_id, lungime=round(g.lungime, 3),
+        id=g.id, titlu=g.titlu, etichete=g.titlu_initial, etaj=g.etaj, sursa=g.sursa, lant_id=g.lant_id, lungime=round(g.lungime, 3),
         sectiune=" / ".join(sectiuni), stare=_stare(avertizari.stare_grinda(g)),
         raport=critica and critica["raport"], verificare=critica and critica["verificare"], pozitie=g.pozitie,
         deschideri=deschideri, avertizari=len(g.avertizari))

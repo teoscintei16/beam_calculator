@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Da } from '@/api/punte';
 import { useIntrebare } from '@/comune/confirmare';
+import { useNotificari } from '@/comune/notificari';
 import { arata, punteSimulata } from '@/teste/punteSimulata';
 import { citesteLista, citesteTabel } from './liste';
 import { EcranSetari } from './EcranSetari';
@@ -12,6 +13,7 @@ function Intrebare() {
   const i = useIntrebare();
   return i && <button onClick={() => i.raspunde('da')}>{i.da}</button>;
 }
+const Notificari = () => useNotificari().map((n) => <p key={n.id}>{n.text}</p>);
 const camp = (cheie: string, tip: string, implicit: unknown, eticheta: string, sectiune: string) => ({
   cheie,
   tip,
@@ -47,6 +49,7 @@ const setari: Setarile = {
     modul('redistribuire_camp', 'Redistribuire în câmp', false, true),
   ],
   profil: 'personalizat',
+  mesaj: '',
 };
 const reguli = {
   'reguli.schema': {
@@ -115,6 +118,19 @@ describe('Setări', () => {
         date: { cheie: 'nou.text', valoare: 'y' },
       }),
     );
+  });
+
+  it('spune ce a schimbat o setare în proiectul deschis', async () => {
+    punteSimulata({
+      'setari.toate': setari,
+      'setari.seteaza': { ...setari, mesaj: 'Eforturile s-au schimbat la 3 grinzi.' },
+      ...reguli,
+    });
+    arata(<><EcranSetari parametri={{ sectiune: 'ETABS' }} /><Notificari /></>);
+    const perete = await screen.findByLabelText('Peretele traversat');
+    fireEvent.change(perete, { target: { value: '2' } });
+    fireEvent.blur(perete);
+    expect(await screen.findByText('Eforturile s-au schimbat la 3 grinzi.')).toBeTruthy();
   });
 
   it('caută peste setări, module și reguli', async () => {

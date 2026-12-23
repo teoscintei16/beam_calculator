@@ -80,7 +80,7 @@ export function leagaEvenimentele(client: QueryClient) {
       const atinse = date.grinzi as string[] | null;
       void client.invalidateQueries({
         predicate: (q) => {
-          if (incepeCu(q.queryKey[0], ['setari.', 'etabs.', 'aplicatie.'])) return false;
+          if (incepeCu(q.queryKey[0], ['etabs.', 'aplicatie.'])) return false;
           const id = (q.queryKey[1] as { id?: string } | undefined)?.id;
           return atinse === null || !id || atinse.includes(id);
         },

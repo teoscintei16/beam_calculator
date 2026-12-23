@@ -30,7 +30,8 @@ _CAMPURI_GRINDA = (("titlu", "titlul"), ("etaj", "etajul"), ("materiale", "mater
                    ("armare_continua", "armătura continuă pe reazeme"), ("avertizari", "avertizările lanțului"))
 _CAMPURI_PROIECT = (("model_etabs", "modelul ETABS"), ("combinatie_seismica", "combinația pentru M"),
                     ("combinatie_gravitationala", "combinația pentru V_G"), ("ignorate", "barele ignorate"),
-                    ("perete_max", "lungimea maximă a peretelui"), ("reguli_armare", "regulile de armare"),
+                    ("eforturi_reazem", "momentul pe reazem"), ("perete_max", "lungimea maximă a peretelui"),
+                    ("reguli_armare", "regulile de armare"),
                     ("antet", "datele raportului"), ("reguli", "regulile lanțurilor"), ("pachete", "pachetele"),
                     ("etaje", "etajele"), ("note", "notele"),
                     ("continuitate_doar_stalpi_pereti", "continuitatea doar pe stâlpi / pereți"))

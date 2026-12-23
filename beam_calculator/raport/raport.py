@@ -352,6 +352,8 @@ def _pas_8_14(r: RezultatGrinda) -> str:
             h.append('<div class="nota"><span class="nu">✘ Barele înclinate lipsesc la capătul care le cere.</span></div>')
     else:
         h.append('<div class="nota">Nu sunt necesare (pasul 10).</div>')
+    h.append("<h3>Alte limite</h3>")
+    h += [f'<div class="nota">{"✔" if v.ok else "✘" if v.blocheaza else "⚠"} {_e(v.text)}</div>' for v in r.limite]
     c = r.cuplare
     h.append("<h3>Pasul 14 – Avertizare „posibilă grindă de cuplare”</h3>")
     h.append(rel(rf"\frac{{L_0}}{{h}} = \frac{{{d.L_lumina:g} \cdot 1000}}{{{d.h:g}}} = {num(c.L_pe_h)}",
@@ -428,6 +430,7 @@ def raport_deschidere(r: RezultatGrinda, titlu: str, schita_svg: str | None = No
         if f.inclinate_necesare:
             h.append(f'<p>Armături înclinate necesare. A<sub>si</sub> {f.Asi_eff:.0f} / '
                      f'{f.Asi_nec:.0f} mm² pe direcție. {_ok(f.ok_inclinate)}</p>')
+        h += [f'<p class="nu">✘ {_e(v.text)}</p>' for v in r.limite if v.blocheaza and not v.ok]
         if r.cuplare.activa:
             h.append('<p class="atentie">Posibilă grindă de cuplare.</p>')
     else:
@@ -467,7 +470,7 @@ def _grinda(g: GrindaProiect, schite: dict | None, prima: bool, prag_redistribui
             elevatie_svg: str | None, deschideri: set[int] | None, compact: bool, reguli: dict | None) -> str:
     alese = set(range(len(g.deschideri))) if deschideri is None else set(deschideri)
     from .. import redistribuire as red
-    titlu = g.titlu + (f" · etaj {g.etaj}" if g.etaj else "")
+    titlu = g.titlu_complet + (f" · etaj {g.etaj}" if g.etaj else "")
     m = g.materiale
     h = [f'<section class="grinda{" prima" if prima else ""}"><h2>Grinda {_e(titlu)}</h2>',
          f"<p class='sub'>{len(g.deschideri)} {'deschidere' if len(g.deschideri) == 1 else 'deschideri'}, "
@@ -534,7 +537,7 @@ def _grinda(g: GrindaProiect, schite: dict | None, prima: bool, prag_redistribui
     h.append(_redistribuire_grinda(g, transferuri))
     if elevatie_svg:
         h.append("<h3>Redistribuire pe verticală</h3><p class='sub'>Grinzile aliniate de pe etajele vecine și factorii "
-                 "aplicați momentelor din seism (P 100-1/2013, 5.2.3.3.2; NP 007/2025, 4.1.6).</p>")
+                 "aplicați momentelor din seism (P 100-1/2013, 5.2.3.3.3 (6); NP 007/2025, 4.1.6).</p>")
         h.append(_img_svg(elevatie_svg, "elevația redistribuirii pe verticală"))
     for i, r, err in rezultate:
         d = g.deschideri[i]

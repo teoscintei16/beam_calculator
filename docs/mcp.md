@@ -69,6 +69,7 @@ perechi; `--aplica` acceptă `true` (soluția recomandată) sau numărul alterna
 | `proiect_avertizari` | citește | toate avertizările (blocante, atenționări, informative), ca panoul din interfață; cod 2 dacă există blocante |
 | `proiect_pachet` | scrie proiectul (simulare) | creează un pachet din grinzile nivelurilor selectate |
 | `proiect_antet` | scrie proiectul (simulare) | datele lucrării pentru raport |
+| `proiect_reazeme` | scrie proiectul (simulare) | momentul pe reazem: din nod, de la față sau maximul lor |
 | `proiect_importa` | scrie proiectul (simulare) | copiază grinzi din alt proiect |
 | `proiect_exporta` | scrie proiectul (simulare) | salvează grinzi într-un proiect nou, cu aceleași setări |
 | `grinda_nou` | scrie proiectul (simulare) | grindă introdusă manual |

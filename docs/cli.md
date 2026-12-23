@@ -14,7 +14,7 @@ orice comandă primește **`--json`** și scrie atunci un singur obiect JSON pe 
 ca `{"eroare": "…"}`.
 
 **Selectarea grinzii** (argumentul `grinda`): numărul din `proiect info` (1, 2, …), id-ul, titlul (`"B28 + B48"`)
-sau `titlu@etaj` când titlul se repetă pe mai multe etaje. **Deschiderile** (`--deschidere`): `1,3`, `2-4` sau
+sau `titlu@etaj` când titlul se repetă pe mai multe etaje. O grindă cu nume propriu se găsește și după etichete. **Deschiderile** (`--deschidere`): `1,3`, `2-4` sau
 `toate` (implicit).
 
 ## Proiect și grinzi
@@ -24,6 +24,7 @@ python -m beam_calculator proiect nou  P.grinzi [--seism "121.T1_ENVE SEISM"] [-
 python -m beam_calculator proiect info P.grinzi
 python -m beam_calculator proiect avertizari P.grinzi [G1 …] [--etaj E3 E11] [--gravitate blocant|atentie|info]
 python -m beam_calculator proiect antet P.grinzi [lucrare="Bloc P+10" beneficiar=… sef_proiect=… verificat=… …]
+python -m beam_calculator proiect reazeme P.grinzi [nod|fata|maxim]
 python -m beam_calculator proiect importa P.grinzi SURSA.grinzi [G1 G2@P …] [--dubluri redenumeste|sari|inlocuieste]
 python -m beam_calculator proiect exporta P.grinzi [G1 …] -o NOU.grinzi [--suprascrie]
 python -m beam_calculator grinda  nou     P.grinzi --titlu G1 [--etaj P] [--deschideri 3] [--L 6] [--reazeme-separate]
@@ -32,7 +33,7 @@ python -m beam_calculator grinda  seteaza P.grinzi G1 [--deschidere 1-2] cheie=v
 python -m beam_calculator grinda  sterge  P.grinzi G1
 ```
 
-**`--simulare`** – pe toate comenzile care scriu proiectul (`proiect nou | antet | importa | exporta | pachet`,
+**`--simulare`** – pe toate comenzile care scriu proiectul (`proiect nou | antet | reazeme | importa | exporta | pachet`,
 `grinda nou | seteaza | sterge`, `calcul --salveaza`, `propune --aplica`, `armeaza`, `manual reazem | delta |
 transfer`, `vertical`, `plan`, `rezolva`, `reguli seteaza`, `etabs importa | reciteste`): comanda rulează la fel,
 dar **nu scrie nimic** (nici proiectul, nici `.bak`, nici schița `vertical --schita`, nici fișierul de reguli) și
@@ -132,7 +133,7 @@ python -m beam_calculator rezolva  P.grinzi B37@E3 [--fara camp plan verticala] 
   se găsește o armare (cod 0), altfel nu modifică proiectul (cod 2) și arată jurnalul.
 
 - `vertical` – redistribuirea pe verticală a momentelor din seism pentru o grindă care nu se poate arma
-  (P 100-1/2013, 5.2.3.3.2; NP 007/2025, 4.1.6; docs/motor_armare.md): grinzile aliniate de pe etajele vecine,
+  (P 100-1/2013, 5.2.3.3.3 (6); NP 007/2025, 4.1.6; docs/motor_armare.md): grinzile aliniate de pe etajele vecine,
   factorul țintei, donatorii și motivul când nu se poate. Parametrii vin din regulile proiectului (grupul
   „Redistribuire verticală”); opțiunea e **implicit dezactivată** – activeaz-o cu
   `reguli seteaza --proiect P.grinzi redistribuire_verticala=true` sau rulează o dată cu `--permite`. `--etaje` și
@@ -162,6 +163,9 @@ python -m beam_calculator rezolva  P.grinzi B37@E3 [--fara camp plan verticala] 
   `reguli seteaza --proiect P.grinzi calareti_locali=false`.
 - `proiect antet` arată sau setează datele lucrării din antetul și cartușul raportului (lucrare, amplasament,
   beneficiar, proiectant, nr_proiect, faza, sef_proiect, proiectat, verificat, data; `cheie=` șterge).
+- `proiect reazeme` arată sau schimbă secțiunea din care se iau M și V_G pe reazeme (`etabs_input.md`, 3a) și recalculează
+  grinzile atinse, fără ETABS. La import și la recitire, aceeași alegere se dă cu `--moment-reazem`.
+- `grinda seteaza P.grinzi 3 titlu="Grinda Ax 5"` dă un nume propriu; `titlu=` revine la etichetele din ETABS.
 - `raport` recalculează grinzile alese și scrie raportul de calcul (pașii 1–14, formulele, schițele armării; la
   grinzile continue, secțiunea „Redistribuirea momentelor pe reazemele comune” cu bilanțul ΔM). PDF-ul
   se tipărește cu QtWebEngine fără fereastră (`QT_QPA_PLATFORM=offscreen` e pus automat); fără QtWebEngine, doar HTML.
@@ -201,7 +205,7 @@ python -m beam_calculator etabs reciteste P.grinzi [G1 …]
   barele nu sunt continue, cu avertizările „Grindă compusă forțat”) sau toate lanțurile etajului (`--toate`; cele
   deja în proiect se sar). Grinzile se calculează cu armarea implicită; `--regula` salvează alegerea ca regulă de lanț.
 - `reciteste` actualizează geometria, DC și eforturile din ETABS, păstrează armarea și recalculează grinzile.
-  Dacă alegi combinații noi, comanda recitește toate grinzile ETABS și elimină transferurile afectate.
+  Dacă alegi combinații noi sau alt `--moment-reazem`, comanda recitește toate grinzile ETABS și elimină transferurile afectate.
 
 Combinațiile se aleg explicit după `etabs model --json`, care listează tipurile, componentele și factorii
 combinațiilor. Transmite cu `--seism` un nume ETABS sau o listă „A; B” pentru M și un singur nume cu `--grav` pentru V_G,

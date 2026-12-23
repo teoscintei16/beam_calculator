@@ -611,6 +611,7 @@ export interface RezumatDeschidere {
 export interface RezumatGrinda {
   id: string;
   titlu: string;
+  etichete: string;
   etaj: string;
   sursa: string;
   lant_id: string;
@@ -754,6 +755,7 @@ export interface ToateSetarile {
   valori: Record<string, unknown>;
   module: StareModul[];
   profil: 'simplu' | 'complet' | 'personalizat';
+  mesaj: string | null;
 }
 
 export interface TotaluriAvertizari {
@@ -915,6 +917,8 @@ export interface Operatii {
   'grinda.exporta_desen': { cere: { id: string; vedere: 'ansamblu' | 'deschidere' | 'eforturi'; deschidere?: number | null; format?: 'svg' | 'png' | 'pdf' | null; cale?: string | null }; da: string | null; lucrare: false };
   /** Schițele unui etaj (`etaj`), ale grinzilor `ids` sau ale tot proiectului. La PDF, implicit un singur fișier */
   'grinda.exporta_desene': { cere: { format?: 'svg' | 'png' | 'pdf'; vedere?: 'ansamblu' | 'eforturi'; etaj?: string | null; ids?: string[] | null; un_singur_fisier?: boolean; cale?: string | null }; da: DeseneExportate | null; lucrare: true };
+  /** Dă grinzii un nume propriu; gol = etichetele din ETABS. Cu `toate_etajele`, și celor cu aceleași etichete de pe */
+  'grinda.redenumeste': { cere: { id: string; nume: string; toate_etajele?: boolean }; da: number; lucrare: false };
   /** Schimbă barele unei secțiuni; întoarce secțiunile scrise (și fața vecină, când reazemul e comun). */
   'grinda.seteaza_armare': { cere: { id: string; deschidere: number; sectiune: 'st' | 'jos' | 'dr'; randuri: GrupaBare[][] }; da: FataGrinda[]; lucrare: false };
   /** Schimbă eforturile unui capăt sau din câmp (M_max, M_min, V_G); valoarea devine „introdusă”. */

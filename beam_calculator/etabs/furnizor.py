@@ -24,6 +24,7 @@ from ..date_intrare import (
     Eforturi,
     SetEtrieri,
 )
+from ..eforturi_reazem import NOD, valori, variante
 from ..materiale import Beton, Otel
 from . import citire
 from .conexiune import EtabsError, unitati
@@ -38,6 +39,7 @@ class SetariEtabs:
     combinatie_gravitationala: str = "GS"  # gravitațională din gruparea seismică (V2)
     camp_maxim: bool = True
     ductilitate_implicita: str | None = None  # clasa barelor cărora ETABS nu le dă una („DCH” / „DCM”); None = nu se alege
+    eforturi_reazem: str = NOD  # secțiunea din care se iau eforturile pe reazem (vezi eforturi_reazem.ALEGERI)
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,8 @@ class DateEtabs:
     ductilitate_motiv: str = ""  # de ce nu o dă ETABS
     # (x relativ 0…1 între prima și ultima stație, M_max, M_min), kNm; numai pentru desen, nu intră în calcul
     infasuratoare_M: tuple[tuple[float, float, float], ...] = ()
+    # eforturile din nod, de la fața reazemului și maximul lor (vezi eforturi_reazem.variante)
+    pe_reazem: dict = field(default_factory=dict)
 
     @property
     def L_liber(self) -> float:
@@ -228,6 +232,7 @@ def citeste_grinda(sap, eticheta: str, etaj: str, setari: SetariEtabs = SetariEt
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(randuri_grav),
         infasuratoare_M=infasuratoare_M(randuri_seism),
+        pe_reazem=pe_reazem(randuri_seism, randuri_grav, (capat_i, camp, capat_j), obiect.lungime, zona_i, zona_j),
         extreme=extreme_statii(randuri_seism, randuri_grav),
         ductilitate_presupusa=None if dc else setari.ductilitate_implicita, ductilitate_motiv="" if dc else motiv,
     )
@@ -276,6 +281,13 @@ def infasuratoare_M(randuri: list[citire.RandEfort]) -> tuple[tuple[float, float
         return ()
     return tuple((round((s - inceput) / (sfarsit - inceput), 4), round(max(r.M3 for r in grupate[s]), 2),
                   round(min(r.M3 for r in grupate[s]), 2)) for s in sorted(grupate))
+
+
+def pe_reazem(seism: list[citire.RandEfort], grav: list[citire.RandEfort], statii: tuple[EforturiStatie, ...],
+              lungime: float, zona_i: float, zona_j: float) -> dict:
+    """Variantele de eforturi pe reazeme (`eforturi_reazem.variante`), din stațiile folosite: capătul I, câmpul, J."""
+    nod = {c: valori(s.statie, s.randuri_seism, s.randuri_grav) for c, s in zip(("I", "camp", "J"), statii)}
+    return variante(seism, grav, nod, lungime, zona_i, zona_j)
 
 
 def extreme_statii(seism: list[citire.RandEfort], grav: list[citire.RandEfort]) -> dict[str, citire.RandEfort]:

@@ -36,7 +36,7 @@ function comenzileProgramului(context: Context): Comanda[] {
     ...module.flatMap((m) => m.comenzi?.(context) ?? []),
     ...COMENZI,
     ...context.proiect.grinzi.map((g) => ({
-      id: `grinda-${g.id}`, titlu: g.titlu, grup: 'Grinzi', detaliu: `${g.etaj} · ${g.sectiune}`, f: () => mergiLa('grinda', { id: g.id }),
+      id: `grinda-${g.id}`, titlu: g.titlu, grup: 'Grinzi', detaliu: [g.etichete, g.etaj, g.sectiune].filter(Boolean).join(' · '), f: () => mergiLa('grinda', { id: g.id }),
     })),
   ];
 }

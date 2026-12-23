@@ -7,7 +7,7 @@ from copy import deepcopy
 from math import isclose
 from uuid import uuid4
 
-from .proiect import CAPETE, EFORTURI, GrindaProiect, Proiect, lungime_ax
+from .proiect import CAPETE, EFORTURI, DeschidereProiect, GrindaProiect, Proiect, lungime_ax
 
 
 def _schema(g: GrindaProiect) -> tuple:
@@ -27,6 +27,49 @@ def _compatibile(a: GrindaProiect, b: GrindaProiect) -> bool:
         if not all(isclose(float(u), float(v), abs_tol=1e-6) for u, v in geometrie):
             return False
     return True
+
+
+def _infasoara(d: DeschidereProiect, nume: str, surse: list[tuple[GrindaProiect, DeschidereProiect]]) -> dict:
+    """Pune în deschiderea pachetului eforturile cele mai mari dintre deschiderile sursă; întoarce de unde vine
+    fiecare."""
+    provenienta = {}
+    for c in CAPETE:
+        for e in EFORTURI:
+            def valoare(x):
+                return x[1].intrari["eforturi"][c][e]
+
+            control = min(surse, key=valoare) if e == "M_min" else max(
+                surse, key=(lambda x: abs(valoare(x))) if e == "V_G" else valoare)
+            g, src = control
+            d.intrari["eforturi"][c][e] = valoare(control)
+            detalii = (src.etabs or {}).get({"I": "capat_i", "camp": "camp", "J": "capat_j"}[c]) or {}
+            provenienta[f"{c}.{e}"] = {"grinda": g.id, "etaj": g.etaj, "obiect": src.nume,
+                                       "statie": detalii.get("statie", src.intrari["statii"][c]), "etabs": detalii}
+            d.intrari["surse"][f"{c}.{e}"] = f"Pachet {nume}: {g.titlu} @ {g.etaj}"
+    V = [x.intrari["V_calcul"] for _, x in surse if x.intrari.get("V_calcul")]
+    d.intrari["V_calcul"] = {c: {k: max(v[c][k] for v in V) for k in ("V", "V_seism")}
+                             for c in ("I", "J")} if V else None
+    return provenienta
+
+
+def actualizeaza_eforturi(pr: Proiect, g: GrindaProiect) -> bool:
+    """Reface eforturile grinzii de pachet din sursele ei, după ce acestea s-au schimbat; armarea rămâne. Eforturile
+    introduse manual în pachet nu se ating. Întoarce dacă s-a schimbat ceva."""
+    surse = [x for i in g.surse_pachet if (x := pr.grinda(i)) and len(x.deschideri) == len(g.deschideri)]
+    if not surse:
+        return False
+    schimbat = False
+    for i, d in enumerate(g.deschideri):
+        vechi = deepcopy(d.intrari)
+        din_pachet = {k for k, v in (vechi.get("surse") or {}).items() if str(v).startswith("Pachet ")}
+        d.etabs = {**(d.etabs or {}), "surse_pachet": _infasoara(d, g.pachet, [(x, x.deschideri[i]) for x in surse])}
+        for c in CAPETE:
+            for e in EFORTURI:
+                if f"{c}.{e}" not in din_pachet:
+                    d.intrari["eforturi"][c][e] = vechi["eforturi"][c][e]
+                    d.intrari["surse"].pop(f"{c}.{e}", None)
+        schimbat |= d.intrari != vechi
+    return schimbat
 
 
 def formeaza(pr: Proiect, nume: str, niveluri: list[str], *, inlocuieste: bool = False) -> list[GrindaProiect]:
@@ -65,27 +108,14 @@ def formeaza(pr: Proiect, nume: str, niveluri: list[str], *, inlocuieste: bool =
             nou.surse_pachet = [g.id for g in grup]
             if len(variante) > 1:
                 nou.titlu += f" [varianta {k}]"
+                nou.titlu_initial += f" [varianta {k}]" if nou.titlu_initial else ""
             for i, d in enumerate(nou.deschideri):
                 d.rezultat = None
                 d.intrari["L0"] = prima.deschideri[i].lumina()
                 for cheie in ("diagrama_V_G", "redistribuire_camp", "redistribuire_reazeme", "redistribuire_verticala"):
                     d.intrari.pop(cheie, None)
-                provenienta = {}
                 candidat = [(g, g.deschideri[i]) for g in grup]
-                for c in CAPETE:
-                    for e in EFORTURI:
-                        def valoare(x):
-                            return x[1].intrari["eforturi"][c][e]
-
-                        control = min(candidat, key=valoare) if e == "M_min" else max(
-                            candidat, key=(lambda x: abs(valoare(x))) if e == "V_G" else valoare)
-                        g, src = control
-                        d.intrari["eforturi"][c][e] = valoare(control)
-                        detalii = (src.etabs or {}).get({"I": "capat_i", "camp": "camp", "J": "capat_j"}[c]) or {}
-                        provenienta[f"{c}.{e}"] = {"grinda": g.id, "etaj": g.etaj, "obiect": src.nume,
-                                                   "statie": detalii.get("statie", src.intrari["statii"][c]),
-                                                   "etabs": detalii}
-                        d.intrari["surse"][f"{c}.{e}"] = f"Pachet {nume}: {g.titlu} @ {g.etaj}"
+                provenienta = _infasoara(d, nume, candidat)
                 d.intrari["statii"] = dict.fromkeys(CAPETE)
                 d.etabs = {"surse_pachet": provenienta,
                            "avertizari": list(dict.fromkeys(w for _, src in candidat

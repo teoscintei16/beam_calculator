@@ -4,7 +4,7 @@ import type { GrindaPlan } from './date';
 import { asazaEtichete } from './etichete';
 
 const grinda = (cheie: string, a: number[], b: number[], stare = 'ok'): GrindaPlan => ({
-  cheie, lant: { titlu: cheie, bare: [], a, b } as unknown as GrindaPlan['lant'], grinda: { stare, raport: 1.1 } as RezumatGrinda,
+  cheie, nume: cheie, lant: { titlu: cheie, bare: [], a, b } as unknown as GrindaPlan['lant'], grinda: { stare, raport: 1.1 } as RezumatGrinda,
 });
 const plan = { bare: [] } as unknown as PlanEtaj;
 

@@ -183,7 +183,7 @@ class DialogVertical(QDialog):
         h = ["<p><b>Ce face:</b> grinda care nu se poate arma cedează o parte din momentul din seism (factorul ≤ 1, "
              "până la armarea maximă posibilă), iar aceeași grindă de pe etajele vecine preia diferența (factor > 1). "
              "Suma momentelor de capăt S = |M<sub>I</sub>| + |M<sub>J</sub>| pe fiecare sens rămâne aceeași "
-             "(echilibrul; P 100-1/2013, 5.2.3.3.2 (7)).</p><ul>"]
+             "(echilibrul; P 100-1/2013, 5.2.3.3.3 (6)).</p><ul>"]
         for a in an.sensuri:
             for t in rv.text_sens(a):
                 h.append(f"<li>{html.escape(t.strip())}</li>")

@@ -130,7 +130,7 @@ def ansamblu(g: GrindaProiect, transferuri=(), *, titlu: bool = True, scara: flo
     """Desenul întregii grinzi. `transferuri`: rezultatul `redistribuire.analizeaza`, pentru ΔM al săgeților alese;
     `titlu` = False: fără titlu, legendă și notă (ecranul le are în altă parte);
     `scara` = mărimea textelor (implicit după lungimea grinzii)."""
-    nume = g.titlu + (f" · etaj {g.etaj}" if g.etaj else "")
+    nume = g.titlu_complet + (f" · etaj {g.etaj}" if g.etaj else "")
     if not g.deschideri:
         P = Plansa("ansamblu")
         P.text("Grinda nu are deschideri.", 0, 0, TEXT, rol="nota")

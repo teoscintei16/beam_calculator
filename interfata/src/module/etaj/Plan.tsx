@@ -36,7 +36,7 @@ export function Plan(p: Proprietati) {
   const [scara, setScara] = useState(0);
   const vedere = useVedere(cadrulPlanului(plan.limite), { margine: 48, laScara: setScara });
   const etichete = useMemo(() => (scara ? asazaEtichete(grinzi, plan, scara) : []), [grinzi, plan, scara]);
-  const titluri = useMemo(() => new Map(grinzi.map((g) => [g.cheie, g.lant.titlu])), [grinzi]);
+  const titluri = useMemo(() => new Map(grinzi.map((g) => [g.cheie, g.nume])), [grinzi]);
   const { incadreaza } = vedere;
   useEffect(() => incadreaza(undefined, false), [plan.etaj, incadreaza]);
   useTrecere(p, vedere);
@@ -135,7 +135,7 @@ const GrindaPePlan = memo(function GrindaPePlan({ g, plan, i, activa, subCursor,
   const s = segmente(g, plan), stare = stareGrinda(g), text = textRaport(g);
   return (
     <g className={clase('grinda', stare, activa && 'activa', subCursor && 'sub-cursor')} role="button" tabIndex={0}
-      aria-label={`${g.lant.titlu}, ${SEMNE[stare]}${text ? `, raport ${text}` : ''}`} aria-pressed={activa}
+      aria-label={`${g.nume}, ${SEMNE[stare]}${text ? `, raport ${text}` : ''}`} aria-pressed={activa}
       onClick={(e) => { e.stopPropagation(); alege(g.cheie); }} onDoubleClick={() => deschide(g)}
       onKeyDown={(e) => { if (e.key === 'Enter') deschide(g); else if (e.key === ' ') { e.preventDefault(); alege(g.cheie); } }}
       onPointerEnter={() => arata(g.cheie)} onPointerLeave={() => arata(null)} onFocus={() => arata(g.cheie)} onBlur={() => arata(null)}>

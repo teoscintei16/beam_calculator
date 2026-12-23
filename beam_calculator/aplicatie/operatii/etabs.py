@@ -148,6 +148,7 @@ def _scrie_modelul(s: Sesiune, m: ModelDeschis) -> None:
         nou["model_etabs"] = m.fisier
     if not any(g.sursa == "etabs" for g in p.grinzi):
         nou["combinatie_seismica"], nou["combinatie_gravitationala"] = _combinatii_alese(s, m)
+        nou["eforturi_reazem"] = s.setari["etabs.moment_reazem"]
     _seteaza(s, "Conectare la ETABS", nou)
 
 
@@ -221,7 +222,8 @@ def _setari_citire(s: Sesiune, m: ModelDeschis, ductilitate: str | None) -> Seta
         ductilitate = s.setari["etabs.ductilitate_secundare"]
     if ductilitate not in (None, *DUCTILITATI):
         raise EroareAplicatie(f"Clasa de ductilitate poate fi {' sau '.join(DUCTILITATI)}.", "parametri")
-    return SetariEtabs(seismica, gravitationala, ductilitate_implicita=ductilitate)
+    return SetariEtabs(seismica, gravitationala, ductilitate_implicita=ductilitate,
+                       eforturi_reazem=s.proiect.eforturi_reazem)
 
 
 def _cere_analiza(m: ModelDeschis) -> None:
@@ -270,6 +272,8 @@ def importa(s: Sesiune, lucrare: Lucrare, lanturi: list[LantAles] | None = None,
             else:
                 p.grinzi.append(g)
             adaugate.append(g)
+            if nume := pr_.nume_mostenit(p, g):  # botezată deja pe alt etaj
+                pr_.redenumeste(p, g, nume)
         p.combinatie_seismica, p.combinatie_gravitationala = setari.combinatie_seismica, setari.combinatie_gravitationala
         ramase = {x.id for x in p.grinzi}
         dupa_modificare(s, p, [x for x in atinse.values() if x.id in ramase])
@@ -376,7 +380,8 @@ def _recitita(m: ModelDeschis, g: GrindaProiect, setari: SetariEtabs, cititor: C
     return g
 
 
-CITITE = ("b", "h", "L", "zone_rigide", "eforturi", "statii", "dc", "surse", "diagrama_V_G")
+CITITE = ("b", "h", "L", "zone_rigide", "eforturi", "statii", "dc", "surse", "diagrama_V_G",
+          "V_calcul")
 
 
 def _aplica_recitirea(s: Sesiune, p: Proiect, grinzi: list[GrindaProiect]) -> None:

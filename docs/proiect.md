@@ -13,6 +13,7 @@ Proiect
 ├─ combinatie_seismica          combinația pentru M max / M min
 ├─ combinatie_gravitationala    combinația pentru V_G
 ├─ ignorate                     șabloanele barelor ignorate, ex. ["dummy*"]
+├─ eforturi_reazem              „nod” | „fata” | „maxim” (etabs_input.md, 3a); lipsește = „nod”
 ├─ perete_max                   limita peretelui traversat [m]
 ├─ reguli                       reguli de lanț pe etichete, ex. [["B28", "B48"]]
 ├─ note
@@ -20,7 +21,8 @@ Proiect
 ├─ etaje                        etajele modelului ETABS, de sus în jos (redistribuirea pe verticală)
 ├─ antet                        datele lucrării pentru raport: lucrare, beneficiar, proiectant, cartușul …
 └─ grinzi[]  GrindaProiect
-   ├─ id, titlu ("B28 + B48"), etaj, sursa ("etabs" | "manual")
+   ├─ id, titlu ("B28 + B48" sau numele dat de utilizator), etaj, sursa ("etabs" | "manual")
+   ├─ titlu_initial              etichetele, când grinda are nume propriu; altfel gol
    ├─ lant_id (numele unice ETABS), membri (etichetele, inclusiv barele ignorate)
    ├─ materiale  {beton, fyk, fyd, gamma_Rd, c_inf, c_sup, e}
    ├─ armare_continua            armătura de pe reazemele interioare e comună
@@ -31,6 +33,7 @@ Proiect
       │  ├─ b, h [mm], L [m], dc ("DCH" | "DCM" | "")
       │  ├─ eforturi {I, camp, J} × {M_max, M_min, V_G} [kNm, kN]
       │  ├─ statii {I, camp, J} [m]
+      │  ├─ V_calcul {I, J} × {V, V_seism} [kN] sau null – forța tăietoare din combinațiile momentului
       │  ├─ armare {jos, st, dr}: [n1, Ø1, n2, Ø2, rânduri]
       │  ├─ etrieri: [[Ø, pas, ramuri], …]
       │  ├─ inclinate: [n pe direcție, Ø] sau null – barele înclinate (±45°)
@@ -53,4 +56,5 @@ Proiect
 - Regulile de armare ale proiectului se verifică la citire (tip și limite pe fiecare câmp); dacă nu sunt valide, interfața folosește regulile implicite și spune asta în bara de stare, iar CLI-ul se oprește cu mesaj.
 - **Import / export de grinzi** (`importa_grinzi`, `proiect_cu_grinzi`, folosite de interfață și de CLI): copiile au id-uri noi; o grindă care există deja (`cheie_grinda`: lanț + etaj, sau titlu + etaj) se redenumește „… (2)” și se dezleagă de lanț, se sare sau se înlocuiește. Un proiect gol preia modelul ETABS al grinzilor importate.
 - **Armătura introdusă** (manual, din ETABS, dintr-un proiect vechi) se verifică față de regulile hard ale programului (`abateri_reguli`): cel mult 2 rânduri, rândul 2 fără mai multe bare decât rândul 1. Abaterile apar ca avertizări în Rezultate și în `calculeaza` din CLI; calculul rămâne valid.
+- **Numele propriu** (`redenumeste`) înlocuiește `titlu`; etichetele rămân în `titlu_initial`. După ele se recunoaște aceeași grindă pe alt etaj (`GrindaProiect.identitate`), deci redistribuirea pe verticală nu depinde de nume. Un nume nu se poate repeta pe același etaj.
 - **Recitește din ETABS** recompune lanțul din etichete (numele unice se pot schimba între versiunile modelului) și actualizează geometria, DC, eforturile și reazemele; armarea și etrierii rămân. Dacă numărul de deschideri s-a schimbat, recitirea e refuzată: grinda se deschide din nou din schiță.

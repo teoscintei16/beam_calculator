@@ -22,6 +22,7 @@ def _director(s: Sesiune) -> str:
 def nou(s: Sesiune) -> StareProiect:
     """Închide proiectul curent și începe unul gol, cu setările implicite."""
     p = Proiect(ignorate=list(s.setari["etabs.ignorate"]), perete_max=float(s.setari["etabs.perete_max"]),
+                eforturi_reazem=s.setari["etabs.moment_reazem"],
                 reguli_armare=dict(s.setari.implicit("reguli") or {}), antet=dict(s.setari.implicit("antet") or {}))
     s.inlocuieste_proiectul(p, None)
     return stare_proiect(s)

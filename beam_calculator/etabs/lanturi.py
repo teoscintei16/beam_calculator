@@ -49,9 +49,11 @@ from .furnizor import (
     _verifica_combinatii,
     extreme_statii,
     infasuratoare_M,
+    pe_reazem,
     text_ductilitate,
 )
 from ..date_intrare import ClasaDuctilitate
+from ..eforturi_reazem import NOD
 
 TOLERANTA_ZONA = 0.01  # m, diferență semnalată între zona rigidă ETABS și cea din detecție
 UNGHI_MAX = 45.0  # grade: două bare care se întâlnesc sub un unghi mai mare nu sunt niciodată continue
@@ -498,6 +500,8 @@ def citeste_deschidere(
         combinatii=setari, capat_i=capat_i, capat_j=capat_j, camp=camp,
         surse=surse, avertizari=avertizari, diagrama_V_G=_diagrama_V_G(grav), extreme=extreme_statii(seism, grav),
         infasuratoare_M=infasuratoare_M(seism),
+        pe_reazem=pe_reazem(seism, grav, (capat_i, camp, capat_j), d.length, st.offset_after if st else 0.0,
+                            dr.offset_before if dr else 0.0),
         ductilitate_presupusa=None if dc else presupusa, ductilitate_motiv="" if dc else motiv,
     )
 
@@ -643,6 +647,8 @@ class _DateDinDict:
         self.zona_rigida_i, self.zona_rigida_j = d.get("zona_rigida_i", 0), d.get("zona_rigida_j", 0)
         self.surse = d.get("surse", {})
         self.diagrama_V_G = d.get("diagrama_V_G", ())
+        self.pe_reazem = d.get("pe_reazem") or {}
+        self.combinatii = NS(eforturi_reazem=(d.get("combinatii") or {}).get("eforturi_reazem", NOD))
         self.capat_i, self.capat_j, self.camp = (NS(**{k: v for k, v in d[c].items() if k in ("statie", "M_max", "M_min", "V_G")})
                                                  for c in ("capat_i", "capat_j", "camp"))
         dc = d.get("clasa_ductilitate")

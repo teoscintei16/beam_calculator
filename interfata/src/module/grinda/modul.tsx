@@ -8,6 +8,8 @@ export default definesteModul({
   comenzi: ({ proiect, aplicatie }) =>
     proiect.grinzi.length === 0 ? [] : [
       ...(aplicatie.module.propunere ? [{ id: 'grinda-propune', titlu: 'Propune armarea grindei', grup: 'Grinda', tasta: 'Ctrl+Enter', f: () => cere('propune') }] : []),
+      { id: 'grinda-lista', titlu: 'Lista grinzilor', grup: 'Grinda', tasta: 'Ctrl+L', f: () => cere('lista') },
+      { id: 'grinda-redenumeste', titlu: 'Redenumește grinda', grup: 'Grinda', tasta: 'F2', f: () => cere('redenumeste') },
       { id: 'grinda-urmatoarea', titlu: 'Grinda următoare', grup: 'Grinda', tasta: 'Alt+ArrowDown', f: () => cere('urmatoarea') },
       { id: 'grinda-precedenta', titlu: 'Grinda precedentă', grup: 'Grinda', tasta: 'Alt+ArrowUp', f: () => cere('precedenta') },
       { id: 'grinda-incadreaza', titlu: 'Încadrează schița', grup: 'Grinda', f: () => cere('incadreaza') },

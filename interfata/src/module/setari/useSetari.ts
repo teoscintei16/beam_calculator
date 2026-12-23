@@ -34,7 +34,11 @@ export function useSetari() {
   );
 
   const seteaza = useCallback(
-    (cheie: string, valoare: unknown) => aplica(seteazaA({ cheie, valoare })),
+    async (cheie: string, valoare: unknown) => {
+      const nou = await aplica(seteazaA({ cheie, valoare }));
+      if (nou?.mesaj) anunta(nou.mesaj);
+      return nou;
+    },
     [aplica, seteazaA],
   );
   const profil = useCallback((nume: string) => aplica(profilA({ nume })), [aplica, profilA]);

@@ -141,10 +141,10 @@ nu ajunge. Este o **opțiune a regulilor, implicit dezactivată** (`redistribuir
 butonul **Redistribuire verticală…** din tabul grinzii (sau meniul Grindă, sau butonul din dialogul propunerii
 când secțiunea e insuficientă). Dacă opțiunea e oprită, butonul întreabă dacă o activează pentru proiect.
 
-**Baza normativă.** P 100-1/2013 (în vigoare), 5.2.3.3.2 (6)–(7): la structurile cu pereți, eforturile din seism
+**Baza normativă.** P 100-1/2013 (în vigoare), 5.2.3.3.3 (6): la structurile cu pereți, eforturile din seism
 se pot redistribui între elementele verticale în limita a 30 % și între elementele orizontale (grinzile de cuplare)
-în limita a 20 %; suma eforturilor nu scade sub cea din calcul. NP 007/2025, 4.1.6 (cadre; nu e încă în vigoare,
-folosit ca referință): între grinzile din aceeași elevație aliniate pe verticală, cel mult 30 %, toate momentele
+în limita a 20 %; suma eforturilor nu scade sub cea din calcul. NP 007-2025, 4.1.6 (cadre; în vigoare din 31.12.2025,
+cu excepțiile din Ordinul 880/2025, art. 2, pentru proiectele începute înainte): între grinzile din aceeași elevație aliniate pe verticală, cel mult 30 %, toate momentele
 grinzii în aceeași proporție, echilibrul și momentul de răsturnare păstrate, doar DCH / DCM, doar partea din seism,
 doar deasupra secțiunii convenționale de încastrare, cu rigiditățile fisurate în model. **Fizic**: în mecanismul de
 grindă forța laterală capabilă depinde de suma momentelor capabile ale grinzilor, nu de repartiția lor pe etaje;
@@ -255,7 +255,7 @@ scriu în aceeași listă (`intrari["redistribuire_verticala"]`) cu `"tip": "pla
 - **pe tip**: verticala (5 %, ±2 etaje) și planul (5 %) au fiecare limita lor, măsurată față de factorul lăsat de
   celălalt tip (se adună: 5 % + 5 %); δ reazem → câmp are limita lui (10 %);
 - **combinat**: toate reduc un moment de reazem cel mult cu `redistribuire_reducere_maxima` (20 % – valoarea
-  P 100-1/2013, 5.2.3.3.2 (6) pentru elementele orizontale): factorul minim al unei grinzi care cedează este
+  P 100-1/2013, 5.2.3.3.3 (6) pentru elementele orizontale): factorul minim al unei grinzi care cedează este
   max(bază − limită, 0.80 / (1 − δ)), iar δ maxim pe o față este min(limita, 1 − 0.80 / k);
 - **δ pe reazemul comun**: δ necesar ține cont de redistribuirea între fețele reazemului comun (fața cu MRd / MEd ≥
   prag acoperită de surplusul feței vecine nu cere δ);

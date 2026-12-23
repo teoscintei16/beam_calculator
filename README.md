@@ -160,6 +160,7 @@ $env:QT_QPA_PLATFORM = "offscreen"; python -m pytest -q
 | [docs/motor_armare.md](docs/motor_armare.md) | motorul de propunere, etrierii, toate redistribuirile, regulile |
 | [docs/plan_redistribuire.md](docs/plan_redistribuire.md) | deciziile pentru redistribuiri (04.12.2026) |
 | [docs/grinzi_continue.md](docs/grinzi_continue.md) | detecția grinzilor continue |
+| [docs/audit_calcul.md](docs/audit_calcul.md) | algoritmul față de P 100-1, NP 007, CR 2 și un calcul independent |
 | [docs/etabs_input.md](docs/etabs_input.md) | ce și cum se citește din ETABS |
 | [docs/proiect.md](docs/proiect.md) | fișierul `*.grinzi` |
 | [docs/reguli_armare/](docs/reguli_armare) | regulile de armare ale proiectantului (sursa motorului) |

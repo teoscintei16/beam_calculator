@@ -126,7 +126,8 @@ def _grinda(proiect: Proiect, sel: str) -> GrindaProiect:
     if (x := proiect.grinda(s)) is not None:
         return x
     titlu, _, etaj = s.partition("@")
-    gasite = [x for x in g if x.titlu.lower() == titlu.strip().lower() and (not etaj or x.etaj.lower() == etaj.strip().lower())]
+    gasite = [x for x in g if titlu.strip().lower() in (x.titlu.lower(), x.titlu_initial.lower())
+              and (not etaj or x.etaj.lower() == etaj.strip().lower())]
     if len(gasite) == 1:
         return gasite[0]
     if len(gasite) > 1:
@@ -297,7 +298,7 @@ def cmd_proiect_info(a) -> tuple[dict, str]:
                        "atentionari": sum(len((d.rezultat or {}).get("atentionari") or []) for d in g.deschideri)})
     d = {"fisier": a.fisier, "model_etabs": pr.model_etabs, "combinatie_seismica": pr.combinatie_seismica,
          "combinatie_gravitationala": pr.combinatie_gravitationala, "ignorate": pr.ignorate,
-         "perete_max": pr.perete_max, "reguli_lanturi": pr.reguli, "reguli_armare_proprii": bool(pr.reguli_armare),
+         "eforturi_reazem": pr.eforturi_reazem, "perete_max": pr.perete_max, "reguli_lanturi": pr.reguli, "reguli_armare_proprii": bool(pr.reguli_armare),
          "grinzi": grinzi, "pachete": pr.pachete}
     L = [f"Proiect {a.fisier}",
          f"  model ETABS: {pr.model_etabs or '—'};  combinații: {pr.combinatie_seismica or '—'} / "
@@ -361,6 +362,21 @@ def cmd_proiect_antet(a) -> tuple[dict, str]:
     if a.valori:
         _salveaza(pr, a.fisier)
     return dict(pr.antet), "\n".join(f"  {chei[k]:20} {pr.antet.get(k, '—')}  ({k})" for k in chei)
+
+
+def cmd_proiect_reazeme(a) -> tuple[dict, str]:
+    from .eforturi_reazem import ALEGERI, schimba, text_schimbare
+    from .redistribuire_automata import anuleaza_pentru
+    pr = _incarca(a.fisier)
+    if a.alegere is None:
+        return {"eforturi_reazem": pr.eforturi_reazem}, f"Eforturile pe reazem: {ALEGERI[pr.eforturi_reazem]}"
+    schimbate, de_recitit = schimba(pr, a.alegere)
+    for g in {g.id: g for g in [*schimbate, *anuleaza_pentru(pr, schimbate)]}.values():
+        calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
+    _salveaza(pr, a.fisier)
+    text = f"Eforturile pe reazem: {ALEGERI[a.alegere]}. {text_schimbare(schimbate, de_recitit)}"
+    return {"eforturi_reazem": a.alegere, "schimbate": [g.id for g in schimbate],
+            "de_recitit": [g.id for g in de_recitit]}, text
 
 
 def cmd_proiect_importa(a) -> tuple[dict, str]:
@@ -482,7 +498,14 @@ def seteaza_valoare(g: GrindaProiect, idx: list[int], cheie: str, v: str, vecine
         for d in g.deschideri:
             d.rezultat = None
         return
-    if cheie in ("titlu", "etaj", "familie"):
+    if cheie == "titlu":
+        if g.sursa == "manual":
+            g.titlu = v
+        else:  # etichetele se păstrează: după ele se recunoaște grinda pe alt etaj; titlu= (gol) revine la ele
+            initial = g.titlu_initial or g.titlu
+            g.titlu, g.titlu_initial = v or initial, initial if v and v != initial else ""
+        return
+    if cheie in ("etaj", "familie"):
         setattr(g, cheie, v)
         return
     if cheie == "armare_continua":
@@ -1419,6 +1442,7 @@ def _sursa_etabs(a, pr: Proiect | None = None):
 
 
 def _setari(a, pr: Proiect | None = None):
+    from .eforturi_reazem import NOD
     from .etabs.citire import lista_combinatii
     from .etabs.furnizor import SetariEtabs
     seism = lista_combinatii(a.seism if a.seism is not None else pr.combinatie_seismica if pr else "")
@@ -1426,7 +1450,8 @@ def _setari(a, pr: Proiect | None = None):
     if not seism or len(grav) != 1:
         raise EroareCli("Alege combinația ETABS pentru --seism (sau o listă „A; B”) și o singură combinație pentru "
                         "--grav, sau folosește selecția salvată în proiect. Vezi `etabs model --json`.")
-    return SetariEtabs("; ".join(seism), grav[0], camp_maxim=a.camp == "maxim")
+    reazem = getattr(a, "moment_reazem", None) or (pr.eforturi_reazem if pr else None) or NOD
+    return SetariEtabs("; ".join(seism), grav[0], camp_maxim=a.camp == "maxim", eforturi_reazem=reazem)
 
 
 def _combinatii_schimbate(pr: Proiect, setari) -> bool:
@@ -1555,6 +1580,9 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
     pr = _incarca(a.fisier)
     setari = _setari(a, pr)
     if any(g.sursa == "etabs" for g in pr.grinzi):
+        if setari.eforturi_reazem != pr.eforturi_reazem:
+            raise EroareCli("Proiectul are altă alegere pentru momentul pe reazem. Schimb-o întâi cu "
+                            "`proiect reazeme`.")
         if _combinatii_schimbate(pr, setari):
             raise EroareCli("Combinațiile diferă de cele ale grinzilor importate. Folosește `etabs reciteste` pe "
                             "întregul proiect înainte de a importa alte grinzi.")
@@ -1586,8 +1614,8 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
             continue
         de_citit.append((lant, vechi))
     with CititorEforturi(sap) as cititor:  # selecțiile ETABS se fac o singură dată, nu la fiecare grindă
-        citite = [(grinda_din_lant(sap, ml, lant, setari, None, cititor), vechi) for lant, vechi in de_citit]
-    for g, vechi in citite:
+        citite = [(lant, grinda_din_lant(sap, ml, lant, setari, None, cititor), vechi) for lant, vechi in de_citit]
+    for lant, g, vechi in citite:
         calculeaza_grinda(g, *_prag(pr), reguli=pr.reguli_armare)
         if vechi:
             text, alte = inlocuieste_grinzi(pr, vechi, g)
@@ -1609,6 +1637,7 @@ def cmd_etabs_importa(a) -> tuple[dict, str]:
         pr.model_etabs = pr.model_etabs or model.fisier
         pr.etaje = list(model.etaje)
         pr.combinatie_seismica, pr.combinatie_gravitationala = setari.combinatie_seismica, setari.combinatie_gravitationala
+        pr.eforturi_reazem = setari.eforturi_reazem
         pr.perete_max = ml.toleranta.wall_max_cross
         pr.continuitate_doar_stalpi_pereti = ml.toleranta.columns_and_short_walls_only
         _salveaza(pr, a.fisier)
@@ -1634,13 +1663,14 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
     combinatii_noi = _combinatii_schimbate(pr, setari)
     mod_nou = a.doar_stalpi_pereti and not pr.continuitate_doar_stalpi_pereti
     prag_nou = a.perete_max is not None and a.perete_max != pr.perete_max
-    if (combinatii_noi or prag_nou or mod_nou) and {g.id for g in grinzi} != {g.id for g in pr.grinzi if g.sursa == "etabs"}:
-        raise EroareCli("La schimbarea combinațiilor sau a pragului de traversare recitește toate grinzile ETABS, "
+    reazem_nou = setari.eforturi_reazem != pr.eforturi_reazem
+    if (combinatii_noi or prag_nou or mod_nou or reazem_nou) and {g.id for g in grinzi} != {g.id for g in pr.grinzi if g.sursa == "etabs"}:
+        raise EroareCli("La schimbarea combinațiilor, a pragului de traversare sau a momentului pe reazem, recitește toate grinzile ETABS, "
                         "fără selecție de grinzi.")
     sap = _sursa_etabs(a, pr)
     ml = _model_lanturi(sap, a, pr)
     schimbate = []
-    chei = ("eforturi", "statii", "b", "h", "L", "dc", "diagrama_V_G")
+    chei = ("eforturi", "statii", "V_calcul", "b", "h", "L", "dc", "diagrama_V_G")
 
     def semnatura(g):
         return [(tuple(d.intrari.get(k) for k in chei), d.lumina(), d.separata_de_precedenta)
@@ -1653,7 +1683,7 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
             if combinatii_noi or inainte != semnatura(g):
                 schimbate.append(g)
     anulate = anuleaza_pentru(pr, schimbate)
-    pr.combinatie_seismica = setari.combinatie_seismica
+    pr.combinatie_seismica, pr.eforturi_reazem = setari.combinatie_seismica, setari.eforturi_reazem
     pr.combinatie_gravitationala = setari.combinatie_gravitationala
     if prag_nou:
         pr.perete_max = ml.toleranta.wall_max_cross
@@ -1672,7 +1702,7 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
 # ---------------------------------------------------------------- argparse
 
 # comenzile care scriu proiectul (și primesc --simulare); testul le compară cu cele care apelează _salveaza
-SIMULABILE = ("cmd_proiect_nou", "cmd_proiect_pachet", "cmd_proiect_antet", "cmd_proiect_importa",
+SIMULABILE = ("cmd_proiect_reazeme", "cmd_proiect_nou", "cmd_proiect_pachet", "cmd_proiect_antet", "cmd_proiect_importa",
               "cmd_proiect_exporta", "cmd_grinda_nou", "cmd_grinda_seteaza", "cmd_grinda_sterge", "cmd_calcul",
               "cmd_propune", "cmd_armeaza", "cmd_manual_reazem", "cmd_manual_delta", "cmd_manual_transfer",
               "cmd_vertical", "cmd_plan", "cmd_rezolva", "cmd_reguli_seteaza", "cmd_etabs_importa",
@@ -1745,6 +1775,10 @@ def parser() -> argparse.ArgumentParser:
                                            "sef_proiect, proiectat, verificat, data; valoare goală = șterge)")
     x.add_argument("fisier")
     x.add_argument("valori", nargs="*", metavar="cheie=valoare")
+    x = cmd(s, "reazeme", cmd_proiect_reazeme, "de unde se iau M și V_G pe reazeme: din nod, de la fața reazemului sau "
+                                               "maximul lor; fără alegere, o arată")
+    x.add_argument("fisier")
+    x.add_argument("alegere", nargs="?", choices=("nod", "fata", "maxim"))
     x = cmd(s, "importa", cmd_proiect_importa, "copiază grinzi din alt proiect (cu id-uri noi; rezultatele "
                                                "se recalculează cu `calculeaza`)")
     x.add_argument("fisier", help="proiectul în care se importă")
@@ -1952,6 +1986,8 @@ def parser() -> argparse.ArgumentParser:
     combinatii = argparse.ArgumentParser(add_help=False)
     combinatii.add_argument("--seism", help="combinația etalon pentru M, de regulă o înfășurătoare ETABS, sau o listă „A; B”")
     combinatii.add_argument("--grav", help="o combinație gravitațională (ori selecția proiectului)")
+    combinatii.add_argument("--moment-reazem", choices=("nod", "fata", "maxim"),
+                            help="secțiunea din care se iau eforturile pe reazem (implicit alegerea proiectului)")
     combinatii.add_argument("--camp", choices=("maxim", "mijloc"), default="maxim", help="stația de calcul în câmp")
     geom = argparse.ArgumentParser(add_help=False)
     geom.add_argument("--ignorate", nargs="*", help="șabloanele barelor ignorate (implicit ale proiectului / dummy*)")

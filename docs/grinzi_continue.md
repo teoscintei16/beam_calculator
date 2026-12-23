@@ -49,7 +49,7 @@ Etichetele se păstrează de la un etaj la altul (numele unice diferă). Un lan�
 
 - se citesc rândurile `FrameForce` ale tuturor barelor deschiderii și se mută în abscisa deschiderii (de la începutul ei, în sensul lanțului);
 - o bară parcursă J → I (`reversed`) are stațiile numărate invers și **V2 cu semn opus**; M3 își păstrează semnul;
-- capetele = prima și ultima stație ETABS, câmpul = stația cea mai apropiată de $L/2$ (D3); $L$ = deschiderea axă la axă (D2);
+- capetele = prima și ultima stație ETABS, fața reazemului sau maximul lor, după alegerea proiectului (D3, `etabs_input.md`, 3a); câmpul = stația interioară cu $M_3$ maxim; $L$ = deschiderea axă la axă (D2);
 - secțiunea și DC: de la prima bară; avertizare dacă secțiunea se schimbă în deschidere sau DC diferă;
 - **zona rigidă**: se compară ETABS (`GetEndLengthOffset`) cu detecția; dacă diferă cu peste 1 cm apare avertizare. Eforturile rămân cele din stațiile ETABS.
 

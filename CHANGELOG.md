@@ -16,6 +16,12 @@
 - Importul din ETABS poate lua toate etajele deodată (437 de grinzi din 14 etaje în 28 s). O singură grindă se poate reciti din ecranul ei.
 - Fereastra se deschide unde a fost închisă (se poate opri din Setări).
 - Instalator fără Python și fără drepturi de administrator (`instalare/construieste.py`, `docs/instalator.md`): meniul Start, fișierele `.grinzi` și dezinstalarea din Windows. Un proiect deschis cu dublu clic apare direct la etaj.
+- ETABS: momentul pe reazem se ia din nod, de la fața reazemului sau ca maxim al lor (Setări, `--moment-reazem`, `proiect reazeme`). Se schimbă și cu ETABS închis. Proiectele mai vechi rămân pe „din nod” și cer o recitire ca să se poată schimba.
+- Lista grinzilor în ecranul Grinda: căutare, filtre după stare, grinzile deschise. Săgețile merg în ordinea ei, pe etaje de sus în jos.
+- Nume proprii pentru grinzi, pe un etaj sau pe toate. Potrivirea între etaje se face tot după etichete.
+- Verificări noi: V_Rd,max (oprește grinda), x_u ≤ 0.25 d și forța tăietoare din calculul structural (atenționări). Comparația cu normativele este în `docs/audit_calcul.md`.
+- Articolul redistribuirii citat în raport și în documentație era greșit: P 100-1/2013, 5.2.3.3.3 (6), nu 5.2.3.3.2.
+- `etabs importa --regula` putea salva regula cu barele altui lanț, când se importau mai multe deodată.
 - Cod: straturi cu reguli verificate de teste (`docs/arhitectura.md`), operații descoperite automat și tipuri TypeScript generate.
 
 ## 0.2.0 — 2026-12-07

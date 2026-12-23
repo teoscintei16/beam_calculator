@@ -37,7 +37,7 @@ export function asazaEtichete(grinzi: readonly GrindaPlan[], plan: PlanEtaj, k: 
     const alte = linii.filter((x) => x.cheie !== g.cheie).flatMap((x) => x.cutii);
     const text = g.grinda?.raport != null ? semn(g) + raport(g.grinda.raport) : null;
     let ales: { e: Eticheta; cutie: Cutie; calcat: number } | null = null;
-    for (const nume of text ? [g.lant.titlu, null] : [g.lant.titlu]) {
+    for (const nume of text ? [g.nume, null] : [g.nume]) {
       const lung = ((nume?.length ?? 0) + (text?.length ?? 0) + (nume && text ? 1 : 0)) * LITERA;
       for (const parte of [1, -1] as const)
         for (const t of LOCURI) {

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from ..eforturi_reazem import IMPLICIT
 from . import module
 from .erori import EroareAplicatie
 
@@ -35,6 +36,7 @@ class Setare:
     maxim: float | None = None
     pas: float | None = None
     modul: str | None = None  # setarea apare numai când modulul e activ
+    proiect: str | None = None  # câmpul din `Proiect` care o păstrează: se aplică și proiectului deschis
 
     def verifica(self, v):
         """Valoarea acceptată (convertită) sau EroareAplicatie."""
@@ -69,6 +71,9 @@ SCHEMA: tuple[Setare, ...] = (
     Setare("desen.rapoarte", "comutator", True, "MRd / MEd pe schiță", D),
     Setare("desen.cote", "comutator", True, "Cotele pe schiță", D),
     Setare("desen.sectiuni", "comutator", True, "Secțiunile transversale", D),
+    Setare("etabs.moment_reazem", "alegere", IMPLICIT, "Momentul pe reazem", E,
+           "De unde se iau M și V_G la capete. Se aplică și grinzilor din proiectul deschis, fără recitire.",
+           (("nod", "Din nod"), ("fata", "De la față"), ("maxim", "Maxim")), proiect="eforturi_reazem"),
     Setare("etabs.pastreaza_model", "comutator", True, "Păstrează geometria citită", E,
            "Modelul se recitește numai dacă s-a schimbat în ETABS."),
     Setare("etabs.combinatii_lipsa", "comutator", True, "Verifică înfășurătoarea aleasă", E,

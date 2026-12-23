@@ -7,6 +7,7 @@ calcul ca linia de comandă (dacă setarea „Calcul automat” e pornită; altf
 from __future__ import annotations
 
 from collections.abc import Iterable
+from copy import deepcopy
 from typing import Literal, TypedDict
 
 from ... import armare as arm
@@ -18,7 +19,7 @@ from ...materiale import CLASE_BETON
 from ...calcul_grinda import calculeaza_grinzi
 from ...proiect import (
     EFORTURI, MATERIALE_IMPLICITE, RANDURI_MAXIM, DeschidereProiect, GrindaProiect, Proiect, deschideri_manuale, lungime_ax,
-    seteaza_armare_fata,
+    redenumeste, seteaza_armare_fata,
 )
 from ..erori import EroareAplicatie
 from ..registru import operatie
@@ -295,6 +296,22 @@ def adauga_manuala(s: Sesiune, titlu: str, etaj: str = "", numar: int = 1, lungi
     with s.modifica(f"Grindă nouă: {nume(g)}") as p:
         p.grinzi.append(g)
     return rezumat_grinda(g)
+
+
+@operatie("grinda.redenumeste")
+def redenumeste_grinda(s: Sesiune, id: str, nume: str, toate_etajele: bool = False) -> int:  # noqa: A002
+    """Dă grinzii un nume propriu; gol = etichetele din ETABS. Cu `toate_etajele`, și celor cu aceleași etichete de pe
+    celelalte etaje. Întoarce câte grinzi și-au schimbat numele."""
+    with s.lacat:
+        g, copie = s.grinda(id), deepcopy(s.proiect)
+        try:
+            ids = [x.id for x in redenumeste(copie, copie.grinda(id), nume, toate_etajele)]
+        except ValueError as e:
+            raise EroareAplicatie(str(e), "valoare") from e
+        if ids:
+            with s.modifica(f"Nume: {g.titlu} → {copie.grinda(id).titlu}", ids) as p:
+                redenumeste(p, g, nume, toate_etajele)
+        return len(ids)
 
 
 @operatie("grinda.sterge")

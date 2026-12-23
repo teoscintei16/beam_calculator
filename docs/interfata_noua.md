@@ -43,6 +43,17 @@ aplicare vezi ce se schimbă.
 Din **Caută** mai ai: *Calculează toate grinzile*, *Propune și calculează tot proiectul* (vezi ce se schimbă
 înainte de aplicare) și *Materialele grinzii deschise devin implicite* (pentru grinzile noi, importate sau introduse manual).
 
+### Grinda: lista și numele
+
+Numele grinzii din antet deschide lista tuturor grinzilor (Ctrl+L): starea, secțiunea și raportul minim, pe etaje. Se
+caută după nume, etichetă, etaj sau secțiune („b12 e3”), iar butoanele de sub căutare lasă numai grinzile care nu trec, cele cu
+atenționări, necalculate sau verificate. Sus sunt cele deschise de la pornirea programului (ultimele opt). Săgețile și Enter
+aleg din tastatură; săgețile din antet merg în aceeași ordine.
+
+Creionul de lângă nume (F2) dă grinzii un **nume propriu**, de exemplu „Grinda Ax 5” în loc de „B12 + B13 + B14”, pe
+etajul ei sau pe toate etajele cu aceleași etichete. Numele apare în liste, pe plan, pe schițe și în raport, unde etichetele
+rămân în paranteză. Recitirea îl păstrează, iar grinda importată mai târziu de pe alt etaj îl preia.
+
 ### Grinda: armarea și eforturile
 
 Comutarea **Armare / Eforturi** din antet schimbă ce arată schița și rămâne aleasă la trecerea între grinzi, cât e
@@ -55,8 +66,8 @@ programul deschis. **Eforturi** pune sub elevație, la aceeași abscisă, diagra
 - Partea hașurată e peste capacitate; în culoarea redistribuirii, dacă depășirea e acoperită prin redistribuire. Cu
   redistribuirea reazem → câmp, linia punctată e momentul dinainte.
 - Cursorul arată valorile din punctul respectiv; clic pe un raport sau pe o bară deschide editorul armăturii.
-- O hașură lângă un reazem cu raport verificat înseamnă că ETABS dă acolo un moment mai mare decât la ultima stație,
-  de unde ia calculul valoarea (ultima stație poate cădea în interiorul peretelui).
+- O hașură lângă un reazem cu raport verificat înseamnă că ETABS dă acolo un moment mai mare decât cel din nod, folosit
+  de calcul. Setarea **ETABS → Momentul pe reazem** îl ia de la față sau pe cel mai mare dintre ele.
 - Valorile de la reazeme și din câmp sunt cele din calcul. Forma dintre ele vine din stațiile ETABS; la grinzile manuale
   sau importate mai demult e o parabolă prin cele trei valori și nota de sub schiță o spune.
 
@@ -133,7 +144,7 @@ Secțiunile sunt în stânga, iar căutarea lucrează peste toate. Modificările
 | Module | profilul și comutatoarele funcționalităților |
 | Aspect | tema (închisă, deschisă, ca Windows), animațiile, densitatea, locul ferestrei ținut minte |
 | Desene | culorile și ce apare pe schiță |
-| ETABS | geometria păstrată, combinațiile, ductilitatea, barele ignorate, peretele traversat maxim |
+| ETABS | momentul pe reazem, geometria păstrată, combinațiile, ductilitatea, barele ignorate, peretele traversat maxim |
 | Calcul | calculul automat, procesele folosite la propunere |
 | Reguli de armare | parametrii motorului de propunere, profilele de relaxare, ordinea criteriilor |
 | Date pentru raport | lucrarea, beneficiarul, proiectantul, semnăturile |
@@ -141,6 +152,10 @@ Secțiunile sunt în stânga, iar căutarea lucrează peste toate. Modificările
 
 Săgeata rotundă de lângă o valoare arată că e schimbată față de cea implicită și o readuce. Câmpurile de text și
 numerice se trimit cu Enter sau când ieși din ele; Esc renunță.
+
+**Momentul pe reazem** (din nod, de la față, maxim) schimbă pe loc proiectul deschis și recalculează grinzile atinse; se
+anulează cu Ctrl+Z. Proiectele noi pornesc cu ultima alegere. Perechea lui pentru forța tăietoare, capetele separate sau maximul la
+ambele, e la **Materiale** în panoul grinzii.
 
 **Regulile de armare** și **datele pentru raport** se salvează în proiect (le poți anula cu Ctrl+Z). Le poți face
 implicite pentru proiectele noi. Setările celelalte țin de calculator.
@@ -196,6 +211,8 @@ rămân în proiect și în calcule. **Verificările din normativ nu se pot opri
 | `+` / `-` / `0` | mărește, micșorează, încadrează planul | planul etajului |
 | Ctrl+Enter | propune armarea grinzii | ecranul Grinda |
 | F9 | calculează grinda | ecranul Grinda |
+| Ctrl+L | lista grinzilor | ecranul Grinda |
+| F2 | redenumește grinda | ecranul Grinda |
 | Ctrl+E | exportă schița în ultimul format ales (la început PDF) | ecranul Grinda |
 | Alt+↑ / Alt+↓ | grinda precedentă / următoare | ecranul Grinda |
 

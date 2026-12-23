@@ -17,6 +17,44 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 .antet-grinda h1 { font-size: var(--text-lg); font-weight: var(--weight-semibold); white-space: nowrap; }
+
+/* Lista grinzilor, sub numele grinzii */
+.lista-grinzilor { position: relative; display: flex; align-items: center; min-width: 0; }
+.lista-grinzilor h1 { min-width: 0; }
+.lista-grinzilor h1 button { display: flex; align-items: center; gap: var(--space-1); max-width: 340px; height: var(--control-h); padding: 0 var(--space-2); border: 1px solid transparent; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; cursor: pointer; transition: background var(--duration); }
+.lista-grinzilor h1 button span { overflow: hidden; text-overflow: ellipsis; }
+.lista-grinzilor h1 button:hover, .lista-grinzilor h1 button[aria-expanded='true'] { background: var(--surface-3); }
+.lista-grinzilor h1 svg { flex: none; color: var(--text-3); transition: transform var(--duration); }
+.lista-grinzilor h1 button[aria-expanded='true'] svg { transform: rotate(180deg); }
+.lista-fereastra { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; display: flex; flex-direction: column; gap: var(--space-2); width: 420px; max-height: min(620px, calc(100vh - 130px)); padding: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface-2); box-shadow: var(--shadow-3); transform-origin: 40px 0; }
+.lista-fereastra .ui-input { width: 100%; }
+.filtre { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.filtre button { height: 24px; padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text-2); font-size: var(--text-xs); cursor: pointer; }
+.filtre button:hover { background: var(--surface-3); }
+.filtre button[aria-pressed='true'] { border-color: var(--text-3); background: var(--surface-4); color: var(--text); }
+.filtre .num { color: var(--text-3); }
+.deschise { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line-subtle); }
+.deschise h2 { width: 100%; color: var(--text-3); font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.deschisa { display: flex; align-items: center; max-width: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.deschisa[aria-current] { border-color: var(--text-3); background: var(--surface-3); }
+.deschisa button { display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 var(--space-2) 0 3px; border: 0; background: none; color: var(--text); font-size: var(--text-sm); cursor: pointer; }
+.deschisa button + button { flex: none; padding: 0 6px; color: var(--text-3); }
+.deschisa button:hover { background: var(--surface-4); }
+.deschisa b { overflow: hidden; max-width: 170px; font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.deschisa small { color: var(--text-3); }
+.lista-fereastra ul { flex: 1; min-height: 60px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.lista-fereastra li.etaj { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; padding: 5px var(--space-2); background: var(--surface-2); color: var(--text-3); font-size: var(--text-xs); }
+.lista-fereastra li.etaj strong { color: var(--text-2); font-weight: var(--weight-semibold); }
+.lista-fereastra li[role='option'] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: 5px var(--space-2); border-radius: var(--radius-md); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 42px; }
+.lista-fereastra li[role='option']:hover { background: var(--surface-3); }
+.lista-fereastra li[aria-selected='true'] { background: var(--surface-4); }
+.lista-fereastra li[aria-current] strong::after { content: ' · pe ecran'; color: var(--text-3); font-weight: var(--weight-regular); }
+.lista-fereastra li strong, .lista-fereastra li small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lista-fereastra li strong { font-size: var(--text-md); font-weight: var(--weight-medium); }
+.lista-fereastra li small { color: var(--text-3); font-size: var(--text-xs); }
+.lista-fereastra .nimic { padding: var(--space-4) var(--space-2); color: var(--text-3); }
+.redenumire { display: grid; gap: var(--space-3); }
+.la-stanga { margin-right: auto; }
 .antet-grinda .detaliu { color: var(--text-3); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .antet-grinda .vecine { display: flex; }
 .antet-grinda .umplere { flex: 1; }

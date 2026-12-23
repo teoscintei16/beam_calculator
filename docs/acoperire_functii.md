@@ -2,7 +2,7 @@
 
 Generat de `python -X utf8 tests/acoperire_functii.py` (toate testele, inclusiv cele pe instantaneele ETABS locale; fără testele live, care cer `--etabs-live`). Funcție publică = funcție de modul sau metodă a unei clase de modul, fără „_” la început. „Atinsă” = apelată măcar o dată de un test; nu spune că rezultatul ei e verificat.
 
-Testele au ieșit cu codul 0. Funcții publice atinse: **966 / 1035** (93 %).
+Testele au ieșit cu codul 0. Funcții publice atinse: **986 / 1055** (93 %).
 
 Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după registrul anterior (`beam_calculator.etabs.continuitate.classify:classify`, `beam_calculator.etabs.continuitate.classify:is_beam`, `beam_calculator.etabs.continuitate.classify:slope`, `beam_calculator.gui.panou_deschidere:PanouDeschidere.sterge_etrier`, `beam_calculator.gui.schita_interactiva:EditorEtrieri.propune`).
 
@@ -22,7 +22,7 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.aplicatie.operatii.etabs` | 8 | 8 | — |
 | `beam_calculator.aplicatie.operatii.etaj` | 6 | 6 | — |
 | `beam_calculator.aplicatie.operatii.export_desen` | 3 | 3 | — |
-| `beam_calculator.aplicatie.operatii.grinda` | 17 | 17 | — |
+| `beam_calculator.aplicatie.operatii.grinda` | 18 | 18 | — |
 | `beam_calculator.aplicatie.operatii.grinda_date` | 2 | 2 | — |
 | `beam_calculator.aplicatie.operatii.mcp` | 1 | 1 | — |
 | `beam_calculator.aplicatie.operatii.proiect` | 3 | 3 | — |
@@ -36,8 +36,8 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.aplicatie.setari` | 14 | 14 | — |
 | `beam_calculator.aplicatie.tipuri` | 2 | 2 | — |
 | `beam_calculator.armare` | 21 | 21 | — |
-| `beam_calculator.avertizari` | 8 | 8 | — |
-| `beam_calculator.calcul` | 16 | 16 | — |
+| `beam_calculator.avertizari` | 9 | 9 | — |
+| `beam_calculator.calcul` | 20 | 20 | — |
 | `beam_calculator.calcul_grinda` | 3 | 3 | — |
 | `beam_calculator.chestionar.__main__` | 0 | 1 | `main` |
 | `beam_calculator.chestionar.continua` | 15 | 16 | `SolutieGrinda.mrd` |
@@ -50,7 +50,7 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.chestionar.sesiune` | 10 | 10 | — |
 | `beam_calculator.chestionar.simulator` | 2 | 3 | `main` |
 | `beam_calculator.chestionar.trasaturi` | 21 | 21 | — |
-| `beam_calculator.cli` | 40 | 41 | `html_in_pdf` |
+| `beam_calculator.cli` | 41 | 42 | `html_in_pdf` |
 | `beam_calculator.date_intrare` | 11 | 11 | — |
 | `beam_calculator.desen.ansamblu` | 1 | 1 | — |
 | `beam_calculator.desen.armatura` | 10 | 10 | — |
@@ -75,6 +75,7 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.desktop.punte` | 2 | 2 | — |
 | `beam_calculator.desktop.tipar` | 2 | 2 | — |
 | `beam_calculator.diferente` | 7 | 7 | — |
+| `beam_calculator.eforturi_reazem` | 7 | 7 | — |
 | `beam_calculator.etabs.__main__` | 0 | 2 | `main`, `afiseaza` |
 | `beam_calculator.etabs.amprenta` | 1 | 1 | — |
 | `beam_calculator.etabs.citire` | 16 | 16 | — |
@@ -96,7 +97,7 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.etabs.continuitate.util` | 3 | 3 | — |
 | `beam_calculator.etabs.continuitate.walls` | 5 | 5 | — |
 | `beam_calculator.etabs.eforturi` | 6 | 6 | — |
-| `beam_calculator.etabs.furnizor` | 10 | 10 | — |
+| `beam_calculator.etabs.furnizor` | 11 | 11 | — |
 | `beam_calculator.etabs.instante` | 4 | 4 | — |
 | `beam_calculator.etabs.lanturi` | 29 | 29 | — |
 | `beam_calculator.etabs.xml` | 3 | 6 | `ModelXml.GetModelFilename`, `ModelXml.etaje`, `ModelXml.model_geometric` |
@@ -124,8 +125,8 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.gui.widgeturi` | 12 | 13 | `tema_inchisa` |
 | `beam_calculator.materiale` | 3 | 4 | `Otel.din_fyk` |
 | `beam_calculator.mcp_unelte` | 5 | 5 | — |
-| `beam_calculator.pachete` | 1 | 1 | — |
-| `beam_calculator.proiect` | 27 | 27 | — |
+| `beam_calculator.pachete` | 2 | 2 | — |
+| `beam_calculator.proiect` | 31 | 31 | — |
 | `beam_calculator.propunere.candidati` | 4 | 4 | — |
 | `beam_calculator.propunere.cautare` | 6 | 6 | — |
 | `beam_calculator.propunere.criterii` | 5 | 5 | — |

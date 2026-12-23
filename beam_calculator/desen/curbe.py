@@ -37,9 +37,11 @@ def _statii(d: DeschidereProiect) -> Infasuratoare:
 
 def _abscisa_camp(d: DeschidereProiect, statii: Infasuratoare) -> float:
     """Stația din care calculul ia valorile din câmp."""
-    v = d.intrari.get("statii") or {}
+    v, e = d.intrari.get("statii") or {}, d.etabs or {}
     try:
-        x = (float(v["camp"]) - float(v["I"])) / (float(v["J"]) - float(v["I"]))
+        # capetele barei din ETABS: eforturile de reazem pot fi luate și de la fața reazemului
+        x_i, x_j = (float((e.get(k) or {}).get("statie", v[c])) for k, c in (("capat_i", "I"), ("capat_j", "J")))
+        x = (float(v["camp"]) - x_i) / (x_j - x_i)
         if 0 < x < 1:
             return round(x, 4)
     except (KeyError, TypeError, ValueError, ZeroDivisionError):

@@ -1,4 +1,4 @@
-"""Redistribuirea pe verticală între grinzile aliniate (P 100-1/2013, 5.2.3.3.2; NP 007/2025, 4.1.6)."""
+"""Redistribuirea pe verticală între grinzile aliniate (P 100-1/2013, 5.2.3.3.3 (6); NP 007/2025, 4.1.6)."""
 
 import json
 

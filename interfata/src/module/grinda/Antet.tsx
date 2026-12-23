@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowLeftRight, Calculator, ChevronDown, ChevronUp, Download, Sparkles } from 'lucide-react';
 import type { DetaliiGrinda } from '@/api/tipuri';
 import { useActiune, useOperatie } from '@/api/folosire';
@@ -5,7 +6,9 @@ import { FORMATE, type FormatSchita, tineMinteFormatul, ultimulFormat } from '@/
 import { anunta, anuntaEroarea } from '@/comune/notificari';
 import { Buton, Insigna, Meniu, Segmente } from '@/comune/ui';
 import { useCereri } from './cereri';
+import { ListaGrinzi } from './ListaGrinzi';
 import type { Propunere } from './propunere/usePropunere';
+import { Redenumire } from './Redenumire';
 import { type Ecran, vedereaDe } from './useStareEcran';
 import { useVecine } from './useVecine';
 
@@ -16,6 +19,11 @@ export function Antet({ detalii, ecran, propunere }: { detalii: DetaliiGrinda; e
   const aplicatie = useOperatie('aplicatie.stare', {}).data, module = aplicatie?.module ?? {};
   const calculeaza = useActiune('grinda.calculeaza'), exporta = useActiune('grinda.exporta_desen');
   const { loc, total, precedenta, urmatoarea } = useVecine(rezumat.id);
+  const [lista, setLista] = useState(false), [redenumire, setRedenumire] = useState(false);
+  const redenumeste = () => {
+    setLista(false);
+    setRedenumire(true);
+  };
   const propune = () => {
     if (module.propunere === false || propunere.ruleaza) return;
     ecran.deschidePanoul('propunere');
@@ -29,15 +37,16 @@ export function Antet({ detalii, ecran, propunere }: { detalii: DetaliiGrinda; e
     exporta.mutate({ id: rezumat.id, vedere: vedereaDe(ecran), deschidere: ecran.deschidere, format },
       { onSuccess: (nume) => nume && anunta(`Schiță exportată: ${nume}`), onError: anuntaEroarea });
   };
-  useCereri({ propune, calculeaza: calcul, urmatoarea, precedenta, exporta: () => exportaSchita(ultimulFormat()) });
+  useCereri({ propune, calculeaza: calcul, urmatoarea, precedenta, exporta: () => exportaSchita(ultimulFormat()), lista: () => setLista(true), redenumeste });
   return (
     <header className="antet-grinda">
       <div className="vecine">
         <Buton fel="discret" mic pictograma={<ChevronUp size={14} />} aria-label="Grinda precedentă" title="Alt+↑" disabled={total < 2} onClick={precedenta} />
         <Buton fel="discret" mic pictograma={<ChevronDown size={14} />} aria-label="Grinda următoare" title="Alt+↓" disabled={total < 2} onClick={urmatoarea} />
       </div>
-      <h1>{rezumat.titlu}</h1>
-      <span className="detaliu">{rezumat.etaj && `${rezumat.etaj} · `}{rezumat.sectiune}{total > 1 && ` · ${loc} din ${total}`}</span>
+      <ListaGrinzi curenta={rezumat} deschisa={lista} setDeschisa={setLista} redenumeste={redenumeste} />
+      {redenumire && <Redenumire g={rezumat} inchide={() => setRedenumire(false)} />}
+      <span className="detaliu">{rezumat.etichete && `${rezumat.etichete} · `}{rezumat.etaj && `${rezumat.etaj} · `}{rezumat.sectiune}{total > 1 && ` · ${loc} din ${total}`}</span>
       <Insigna stare={rezumat.stare} />
       <span className="umplere" />
       {module.diagrame !== false && <Segmente eticheta="Pe schiță" variante={STRATURI} valoare={ecran.strat} schimba={ecran.arataStratul} />}

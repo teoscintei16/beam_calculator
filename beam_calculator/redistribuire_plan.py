@@ -1,7 +1,7 @@
 """Redistribuirea în plan a momentelor din seism între grinzile paralele de pe același etaj.
 
 Opțiune a regulilor (`Reguli.redistribuire_plan`, implicit **oprită**), grupul „Redistribuire în plan”. Ca la
-redistribuirea pe verticală (P 100-1/2013, 5.2.3.3.2 (6)–(7)): o grindă care nu se poate arma cedează o parte din
+redistribuirea pe verticală (P 100-1/2013, 5.2.3.3.3 (6)): o grindă care nu se poate arma cedează o parte din
 momentul din seism, iar grinzile cu rezervă de pe același etaj, **paralele** cu ea (aceeași direcție în plan, deci
 aceeași direcție seismică), îl preiau. Suma S = |M_I| + |M_J| pe sensul seismic (∝ forța tăietoare din seism a
 grinzilor, deci partea de forță tăietoare de etaj preluată de grinzile pe direcția respectivă) se păstrează:

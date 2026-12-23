@@ -54,13 +54,34 @@ Unități API: kN, m (setate temporar, apoi restaurate); transformate în mm și
 
 Verificări: combinațiile trebuie să existe (altfel eroare cu lista combinațiilor din model); avertizare dacă cea seismică e una singură și nu e de tip Envelope (`RespCombo.GetTypeCombo`) sau dacă cea gravitațională are mai multe valori pe stație.
 
+## 3a. Momentul pe reazem: din nod, de la față sau maxim
+
+Bara ETABS se termină în nod, adică în axul stâlpului sau în interiorul peretelui. Alegerea (`Proiect.eforturi_reazem`,
+setarea **ETABS → Momentul pe reazem**, `proiect reazeme` în CLI) hotărăște ce intră în calcul:
+
+| Alegerea | $M_{max}$, $M_{min}$, $V_G$ pe reazem |
+|---|---|
+| `nod` | valorile de la prima și ultima stație |
+| `fata` | valorile de la fața reazemului (EN 1992-1-1, 5.3.2.2 (3)), interpolate între stații, în elementul dinspre deschidere |
+| `maxim` | pe fiecare efort, cea mai mare dintre cele două (implicit la proiectele noi) |
+
+- Fața reazemului este la distanța găsită de detecția reazemelor (jumătatea stâlpului, marginea peretelui).
+- La fața peretelui forța tăietoare are un salt: valoarea din perete nu se folosește.
+- Citirea păstrează toate trei seturile (`DateEtabs.pe_reazem`), deci alegerea se schimbă și cu ETABS închis.
+- Valorile introduse manual rămân. Pachetele de niveluri urmează grinzile din care sunt făcute.
+- Un proiect mai vechi rămâne pe `nod`. Ca să treacă pe altă alegere, grinzile lui trebuie recitite o dată.
+- Cu `nod`, o atenționare arată reazemele unde momentul de la față e mai mare decât cel folosit.
+
+Odată cu momentul se păstrează și forța tăietoare din aceleași combinații (`intrari["V_calcul"]`), pentru comparația cu
+capacitatea etrierilor (`avertizari.taiere_din_calcul`).
+
 ## 4. Decizii (03.12.2026)
 
 | # | Decizie |
 |---|---|
 | D1 | Numele combinațiilor sunt parametri (`SetariEtabs`), implicit `ENVE` și `GS`. |
 | D2 | $L$ = lungimea dintre nodurile grinzii (nu lumina), cu posibilitate de suprascriere manuală. |
-| D3 | Momentele și forțele tăietoare se iau la **prima și ultima stație** a obiectului; câmpul la stația cea mai apropiată de mijloc. |
+| D3 | Momentele și forțele tăietoare de pe reazeme se iau **din nod** (prima și ultima stație a obiectului), **de la fața reazemului** sau ca **maxim** al celor două, după alegerea din proiect (22.12.2026; până atunci, numai din nod). Câmpul e la stația interioară cu $M_3$ maxim. |
 | D4 | Armarea o introduce inginerul. Un engine de armare automată, cu continuitatea grinzilor, vine ulterior. |
 | D5 | Grinda se alege după etichetă + etaj. |
 | D6 | Din ETABS se iau doar mărimile care variază pe grindă (geometrie, secțiune, eforturi, DC). Materialele – clasa betonului, $f_{yk}$, $f_{yd}$ – le introduce inginerul (materialele din modele sunt adesea modificate pentru analiză: „0.5*C35/45”, armătură cu $F_y$ = 435). |

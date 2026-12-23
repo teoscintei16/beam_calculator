@@ -265,7 +265,7 @@ class _Eforturi(Elevatie):
 def eforturi(grinda: GrindaProiect, i: int | None = None, *, titlu: bool = True, scara: float | None = None) -> Desen:
     """Elevația și, sub ea, diagramele M și V ale întregii grinzi sau ale deschiderii `i` (0, 1, …). `titlu` = False:
     fără titlu și notă (nota rămâne în `Desen.nota`); `scara` = mărimea textelor."""
-    nume = grinda.titlu + (f" · etaj {grinda.etaj}" if grinda.etaj else "")
+    nume = grinda.titlu_complet + (f" · etaj {grinda.etaj}" if grinda.etaj else "")
     if not grinda.deschideri:
         P = Plansa("eforturi")
         P.text("Grinda nu are deschideri.", 0, 0, TEXT, rol="nota")

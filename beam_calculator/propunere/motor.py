@@ -285,6 +285,9 @@ def verifica(grinda: GrindaProiect, solutie: Solutie, reguli: Reguli | None = No
                 prob.append(f"{nume[k]}: ρ = {s.rho:.4f} < ρmin = {s.rho_min:.4f}")
         if not r.ok_completare:
             prob.append("câmp: As sub 50 % din armătura reazemelor (7.3)")
+        for v in r.limite:
+            if not v.ok:
+                (prob if v.blocheaza else av).append(v.text)
         if any(not v["ok"] for v in r.ductilitate):
             prob.extend(m for m in r.mesaje if "ductilitate insuficientă" in m)
         if not r.forte_taietoare.ok_etrieri:

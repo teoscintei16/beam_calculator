@@ -45,7 +45,7 @@ def _argumente(c: tuple, fisier: Path, tmp: Path) -> list[str]:
         ("manual", "transfer"): ["1"], ("schita",): ["-o", str(tmp / "schite")], ("vertical",): ["1"],
         ("plan",): ["1"], ("rezolva",): ["1"], ("diagrama",): ["1", "-o", str(tmp / "d.svg")],
         ("raport",): ["-o", str(tmp / "r.html")], ("proiect", "info"): [], ("proiect", "nou"): [],
-        ("proiect", "avertizari"): ["1"],
+        ("proiect", "avertizari"): ["1"], ("proiect", "reazeme"): ["fata"],
         ("etabs", "importa"): ["P"], ("etabs", "reciteste"): [],
     }
     assert c in dupa, f"comanda nouă {' '.join(c)}: adaug-o în matricea testelor CLI"
@@ -119,7 +119,7 @@ def proiect(tmp_path):
 
 @pytest.mark.parametrize("c", [c for c in CU_FISIER if c not in (
     ("proiect", "nou"), ("proiect", "info"), ("proiect", "antet"), ("proiect", "importa"), ("proiect", "pachet"),
-    ("grinda", "nou"), ("calcul",), ("armeaza",), ("raport",), ("schita",), ("proiect", "exporta"),
+    ("proiect", "reazeme"), ("grinda", "nou"), ("calcul",), ("armeaza",), ("raport",), ("schita",), ("proiect", "exporta"),
     ("etabs", "importa"), ("etabs", "reciteste"))], ids=" ".join)
 def test_grinda_inexistenta(c, proiect, tmp_path):
     argv = [x if x != "1" else "G99" for x in _argumente(c, proiect, tmp_path)]

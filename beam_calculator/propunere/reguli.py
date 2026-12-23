@@ -245,7 +245,7 @@ class Reguli:
                                        "Pentru grinzile care nu se pot arma: momentul din seism se mută parțial pe "
                                        "aceeași grindă de pe etajele vecine (aliniată pe verticală), cu suma "
                                        "momentelor păstrată. Se folosește la cerere, de la grinda "
-                                       "respectivă. P 100-1/2013, 5.2.3.3.2 (6)–(7); NP 007/2025, 4.1.6.")
+                                       "respectivă. P 100-1/2013, 5.2.3.3.3 (6); NP 007/2025, 4.1.6.")
     redistribuire_verticala_etaje: int = _p(2, "Etaje în jos și în sus", "Redistribuire verticală",
                                             "Câte etaje deasupra și dedesubt pot prelua moment. Nu are sens între etaje "
                                             "îndepărtate.", min=1, max=5)
@@ -257,7 +257,7 @@ class Reguli:
                                                "reducerii combinate. Maxim normativ 0.30.", min=0.0, max=0.30, pas=0.01)
     redistribuire_verticala_limita_cuplare: float = _p(0.20, "Limita la grinzile de cuplare",
                                                        "Redistribuire verticală",
-                                                       "Grinzile de cuplare dintre pereți: P 100-1/2013, 5.2.3.3.2 (6) admite "
+                                                       "Grinzile de cuplare dintre pereți: P 100-1/2013, 5.2.3.3.3 (6) admite "
                                                        "20 % între elementele orizontale. Se aplică minimul dintre această "
                                                        "limită și cea generală, doar grinzilor considerate de cuplare "
                                                        "(criteriul de mai jos).", min=0.0, max=0.30, pas=0.01)
@@ -305,7 +305,7 @@ class Reguli:
                                   "Pentru grinzile care nu se pot arma: momentul din seism se mută parțial pe grinzile "
                                   "paralele de pe același etaj (aceeași direcție, deci aceeași direcție seismică), cu "
                                   "suma momentelor păstrată (forța tăietoare de etaj pe direcție). P 100-1/2013, "
-                                  "5.2.3.3.2 (6)–(7).")
+                                  "5.2.3.3.3 (6).")
     redistribuire_plan_limita: float = _p(0.05, "Modificarea maximă a momentului unei grinzi", "Redistribuire în plan",
                                           "Fracțiune din momentul din calcul (0.05 = 5 %), pentru grinda care cedează și "
                                           "pentru cele care preiau.", min=0.0, max=0.30, pas=0.01)
@@ -316,7 +316,7 @@ class Reguli:
                                               "Redistribuire în plan",
                                               "Toate redistribuirile pe aceeași secțiune (verticală, în plan, reazem → "
                                               "câmp) reduc momentul de reazem cel mult cu atât: k_vertical·k_plan·(1 − δ) "
-                                              "≥ 1 − limita. 0.20 = valoarea P 100-1/2013, 5.2.3.3.2 (6) pentru "
+                                              "≥ 1 − limita. 0.20 = valoarea P 100-1/2013, 5.2.3.3.3 (6) pentru "
                                               "elementele orizontale.", min=0.0, max=0.30, pas=0.01)
 
     # --- redistribuire reazem → câmp (beam_calculator.redistribuire_camp)

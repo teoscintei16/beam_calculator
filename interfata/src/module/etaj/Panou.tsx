@@ -21,7 +21,7 @@ export function Lista({ grinzi, aleasa, alege, arata, deschide, detalii }: {
   }, [aleasa]);
   const vizibile = useMemo(() => {
     const t = faraDiacritice(text);
-    return grinzi.filter((g) => faraDiacritice(g.lant.titlu).includes(t)).sort(dupaUrgenta);
+    return grinzi.filter((g) => faraDiacritice(`${g.nume} ${g.lant.titlu}`).includes(t)).sort(dupaUrgenta);
   }, [grinzi, text]);
   return (
     <>
@@ -34,7 +34,7 @@ export function Lista({ grinzi, aleasa, alege, arata, deschide, detalii }: {
           <motion.li key={g.cheie} variants={element} initial="intra" animate="aici" custom={i}>
             <button type="button" className="rand" aria-expanded={g.cheie === aleasa} onClick={(e) => alege(g.cheie === aleasa && e.detail < 2 ? null : g.cheie)} onDoubleClick={() => deschide(g)}
               onPointerEnter={() => arata(g.cheie)} onPointerLeave={() => arata(null)}>
-              <span><strong>{g.lant.titlu}</strong><small>{numar(g.lant.lungime, 2)} m · {cate(g.lant.deschideri, 'deschidere', 'deschideri')}</small></span>
+              <span><strong>{g.nume}</strong><small>{numar(g.lant.lungime, 2)} m · {cate(g.lant.deschideri, 'deschidere', 'deschideri')}</small></span>
               {g.grinda ? <><span className="num">{raport(g.grinda.raport)}</span><Insigna stare={g.grinda.stare} faraText /></> : <small>neimportată</small>}
             </button>
             <AnimatePresence initial={false}>
@@ -59,8 +59,9 @@ export function Detalii({ g, deschide, importa, dezleaga }: {
 }) {
   const x = g.grinda;
   return (
-    <section className="detalii" aria-label={`Detalii ${g.lant.titlu}`}>
+    <section className="detalii" aria-label={`Detalii ${g.nume}`}>
       <div className="ui-values">
+        {g.nume !== g.lant.titlu && <div><span>În ETABS</span><strong>{g.lant.titlu}</strong></div>}
         {x && <div><span>Secțiune</span><strong>{x.sectiune} mm</strong></div>}
         {x && <div><span>Raport minim{felul(x.verificare)}</span><strong>{raport(x.raport)}</strong></div>}
         {(x?.deschideri ?? []).length > 1 && x!.deschideri.map((d, i) => (

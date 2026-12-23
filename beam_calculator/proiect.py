@@ -22,6 +22,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import armare as _arm
+from . import eforturi_reazem as _reazem
 from .calcul import RezultatGrinda
 from .date_intrare import (
     ArmareSectiune,
@@ -75,6 +76,8 @@ def intrari_implicite() -> dict:
         "redistribuire_camp": None,
         # redistribuirea aleasă între două reazeme ale grinzii (vezi beam_calculator.redistribuire); None = fără
         "redistribuire_reazeme": None,
+        # {I, J: {V, V_seism}} [kN]: forța tăietoare din combinațiile momentului; None = necunoscută
+        "V_calcul": None,
         "surse": {},  # câmpurile citite din ETABS: cheie → sursa (ex. "b", "L", "I.M_max", "dc")
     }
 
@@ -116,7 +119,7 @@ class DeschidereProiect:
 
 @dataclass
 class GrindaProiect:
-    titlu: str  # ex. "B28 + B48"
+    titlu: str  # numele afișat: etichetele („B28 + B48”) sau cel dat de utilizator („Grinda Ax 5”)
     etaj: str = ""
     sursa: str = "manual"  # "etabs" | "manual"
     lant_id: str = ""  # numele unice ETABS ale barelor lanțului
@@ -131,6 +134,17 @@ class GrindaProiect:
     pachet: str = ""
     surse_pachet: list[str] = field(default_factory=list)
     familie: str = ""
+    titlu_initial: str = ""  # etichetele, când utilizatorul a dat alt nume; „” = nume neschimbat
+
+    @property
+    def identitate(self) -> str:
+        """După ce se recunoaște aceeași grindă pe alt etaj: titlul dinainte de redenumire."""
+        return (self.titlu_initial or self.titlu).strip().lower()
+
+    @property
+    def titlu_complet(self) -> str:
+        """Numele dat de utilizator, cu etichetele în paranteză (pentru hârtie)."""
+        return f"{self.titlu} ({self.titlu_initial})" if self.titlu_initial else self.titlu
 
     @property
     def lungime(self) -> float:
@@ -142,6 +156,7 @@ class Proiect:
     model_etabs: str = ""
     combinatie_seismica: str = ""
     combinatie_gravitationala: str = ""
+    eforturi_reazem: str = _reazem.IMPLICIT  # secțiunea din care se iau eforturile pe reazem
     ignorate: list[str] = field(default_factory=lambda: ["dummy*"])
     perete_max: float = 3.0
     continuitate_doar_stalpi_pereti: bool = False
@@ -194,6 +209,8 @@ class Proiect:
                 gp.materiale = {**MATERIALE_IMPLICITE, **(gp.materiale or {})}  # fișiere mai vechi / editate
                 grinzi.append(gp)
             rest = {k: v for k, v in d.items() if k not in ("format", "versiune", "grinzi")}
+            if rest.get("eforturi_reazem") not in _reazem.ALEGERI:  # fișier mai vechi: eforturile erau din nod
+                rest["eforturi_reazem"] = _reazem.NOD
             p = cls(**_campuri(cls, rest), grinzi=grinzi)
         except (TypeError, AttributeError, KeyError) as e:
             raise ValueError(f"Proiectul e deteriorat (structură neașteptată: {e}).") from e
@@ -260,6 +277,35 @@ def cheie_grinda(g: GrindaProiect) -> tuple:
     return ("lant", g.lant_id, g.etaj) if g.lant_id else ("titlu", g.titlu.strip().lower(), g.etaj)
 
 
+def redenumeste(pr: Proiect, g: GrindaProiect, nume: str, toate_etajele: bool = False) -> list[GrindaProiect]:
+    """Dă grinzii un nume propriu; „” sau etichetele ei înseamnă revenirea la etichete. Cu `toate_etajele`, și grinzilor
+    cu aceleași etichete de pe celelalte etaje. Întoarce grinzile schimbate. ValueError: nume gol la o grindă manuală
+    sau folosit deja pe același etaj."""
+    nume = " ".join(nume.split())
+    tinte = [x for x in pr.grinzi if x is g or (toate_etajele and x.identitate == g.identitate)]
+    schimbate = []
+    for x in tinte:
+        initial = x.titlu_initial or ("" if x.sursa == "manual" else x.titlu)
+        nou = nume or initial
+        if not nou:
+            raise ValueError("Scrie un nume pentru grindă.")
+        if any(y.etaj == x.etaj and y not in tinte and y.titlu.strip().lower() == nou.lower() for y in pr.grinzi):
+            raise ValueError(f"Pe {x.etaj or 'același etaj'} există deja o grindă numită „{nou}”.")
+        if (x.titlu, x.titlu_initial) != (nou, "" if nou == initial else initial):
+            schimbate.append((x, nou, "" if nou == initial else initial))
+    for x, nou, initial in schimbate:
+        x.titlu, x.titlu_initial = nou, initial
+    return [x for x, _, _ in schimbate]
+
+
+def nume_mostenit(pr: Proiect, g: GrindaProiect) -> str:
+    """Numele propriu pe care îl au deja toate grinzile cu etichetele lui `g` (de pe alte etaje); „” dacă nu e unul."""
+    nume = {(x.titlu, bool(x.titlu_initial)) for x in pr.grinzi if x is not g and x.identitate == g.identitate}
+    titlu, propriu = next(iter(nume)) if len(nume) == 1 else ("", False)
+    ocupat = any(x is not g and x.etaj == g.etaj and x.titlu == titlu for x in pr.grinzi)
+    return titlu if propriu and not ocupat else ""
+
+
 def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
                    dubluri: str = "redenumeste") -> tuple[list[GrindaProiect], list[str], list[str]]:
     """Copiază grinzile din `sursa` (toate sau `ids`) în `dest`, cu id-uri noi.
@@ -285,6 +331,7 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
         avert.append("Au fost incluse și grinzile legate prin transferuri.")
     if not dest.model_etabs and not dest.grinzi:
         dest.model_etabs = sursa.model_etabs  # proiect gol: preia modelul grinzilor
+        dest.eforturi_reazem = sursa.eforturi_reazem
     if sursa.model_etabs and dest.model_etabs and Path(sursa.model_etabs).name.lower() != Path(dest.model_etabs).name.lower():
         avert.append(f"Grinzile vin din modelul {Path(sursa.model_etabs).name}, proiectul e pe "
                      f"{Path(dest.model_etabs).name}: recitirea din ETABS poate să nu le mai găsească.")
@@ -293,6 +340,9 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
         if a and b and a != b:
             avert.append(f"Proiectele au altă {nume} ({a} / {b}): eforturile grinzilor importate rămân cele citite "
                          "cu combinația lor până la o recitire.")
+    if sursa.eforturi_reazem != dest.eforturi_reazem and any(g.sursa == "etabs" for g in alese):
+        avert.append("Proiectele iau din secțiuni diferite momentul de pe reazem: grinzile importate îl păstrează pe al "
+                     "lor până la o recitire.")
     adaugate, sarite = [], []
     copii, inlocuite = {}, set()
     referinte_pachet = {}
@@ -322,6 +372,7 @@ def importa_grinzi(dest: Proiect, sursa: Proiect, ids: list[str] | None = None,
             nou.titlu = f"{g.titlu} ({k})"
             if g.lant_id:  # copia nu mai e legată de lanț (altfel două grinzi ar avea același lanț)
                 nou.lant_id = ""
+                nou.titlu_initial = ""
                 nou.sursa = "manual" if g.sursa == "etabs" else g.sursa
                 nou.avertizari = list(nou.avertizari) + [
                     f"Copie importată a grinzii {g.titlu}: nu se mai recitește din ETABS."]
@@ -644,6 +695,8 @@ def intrari_din_etabs(d, intrari: dict | None = None) -> dict:
         x["dc"] = DC_IMPLICIT  # ETABS nu dă DC: clasa implicită (introdusă, nu citită)
     x["surse"] = surse
     x["diagrama_V_G"] = getattr(d, "diagrama_V_G", ())
+    _reazem.aplica(x, {"pe_reazem": getattr(d, "pe_reazem", None), "surse": d.surse},
+                   getattr(getattr(d, "combinatii", None), "eforturi_reazem", _reazem.NOD))
     return x
 
 
@@ -661,6 +714,7 @@ def rezumat(r: RezultatGrinda) -> dict:
                      for k, s in r.sectiuni.items()},
         "ok_completare": r.ok_completare,
         "ok_ductilitate": all(v["ok"] for v in r.ductilitate),
+        "limite_depasite": [v.text for v in r.limite if v.blocheaza and not v.ok],
         "V_etr": f.V_etr, "V_Rd_s": f.V_Rd_s, "ok_etrieri": f.ok_etrieri,
         "etrieri_zone": f.etrieri_zone, "inclinate_st": f.inclinate_A, "inclinate_dr": f.inclinate_B,
         "Asw_s_nec": f.Asw_s_nec, "inclinate": f.inclinate_necesare, "Asi_nec": f.Asi_nec, "Asi_eff": f.Asi_eff,

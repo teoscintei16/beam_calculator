@@ -320,7 +320,8 @@ class FereastraPrincipala(QMainWindow):
         QApplication.restoreOverrideCursor()
 
     def setari_etabs(self) -> SetariEtabs:
-        return SetariEtabs(self.cb_seism.currentText(), self.cb_grav.currentText())
+        return SetariEtabs(self.cb_seism.currentText(), self.cb_grav.currentText(),
+                           eforturi_reazem=self.proiect.eforturi_reazem)
 
     def conecteaza(self, sap=None) -> None:
         """Se atașează la ETABS-ul deschis (`sap` permite testarea fără ETABS)."""
@@ -371,7 +372,8 @@ class FereastraPrincipala(QMainWindow):
         from ..redistribuire_automata import anuleaza_pentru
 
         proiect = self.proiect
-        vechi = SetariEtabs(proiect.combinatie_seismica, proiect.combinatie_gravitationala)
+        vechi = SetariEtabs(proiect.combinatie_seismica, proiect.combinatie_gravitationala,
+                            eforturi_reazem=proiect.eforturi_reazem)
         nou = self.setari_etabs()
         if not nou.combinatie_seismica or not nou.combinatie_gravitationala:
             self.statusBar().showMessage("Alege combinațiile ETABS pentru M și V_G.")

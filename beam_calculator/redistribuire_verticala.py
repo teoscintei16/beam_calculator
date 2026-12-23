@@ -6,7 +6,7 @@ verticală” al regulilor (`Setari` = vederea lor folosită aici).
 
 Baza normativă:
 
-- P 100-1/2013, 5.2.3.3.2 (6)–(7) (în vigoare): la structurile cu pereți, eforturile din seism se pot redistribui
+- P 100-1/2013, 5.2.3.3.3 (6) (în vigoare): la structurile cu pereți, eforturile din seism se pot redistribui
   între elementele verticale în limita a 30 % și între elementele orizontale (grinzile de cuplare) în limita a 20 %;
   după redistribuire, suma eforturilor nu scade sub cea din calculul structural;
 - NP 007/2025, 4.1.6 (cadre; și P 100-1/2025, 5.4.1.7): (133) între grinzile din aceeași elevație, aliniate pe
@@ -56,8 +56,8 @@ SENSURI = ("J", "I")  # sensul = capătul cu moment negativ
 # fețele (secțiunile de calcul) și momentele de capăt ale fiecărui sens: (fața, capătul, mărimea)
 FETE_SENS = {"J": (("jos", "I", "M_max"), ("dr", "J", "M_min")),
              "I": (("st", "I", "M_min"), ("jos", "J", "M_max"))}
-LIMITA_MAXIMA = 0.30  # NP 007/2025, 4.1.6 (134); P 100-1/2013, 5.2.3.3.2 (6) pentru elementele verticale
-LIMITA_CUPLARE = 0.20  # P 100-1/2013, 5.2.3.3.2 (6): elementele orizontale ale structurilor cu pereți
+LIMITA_MAXIMA = 0.30  # NP 007/2025, 4.1.6 (134); P 100-1/2013, 5.2.3.3.3 (6) pentru elementele verticale
+LIMITA_CUPLARE = 0.20  # P 100-1/2013, 5.2.3.3.3 (6): elementele orizontale ale structurilor cu pereți
 REDUCERE_MAXIMA = 0.20  # reducerea combinată implicită a unui moment de reazem (verticală · plan · reazem → câmp)
 TIP = "verticala"  # tipul înregistrărilor (cele în plan au "plan")
 ORDINI = ("proporțional", "etajele apropiate întâi")
@@ -194,9 +194,9 @@ def exclus(etaj: str, sabloane: str) -> bool:
 
 
 def aliniate(a: GrindaProiect, b: GrindaProiect, toleranta_L: float = 0.05, toleranta_poz: float = 0.10) -> bool:
-    """Aceeași grindă pe alt etaj: același titlu (etichete ETABS), aceleași deschideri (număr și lungimi) și, când
+    """Aceeași grindă pe alt etaj: aceleași etichete ETABS (`identitate`), aceleași deschideri (număr și lungimi) și, când
     ambele au coordonatele salvate la import, aceleași capete în plan (în același sens)."""
-    if a.titlu.strip().lower() != b.titlu.strip().lower() or len(a.deschideri) != len(b.deschideri):
+    if a.identitate != b.identitate or len(a.deschideri) != len(b.deschideri):
         return False
     try:
         if not all(abs(float(x.intrari["L"]) - float(y.intrari["L"])) <= toleranta_L + 1e-9
@@ -488,7 +488,7 @@ def analizeaza(pr: Proiect, g: GrindaProiect, reguli=None, setari: Setari | None
     cupl = sorted({x.etaj for x, _ in membri if de_cuplare(x, s)})
     if cupl:
         avert.append(f"Grinzi de cuplare ({s.cuplare}) la {', '.join(cupl)}: limita lor este "
-                     f"{min(s.limita, s.limita_cuplare):.0%} (P 100-1/2013, 5.2.3.3.2 (6): 20 % între elementele "
+                     f"{min(s.limita, s.limita_cuplare):.0%} (P 100-1/2013, 5.2.3.3.3 (6): 20 % între elementele "
                      "orizontale); vezi și CR 2-1-1.1.")
     cap_max = {x.id: capacitate_maxima(x, reguli) for x, _ in membri}
     cap_act = {x.id: capacitate_actuala(x) for x, _ in membri}

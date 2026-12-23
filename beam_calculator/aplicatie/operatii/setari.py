@@ -6,12 +6,15 @@ import json
 from pathlib import Path
 from typing import Literal, TypedDict
 
+from ...eforturi_reazem import ALEGERI, schimba, text_schimbare
 from ...propunere.reguli import Reguli
+from ...redistribuire_automata import anuleaza_pentru
 from .. import module as catalog
 from ..erori import EroareAplicatie
 from ..registru import operatie
 from ..sesiune import Sesiune
 from ..setari import DUPA_CHEIE, FORMAT, SCHEMA, VERSIUNE
+from .grinda import dupa_modificare
 
 # valorile implicite ale utilizatorului păstrate de `Setari`, care intră în export
 FILTRU = "Setări (*.json)"
@@ -62,6 +65,7 @@ class ToateSetarile(TypedDict):
     valori: dict[str, object]
     module: list[StareModul]
     profil: Literal["simplu", "complet", "personalizat"]
+    mesaj: str | None  # ce s-a schimbat în proiectul deschis
 
 
 def _camp(x) -> CampSetare:
@@ -83,7 +87,10 @@ def _modul(s: Sesiune, m: catalog.Modul) -> StareModul:
 def toate(s: Sesiune) -> ToateSetarile:
     """Schema setărilor, valorile, modulele și profilul curent."""
     with s.lacat:
-        return ToateSetarile(schema=[_camp(x) for x in SCHEMA], valori=s.setari.valori(),
+        valori = s.setari.valori()
+        if any(g.sursa == "etabs" for g in s.proiect.grinzi):  # se arată ce folosește proiectul deschis
+            valori |= {x.cheie: getattr(s.proiect, x.proiect) for x in SCHEMA if x.proiect}
+        return ToateSetarile(schema=[_camp(x) for x in SCHEMA], valori=valori, mesaj=None,
                              module=[_modul(s, m) for m in catalog.CATALOG],
                              profil=catalog.nume_profil(s.setari.module()))
 
@@ -94,7 +101,22 @@ def toate(s: Sesiune) -> ToateSetarile:
 def seteaza(s: Sesiune, cheie: str, valoare: object) -> ToateSetarile:
     """Schimbă o setare."""
     s.setari.seteaza(cheie, valoare)
-    return toate(s)
+    mesaj = _in_proiect(s, valoare) if cheie == "etabs.moment_reazem" else None
+    return {**toate(s), "mesaj": mesaj}
+
+
+def _in_proiect(s: Sesiune, alegere: str) -> str | None:
+    """Trece proiectul deschis pe altă secțiune pentru eforturile de pe reazem și recalculează ce s-a schimbat."""
+    with s.lacat:
+        if s.proiect.eforturi_reazem == alegere:
+            return None
+        if not any(g.sursa == "etabs" for g in s.proiect.grinzi):
+            s.proiect.eforturi_reazem = alegere  # nimic de recalculat: nu e o modificare de anulat
+            return None
+        with s.modifica(f"Momentul pe reazem: {ALEGERI[alegere]}") as p:
+            schimbate, de_recitit = schimba(p, alegere)
+            dupa_modificare(s, p, {g.id: g for g in [*schimbate, *anuleaza_pentru(p, schimbate)]}.values())
+    return text_schimbare(schimbate, de_recitit)
 
 
 @operatie("setari.modul")

@@ -8,6 +8,8 @@ export interface GrindaPlan {
   /** Cheia pe plan: id-ul lanțului. */
   cheie: string;
   lant: LantPlan;
+  /** Numele din proiect; etichetele, dacă grinda nu e importată. */
+  nume: string;
   /** Grinda din proiect, dacă lanțul e importat. */
   grinda: RezumatGrinda | null;
 }
@@ -20,7 +22,10 @@ export interface RezumatEtaj {
 
 export function grinziPePlan(plan: PlanEtaj, proiect: Da<'proiect.stare'>): GrindaPlan[] {
   const dupaLant = new Map(proiect.grinzi.filter((g) => g.etaj === plan.etaj).map((g) => [g.lant_id || g.id, g]));
-  return plan.lanturi.map((lant) => ({ cheie: lant.id, lant, grinda: dupaLant.get(lant.id) ?? null }));
+  return plan.lanturi.map((lant) => {
+    const grinda = dupaLant.get(lant.id) ?? null;
+    return { cheie: lant.id, lant, grinda, nume: grinda?.titlu ?? lant.titlu };
+  });
 }
 
 export const stareGrinda = (g: GrindaPlan): Stare | 'neimportata' => g.grinda?.stare ?? 'neimportata';
@@ -29,7 +34,7 @@ export const stareGrinda = (g: GrindaPlan): Stare | 'neimportata' => g.grinda?.s
 export function dupaUrgenta(a: GrindaPlan, b: GrindaPlan) {
   const rang = { nu: 0, atentie: 1, necalculata: 2, ok: 3, neimportata: 4 };
   return rang[stareGrinda(a)] - rang[stareGrinda(b)] || (a.grinda?.raport ?? 99) - (b.grinda?.raport ?? 99)
-    || a.lant.titlu.localeCompare(b.lant.titlu, 'ro', { numeric: true });
+    || a.nume.localeCompare(b.nume, 'ro', { numeric: true });
 }
 
 export function rezumatEtaje(etaje: readonly string[], proiect: Da<'proiect.stare'>): RezumatEtaj[] {

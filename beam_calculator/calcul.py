@@ -26,6 +26,9 @@ SECTIUNI = ("jos", "st", "dr")
 L_PE_H_CUPLARE = 3.0
 ZETA_LIMITA = -0.5
 # 7.3: As,jos ≥ procent·max(As,st, As,dr), cu o toleranță (0.48 trece; decizie 04.12.2026)
+XU_D_MAXIM = 0.25  # P 100-1/2013, 5.3.4.1.2 (5)
+ES = 200_000.0  # N/mm², modulul de elasticitate al oțelului
+EPS_CU = 0.0035  # deformația ultimă a betonului, până la C50/60
 PROCENT_CAMP = 0.5
 TOLERANTA_CAMP = 0.02
 
@@ -119,6 +122,30 @@ class AvertizareCuplare:
 
 
 @dataclass(frozen=True)
+class Limita:
+    """O verificare de tipul valoare ≤ limită care nu dimensionează armătura. Una nouă se adaugă în
+    `verificari_limita`; verdictul (când `blocheaza`) sau atenționările, propunerea și raportul o preiau singure."""
+
+    cheie: str
+    nume: str
+    valoare: float
+    limita: float
+    unitate: str
+    referinta: str
+    blocheaza: bool = True
+
+    @property
+    def ok(self) -> bool:
+        return self.valoare <= self.limita + 1e-9
+
+    @property
+    def text(self) -> str:
+        zecimale, u = (1, f" {self.unitate}") if self.unitate else (3, "")
+        return (f"{self.nume} = {self.valoare:.{zecimale}f}{u} {'≤' if self.ok else '>'} {self.limita:.{zecimale}f}{u} "
+                f"({self.referinta})")
+
+
+@dataclass(frozen=True)
 class RezultatGrinda:
     date: DateGrinda
     rho_min: float
@@ -131,6 +158,7 @@ class RezultatGrinda:
     mesaje: list[str] = field(default_factory=list)
     # redistribuirea reazem → câmp: verificarea ductilității pe fiecare reazem redus (SR EN 1992-1-1, 5.5 (4))
     ductilitate: list = field(default_factory=list)
+    limite: list[Limita] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -141,6 +169,7 @@ class RezultatGrinda:
             and self.forte_taietoare.ok_etrieri
             and self.forte_taietoare.ok_inclinate
             and all(v["ok"] for v in self.ductilitate)
+            and all(v.ok for v in self.limite if v.blocheaza)
         )
 
 
@@ -242,8 +271,43 @@ def calculeaza(date: DateGrinda) -> RezultatGrinda:
     return RezultatGrinda(
         date=date, rho_min=rho_min, Ow_max=Ow_max, e=e, sectiuni=sectiuni,
         ok_completare=ok_completare, forte_taietoare=forte, cuplare=cuplare, mesaje=mesaje,
-        ductilitate=ductilitate,
+        ductilitate=ductilitate, limite=verificari_limita(date, sectiuni, forte),
     )
+
+
+def inaltime_comprimata(As: float, As_c: float, d: float, d_c: float, b: float, fcd: float, fyd: float) -> float:
+    """Înălțimea zonei comprimate [mm] din echilibrul secțiunii dublu armate: `As` întinsă, curgând, și `As_c` la `d_c`
+    de fibra comprimată, cu efortul dat de deformația ei (secțiuni plane, ε_cu la fibra extremă)."""
+    if As <= 0:
+        return 0.0
+
+    def rezultanta(x: float) -> float:
+        efort = max(-fyd, min(fyd, ES * EPS_CU * (x - d_c) / x))
+        return LAMBDA * x * ETA * fcd * b + As_c * efort - As * fyd
+
+    jos, sus = 1e-3, As * fyd / (LAMBDA * ETA * fcd * b) + d_c  # sus: rezultanta e sigur pozitivă
+    for _ in range(50):
+        x = (jos + sus) / 2
+        jos, sus = (jos, x) if rezultanta(x) > 0 else (x, sus)
+    return (jos + sus) / 2
+
+
+def verificari_limita(date: DateGrinda, s: dict[str, RezultatSectiune], f: RezultatForteTaietoare) -> list[Limita]:
+    """Zdrobirea diagonalelor comprimate (θ = 45°) și înălțimea zonei comprimate la capete, pe ambele sensuri. A doua
+    e doar atenționare: propunerea nu ține seama de ea, deci ar respinge armări găsite de program."""
+    fck, fcd = date.beton.fck, date.beton.fcd
+    V_Rd_max = 0.5 * date.b * 0.9 * f.d_min * 0.6 * (1 - fck / 250) * fcd * 1e-3
+    out = [Limita("V_Rd_max", "forța tăietoare maximă față de V_Rd,max", f.V_max, V_Rd_max, "kN",
+                  "SR EN 1992-1-1, 6.2.3 (3), θ = 45°")]
+    if date.clasa_ductilitate is ClasaDuctilitate.DCL:
+        return out
+    for intins, comprimat, nume in (("st", "jos", "reazem stânga, sus întins"), ("jos", "st", "reazem stânga, jos întins"),
+                                    ("dr", "jos", "reazem dreapta, sus întins"), ("jos", "dr", "reazem dreapta, jos întins")):
+        x = inaltime_comprimata(s[intins].As, s[comprimat].As, s[intins].d, date.h - s[comprimat].d, date.b, fcd,
+                                date.otel.fyd)
+        out.append(Limita(f"xu_d_{intins}_{comprimat}", f"{nume}: x_u/d", x / s[intins].d, XU_D_MAXIM, "",
+                          "P 100-1/2013, 5.3.4.1.2 (5)", blocheaza=False))
+    return out
 
 
 def _ductilitate_redistribuire(date: DateGrinda, s: dict[str, RezultatSectiune], mesaje: list[str]) -> list[dict]:
