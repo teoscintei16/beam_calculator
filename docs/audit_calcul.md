@@ -65,4 +65,5 @@ Regula nu blochează verdictul și nu intră în propunerea etrierilor. Este o d
 | V_Rd,max | formula din EN 1992-1-1 | 0.75 b d √f_cd (proiect): raport maxim 1.08 pe model |
 | Barele înclinate | preiau jumătate din V | preiau toată forța (proiect) |
 
-Valorile sunt de confirmat cu textul publicat înainte de a schimba programul.
+Decizia utilizatorului (22.12.2026): NP 007 nu se implementează deocamdată; referința rămâne P 100-1/2013. Valorile de mai
+sus sunt de confirmat cu textul publicat înainte de o eventuală schimbare.
