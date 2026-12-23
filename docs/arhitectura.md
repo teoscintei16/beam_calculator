@@ -13,7 +13,7 @@ desktop/    fereastra WebView2 și puntea (un singur punct de trecere)
      │
 aplicatie/  operațiile, sesiunea, istoricul, lucrările, setările, modulele
      │
-nucleul     calcul, propunere/, redistribuire*, proiect, avertizari, diferente, desen/, raport/
+nucleul     calcul, eforturi_reazem, propunere/, redistribuire*, proiect, avertizari, diferente, desen/, raport/
 etabs/      citirea din ETABS
 ```
 

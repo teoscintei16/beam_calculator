@@ -33,7 +33,6 @@ Proiect
       │  ├─ b, h [mm], L [m], dc ("DCH" | "DCM" | "")
       │  ├─ eforturi {I, camp, J} × {M_max, M_min, V_G} [kNm, kN]
       │  ├─ statii {I, camp, J} [m]
-      │  ├─ V_calcul {I, J} × {V, V_seism} [kN] sau null – forța tăietoare din combinațiile momentului
       │  ├─ armare {jos, st, dr}: [n1, Ø1, n2, Ø2, rânduri]
       │  ├─ etrieri: [[Ø, pas, ramuri], …]
       │  ├─ inclinate: [n pe direcție, Ø] sau null – barele înclinate (±45°)

@@ -72,8 +72,8 @@ setarea **ETABS → Momentul pe reazem**, `proiect reazeme` în CLI) hotărășt
 - Un proiect mai vechi rămâne pe `nod`. Ca să treacă pe altă alegere, grinzile lui trebuie recitite o dată.
 - Cu `nod`, o atenționare arată reazemele unde momentul de la față e mai mare decât cel folosit.
 
-Odată cu momentul se păstrează și forța tăietoare din aceleași combinații (`intrari["V_calcul"]`), pentru comparația cu
-capacitatea etrierilor (`avertizari.taiere_din_calcul`).
+Momentele vin numai din combinația aleasă pentru M, iar $V_G$ numai din cea aleasă pentru forța tăietoare, oricare ar fi
+secțiunea (decizia utilizatorului, 22.12.2026).
 
 ## 4. Decizii (03.12.2026)
 

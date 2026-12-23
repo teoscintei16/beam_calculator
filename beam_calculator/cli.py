@@ -1670,7 +1670,7 @@ def cmd_etabs_reciteste(a) -> tuple[dict, str]:
     sap = _sursa_etabs(a, pr)
     ml = _model_lanturi(sap, a, pr)
     schimbate = []
-    chei = ("eforturi", "statii", "V_calcul", "b", "h", "L", "dc", "diagrama_V_G")
+    chei = ("eforturi", "statii", "b", "h", "L", "dc", "diagrama_V_G")
 
     def semnatura(g):
         return [(tuple(d.intrari.get(k) for k in chei), d.lumina(), d.separata_de_precedenta)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
@@ -38,8 +39,8 @@ def nod(seism, grav):
 def test_la_fata_se_ia_valoarea_din_deschidere_nu_din_perete():
     seism, grav = perete()
     v = er.variante(seism, grav, nod(seism, grav), 5.0, 1.0, 0.0)
-    assert v[er.NOD]["I"] == {"statie": 0.0, "M_max": 20, "M_min": -100, "V_G": -5, "V": 10, "V_seism": 10}
-    assert v[er.FATA]["I"] == {"statie": 1.0, "M_max": 60, "M_min": -180, "V_G": -70, "V": 150, "V_seism": 147}
+    assert v[er.NOD]["I"] == {"statie": 0.0, "M_max": 20, "M_min": -100, "V_G": -5}
+    assert v[er.FATA]["I"] == {"statie": 1.0, "M_max": 60, "M_min": -180, "V_G": -70}
     assert v[er.MAXIM]["I"] == v[er.FATA]["I"]
     assert v[er.FATA]["J"] == v[er.NOD]["J"]  # fără reazem de traversat, fața e nodul
 
@@ -47,16 +48,17 @@ def test_la_fata_se_ia_valoarea_din_deschidere_nu_din_perete():
 def test_intre_statii_se_interpoleaza_iar_maximul_e_pe_fiecare_efort():
     seism, grav = perete()
     v = er.variante(seism, grav, nod(seism, grav), 5.0, 1.0, 1.0)
-    assert v[er.FATA]["J"] == pytest.approx({"statie": 4.0, "M_max": 60, "M_min": -10, "V_G": 30, "V": 51.5, "V_seism": 40})
+    assert v[er.FATA]["J"] == pytest.approx({"statie": 4.0, "M_max": 60, "M_min": -10, "V_G": 30})
     # M+ vine de la față, M− și V_G din nod; stația este a momentului negativ
-    assert v[er.MAXIM]["J"] == pytest.approx({"statie": 5.0, "M_max": 60, "M_min": -60, "V_G": 60, "V": 95, "V_seism": 60})
+    assert v[er.MAXIM]["J"] == pytest.approx({"statie": 5.0, "M_max": 60, "M_min": -60, "V_G": 60})
 
 
-def test_partea_seismica_se_separa_de_combinatiile_gravitationale():
-    # V_G = −100, V_E = ±80; 1.35 G + 1.5 Q dă −190, mai mult decât −180 din seism
-    assert er._taietoare([-190, -20], [-100]) == {"V_G": -100, "V": 190, "V_seism": 180}
-    assert er._taietoare([180, 20], [100]) == {"V_G": 100, "V": 180, "V_seism": 180}  # numai seism
-    assert er._taietoare([-140, -90], [-100]) == {"V_G": -100, "V": 140, "V_seism": 110}
+def test_momentele_si_forta_taietoare_vin_fiecare_numai_din_combinatia_ei():
+    seism, grav = perete()
+    v = er.variante(seism, grav, nod(seism, grav), 5.0, 1.0, 1.0)
+    fara_V = [replace(r, V2=999.0) for r in seism]  # V2 din combinația momentului nu contează
+    fara_M = [replace(r, M3=999.0) for r in grav]  # nici M3 din combinația forței tăietoare
+    assert er.variante(fara_V, fara_M, nod(fara_V, fara_M), 5.0, 1.0, 1.0) == v
 
 
 def test_reazemele_care_acopera_deschiderea_lasa_valorile_din_nod():
@@ -86,8 +88,6 @@ def test_importul_pastreaza_variantele_si_foloseste_alegerea_proiectului(mediu):
     assert s.proiect.eforturi_reazem == "fata"
     for d in s.proiect.grinzi[0].deschideri:
         assert set(d.etabs["pe_reazem"]) == set(er.ALEGERI)
-        assert d.intrari["V_calcul"] == {
-            c: {k: d.etabs["pe_reazem"]["fata"][c][k] for k in ("V", "V_seism")} for c in "IJ"}
         assert "de la fața reazemului" in d.intrari["surse"]["I.M_min"]
 
 

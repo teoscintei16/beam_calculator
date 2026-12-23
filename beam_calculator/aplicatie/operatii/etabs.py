@@ -380,8 +380,7 @@ def _recitita(m: ModelDeschis, g: GrindaProiect, setari: SetariEtabs, cititor: C
     return g
 
 
-CITITE = ("b", "h", "L", "zone_rigide", "eforturi", "statii", "dc", "surse", "diagrama_V_G",
-          "V_calcul")
+CITITE = ("b", "h", "L", "zone_rigide", "eforturi", "statii", "dc", "surse", "diagrama_V_G")
 
 
 def _aplica_recitirea(s: Sesiune, p: Proiect, grinzi: list[GrindaProiect]) -> None:

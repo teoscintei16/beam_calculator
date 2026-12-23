@@ -6,12 +6,12 @@ simple și continue, eforturile citite direct din ETABS, verificarea secțiunilo
 longitudinale și a etrierilor, redistribuirile de momente (pe reazemul comun, reazem → câmp, în plan, pe verticală),
 schițele de armare și raportul de calcul cu formule.
 
-Are patru feţe care folosesc același nucleu:
+Interfețele folosesc același nucleu, deci dau același verdict:
 
 | Față | Pornire | Pentru |
 |---|---|---|
-| **Interfața grafică** (PySide6) | `python -m beam_calculator.gui` (sau `grinzi`) | lucrul curent: proiect, ETABS, schițe, schița interactivă, raport |
-| **Interfața nouă** (în lucru) | `python -m beam_calculator.desktop` (sau `grinzi-nou`) | același lucru, în fereastra nouă; cea de sus rămâne până când aceasta face tot ce face ea |
+| **Interfața nouă** | instalatorul, `Porneste interfata noua.cmd` sau `python -m beam_calculator.desktop` (`grinzi-nou`) | lucrul curent: proiect, ETABS, planul etajului, grinda editabilă pe schiță, propunerea, raportul |
+| **Interfața veche** (PySide6) | `python -m beam_calculator.gui` (sau `grinzi`) | aceleași lucruri; rămâne până la confirmarea celei noi |
 | **Linia de comandă** | `python -m beam_calculator <comandă>` (sau `grinzi-cli`) | scripturi, AI, rulări pe etaje întregi; `--json` pe orice comandă |
 | **Biblioteca** | `from beam_calculator import calculeaza, DateGrinda, …` | calculul unei secțiuni / deschideri din cod |
 
@@ -39,7 +39,23 @@ pentru importul din interfață. Restul programului merge fără ETABS, pe fiși
 
 ## Pornire rapidă
 
-### Interfața
+### Interfața nouă
+
+```powershell
+python -m beam_calculator.desktop
+```
+
+1. **Start:** proiect nou sau existent, apoi alegi ETABS-ul la care te conectezi. Modelul se citește, nu se modifică.
+2. **Etaj → Importă etajul** (sau toate etajele). Alegi combinația pentru momente și combinația pentru forța tăietoare;
+   eforturile vin numai din ele. Momentul pe reazem se ia din nod, de la fața reazemului sau ca maxim (Setări → ETABS).
+3. **Grinda:** lista grinzilor cu starea fiecăreia (Ctrl+L), nume propriu (F2), armarea editată direct pe schiță.
+4. **Propune armarea** pe grindă, pe etaj sau pe tot proiectul; vezi ce se schimbă înainte de aplicare. Orice pas se anulează
+   cu Ctrl+Z.
+5. **Raport:** previzualizare, PDF și schițele ca PDF, PNG sau SVG.
+
+Detalii: [docs/interfata_noua.md](docs/interfata_noua.md).
+
+### Interfața veche
 
 ```powershell
 python -m beam_calculator.gui
@@ -78,7 +94,8 @@ Aceleași comenzi, ca unelte MCP pentru un asistent AI: [docs/mcp.md](docs/mcp.m
 Pașii 1–14 din `Algoritm_grinzi_simple.md`: momentele de calcul din înfășurătoarea seismică, înălțimea utilă,
 M_Rd pe cele trei secțiuni (reazem stânga, câmp, reazem dreapta) cu bloc rectangular, ρ_min, forța tăietoare din
 capacitate (γ_Rd), etrierii (cot θ = 1), necesitatea barelor înclinate (ζ, P 100-1/2013 5.3.4.1.1), armătura
-de completare în câmp (7.3), avertizarea „grindă de cuplare”. Armătura comprimată se neglijează.
+de completare în câmp (7.3), limita V_Rd,max, avertizările „grindă de cuplare” și x_u ≤ 0.25 d. Armătura comprimată se
+neglijează la M_Rd. Algoritmul față de normative și de un calcul independent: [docs/audit_calcul.md](docs/audit_calcul.md).
 
 ### Grinzile continue (`etabs/continuitate`, `etabs/lanturi.py`)
 Detecția lanțurilor de grinzi din ETABS (reazeme = stâlpi / pereți, pereți traversați, regula de 45°, bare
@@ -125,13 +142,18 @@ păstrează o copie `*.bak`. Structura: [docs/proiect.md](docs/proiect.md).
 ```
 beam_calculator/
   calcul.py, date_intrare.py, materiale.py, armare.py, formatare.py   nucleul de calcul
-  proiect.py                                                          fișierul de proiect
+  proiect.py, eforturi_reazem.py                                      fișierul de proiect; momentul pe reazem
   redistribuire*.py, schite_redistribuire.py                          redistribuirile
   propunere/   motor.py, reguli.py, zone.py, candidati.py, criterii.py, etrieri.py
   raport/      raport.py, formule.py
   etabs/       conexiune.py, citire.py, furnizor.py, lanturi.py, continuitate/ (detecția grinzilor continue)
-  gui/         fereastra.py, tab_grinda.py, armare_schita.py, schita_interactiva.py, dialog_*.py, …
-  cli.py                                                              linia de comandă
+  aplicatie/   operațiile, sesiunea, setările și modulele (fără fereastră)
+  desen/       desenele ca date, pentru ecran, export și raport
+  desktop/     fereastra WebView2 și pagina construită
+  gui/         interfața veche (PySide6)
+  cli.py, server_mcp.py                                               linia de comandă și serverul MCP
+interfata/    sursele paginii (React + TypeScript)
+instalare/    instalatorul
 tests/        pytest: nucleu, propunere, redistribuiri, ETABS simulat, CLI, interfață (offscreen)
 docs/         documentația pe module + regulile de armare (txt)
 Algoritm_grinzi_simple.md / .docx                                     algoritmul de calcul (specificația)
@@ -141,10 +163,12 @@ HANDOFF.md                                                            starea pro
 ## Teste
 
 ```powershell
-$env:QT_QPA_PLATFORM = "offscreen"; python -m pytest -q
+$env:QT_QPA_PLATFORM = "offscreen"; $env:PYTHONUTF8 = "1"
+python tests/acoperire_functii.py --procese 6
+cd interfata; npm run verifica
 ```
 
-344 de teste (≈ 1 min), fără ETABS (ETABS e simulat în `tests/etabs_simulat.py`). Setul de situații pentru motor:
+1268 de teste Python (≈ 5 min) și 112 ale interfeței, fără ETABS (e simulat în `tests/etabs_simulat.py`). Setul de situații pentru motor:
 `tests/scenarii.py`.
 
 ## Documentație
@@ -155,6 +179,7 @@ $env:QT_QPA_PLATFORM = "offscreen"; python -m pytest -q
 | [docs/interfata_noua.md](docs/interfata_noua.md) | interfața nouă: ecranele, setările și modulele, scurtăturile |
 | [docs/arhitectura.md](docs/arhitectura.md) | cum e împărțit codul și cum se adaugă o funcție, un ecran sau o setare |
 | [docs/interfata.md](docs/interfata.md) | interfața grafică veche, fluxul, schița interactivă, scurtături |
+| [docs/instalator.md](docs/instalator.md) | cum se construiește și ce face instalatorul |
 | [docs/cli.md](docs/cli.md) | toate comenzile CLI |
 | [docs/mcp.md](docs/mcp.md) | serverul MCP: comenzile CLI ca unelte pentru un asistent AI (Claude Code / Desktop) |
 | [docs/motor_armare.md](docs/motor_armare.md) | motorul de propunere, etrierii, toate redistribuirile, regulile |
@@ -163,10 +188,12 @@ $env:QT_QPA_PLATFORM = "offscreen"; python -m pytest -q
 | [docs/audit_calcul.md](docs/audit_calcul.md) | algoritmul față de P 100-1, NP 007, CR 2 și un calcul independent |
 | [docs/etabs_input.md](docs/etabs_input.md) | ce și cum se citește din ETABS |
 | [docs/proiect.md](docs/proiect.md) | fișierul `*.grinzi` |
+| [docs/chestionar.md](docs/chestionar.md) | chestionarul de preferințe de armare |
+| [docs/plan_teste.md](docs/plan_teste.md) | proiectele de probă și testele cu ETABS |
 | [docs/reguli_armare/](docs/reguli_armare) | regulile de armare ale proiectantului (sursa motorului) |
 | [HANDOFF.md](HANDOFF.md) | starea curentă, deciziile, capcanele, ce urmează |
 
 ## Normativ
 
-P 100-1/2013 (în vigoare), SR EN 1992-1-1, SR EN 1998-1, CR 2-1-1.1 (grinzi de cuplare – doar avertizare),
-NP 007 (redistribuirea pe verticală). Unitățile: mm, N/mm², kN, kNm, m pentru lungimi.
+P 100-1/2013 (referința), SR EN 1992-1-1, SR EN 1998-1, CR 2-1-1.1 (grinzi de cuplare – doar avertizare), NP 007 (numai
+ca referință la redistribuirea pe verticală; NP 007-2025 nu e implementat). Unitățile: mm, N/mm², kN, kNm, m pentru lungimi.

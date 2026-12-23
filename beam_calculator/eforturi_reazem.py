@@ -25,11 +25,11 @@ PRAG_AVERTIZARE = 0.01  # cu cât poate fi mai mare momentul de la față înain
 
 
 def variante(seism: list, grav: list, nod: dict, lungime: float, zona_i: float, zona_j: float) -> dict:
-    """{alegere: {capăt: {statie, M_max, M_min, V_G, V}}} pentru o deschidere.
+    """{alegere: {capăt: {statie, M_max, M_min, V_G}}} pentru o deschidere.
 
     `seism`, `grav`: rândurile ETABS (statie, V2, M3 …) în abscisa deschiderii; `nod`: valorile de la prima și ultima
-    stație și din câmp; `zona_i`, `zona_j`: distanța de la nod la fața reazemului. `V`, `V_seism`: forța tăietoare din
-    combinațiile momentului, în valoare absolută (vezi `_taietoare`)."""
+    stație și din câmp; `zona_i`, `zona_j`: distanța de la nod la fața reazemului. Momentele vin numai din combinația
+    aleasă pentru M (`seism`), V_G numai din cea aleasă pentru forța tăietoare (`grav`)."""
     x_i, x_j = nod["I"]["statie"], nod["J"]["statie"]
     f_i, f_j = max(x_i, zona_i), min(x_j, lungime - zona_j)
     if f_j - f_i <= TOLERANTA:  # reazemele acoperă toată deschiderea
@@ -43,26 +43,13 @@ def variante(seism: list, grav: list, nod: dict, lungime: float, zona_i: float, 
 def valori(statie: float, seism: list, grav: list) -> dict:
     """Extremele rândurilor date, ca un capăt din `variante`."""
     return {"statie": statie, "M_max": max(r.M3 for r in seism), "M_min": min(r.M3 for r in seism),
-            **_taietoare([r.V2 for r in seism], [r.V2 for r in grav])}
-
-
-def _taietoare(din_moment: list[float], din_grav: list[float]) -> dict:
-    """V_G, V = cea mai mare forță din înfășurătoarea momentului și V_seism = cât poate veni din combinațiile seismice.
-
-    Înfășurătoarea are, de obicei, și combinațiile gravitaționale (1.35 G + 1.5 Q), cărora nu li se aplică γ_Rd. Seismul
-    intră cu ambele semne, V_G ± V_E, iar extrema opusă lui V_G dă V_E. Un caz care intră în înfășurătoare fără
-    încărcările permanente aduce extrema opusă la zero; atunci V_seism e doar o limită superioară."""
-    V_G = max(din_grav, key=abs)
-    opus = min(din_moment) if V_G > 0 else max(din_moment)
-    V, V_E = max(map(abs, din_moment)), max(0.0, V_G - opus if V_G > 0 else opus - V_G)
-    return {"V_G": V_G, "V": V, "V_seism": min(V, abs(V_G) + V_E)}
+            "V_G": max((r.V2 for r in grav), key=abs)}
 
 
 def _extreme(a: dict, b: dict) -> dict:
     """Pe fiecare efort, valoarea mai mare; stația e a momentului negativ mai mare."""
     return {"statie": (a if a["M_min"] <= b["M_min"] else b)["statie"], "M_max": max(a["M_max"], b["M_max"]),
-            "M_min": min(a["M_min"], b["M_min"]), "V_G": max(a["V_G"], b["V_G"], key=abs),
-            **{k: max(a[k], b[k]) for k in ("V", "V_seism")}}
+            "M_min": min(a["M_min"], b["M_min"]), "V_G": max(a["V_G"], b["V_G"], key=abs)}
 
 
 def _la_abscisa(seism: list, grav: list, x: float, parte: int) -> dict | None:
@@ -71,7 +58,7 @@ def _la_abscisa(seism: list, grav: list, x: float, parte: int) -> dict | None:
     if not m or not g:
         return None
     return {"statie": round(x, 6), "M_max": max(M for _, M in m), "M_min": min(M for _, M in m),
-            **_taietoare([V for V, _ in m], [V for V, _ in g])}
+            "V_G": max((V for V, _ in g), key=abs)}
 
 
 def _taie(randuri: list, x: float, parte: int) -> list[tuple[float, float]]:
@@ -127,9 +114,6 @@ def aplica(intrari: dict, etabs: dict | None, alegere: str) -> bool:
                 intrari["eforturi"][c][e] = set_ales[c][e]
                 surse[f"{c}.{e}"] = baza if alegere == NOD or c == "camp" else f"{baza}; {ALEGERI[alegere]}"
         intrari["statii"][c] = set_ales[c]["statie"]
-    V = {c: {k: set_ales[c][k] for k in ("V", "V_seism")} for c in ("I", "J")}
-    schimbat |= intrari.get("V_calcul") != V
-    intrari["V_calcul"] = V
     return schimbat
 
 

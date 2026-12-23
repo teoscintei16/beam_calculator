@@ -1,4 +1,4 @@
-"""Limitele care nu dimensionează armătura: V_Rd,max, x_u/d și forța tăietoare din calculul structural."""
+"""Limitele care nu dimensionează armătura: V_Rd,max și x_u/d."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from beam_calculator import calculeaza
-from beam_calculator.avertizari import atentionari_deschidere, taiere_din_calcul
+from beam_calculator.avertizari import atentionari_deschidere
 from beam_calculator.calcul import inaltime_comprimata
 from beam_calculator.proiect import date_grinda, seteaza_configuratie
 from beam_calculator.propunere import propune
@@ -74,27 +74,6 @@ def test_dcl_nu_are_limita_zonei_comprimate():
     g = grinda()
     g.deschideri[0].intrari["dc"] = "DCL"
     assert [v.cheie for v in calcul(g).limite] == ["V_Rd_max"]
-
-
-def test_taierea_din_calculul_structural():
-    g = grinda()
-    intrari, r = g.deschideri[0].intrari, calcul(g)
-    assert taiere_din_calcul(intrari, r) == []  # fără ETABS nu se știe
-    capacitate = r.forte_taietoare.etrieri_zone["st"]["V_Rd_s"]
-    limita_V = capacitate * (2 if r.forte_taietoare.inclinate_A else 1)
-
-    def note(V, V_seism):
-        intrari["V_calcul"] = {"I": {"V": V, "V_seism": V_seism}, "J": {"V": 0, "V_seism": 0}}
-        return taiere_din_calcul(intrari, r)
-
-    seism = limita_V / r.date.gamma_Rd
-    assert note(seism - 1, seism - 1) == [] and note(limita_V - 1, 10) == []  # γ_Rd nu se aplică părții gravitaționale
-    text, = note(seism + 1, seism + 1)
-    assert "5.3.3.2 (2), dacă V vine" in text and "V_Rd,s" in text
-    text, = note(limita_V - 1, seism + 1)
-    assert "5.3.3.2 (2))" in text
-    text, = note(limita_V + 1, 10)
-    assert "5.3.3.2" not in text and f"= {limita_V + 1:.1f}" in text
 
 
 def test_propunerea_arata_limita_ca_avertizare():

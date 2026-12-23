@@ -35,26 +35,14 @@ Programul neglijează aportul armăturii comprimate. Pentru încovoiere e acoper
 | s ≤ min(h/4; 150; 8 d_bL) la DCH, cu Ordinul 2956/2019 | min(h/4; 150; 7 d_bL), mai strict | îndeplinit |
 | x_u ≤ 0.25 d, cu armătura comprimată (5.3.4.1.2 (5)) | **adăugat**, atenționare | cel mult 0.19 |
 | V ≤ V_Rd,max (EN 1992-1-1, 6.2.3 (3)) | **adăugat**, oprește grinda | cel mult 0.76 |
-| V de proiectare ≥ γ_Rd · V din combinația seismică (5.3.3.2 (2)) | **adăugat**, atenționare | vezi mai jos |
 | Redistribuirea: 20 % între grinzi, 30 % între elementele verticale (5.2.3.3.3 (6)) | limite mai mici | – |
 | Grindă de cuplare (CR 2-1-1.1, 1.3) | numai avertizare, L₀/h ≤ 3 | – |
 
-## Forța tăietoare din calculul structural
+## Forța tăietoare
 
-Metoda capacității poate da mai puțin decât calculul structural, la grinzile scurte dintre pereți. P 100-1/2013 cere atunci
-valoarea din calcul, înmulțită cu γ_Rd. Pe model, cu combinațiile citite separat, etrierii nu ajung la **64 de capete, pe 29 de
-grinzi**; la 41 dintre capete, pe 21 de grinzi, nu ajung nici fără γ_Rd. Din cele 21:
-
-- 13 nu trec nici fără această regulă, cu armarea actuală. La ele propunerea rezolvă momentul, iar forța tăietoare mai cere
-  bare înclinate, pe care nu le propune.
-- 8 trec azi verdictul: B56, B57, B66 și B67 de la P și E1. Aici determină 1.35 G + 1.5 Q, cu 322 – 334 kN față de
-  V_Rd,s = 310 kN (4 – 8 % peste). La încărcări uniform distribuite, SR EN 1992-1-1, 6.2.1 (8) permite verificarea la
-  distanța d de la fața reazemului, unde forța e mai mică; programul nu face această reducere.
-
-Citirea obișnuită are numai înfășurătoarea, care amestecă seismul cu 1.35 G + 1.5 Q. Atenționarea spune deci „dacă V vine din
-combinația seismică” acolo unde depășirea apare numai cu γ_Rd (88 de capete pe model, dintre care 23 confirmate).
-
-Regula nu blochează verdictul și nu intră în propunerea etrierilor. Este o decizie a utilizatorului.
+Decizia utilizatorului (22.12.2026): momentele se iau numai din combinația aleasă pentru calculul longitudinal, iar V_G numai
+din combinația aleasă pentru forța tăietoare. V de proiectare este cel din capacitate, calculat cu V_G. Forța tăietoare din alte
+combinații nu se citește și nu se compară cu etrierii, deci nici minimul γ_Rd · V din P 100-1/2013, 5.3.3.2 (2).
 
 ## Ce ar schimba NP 007
 

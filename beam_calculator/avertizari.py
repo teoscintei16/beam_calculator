@@ -81,34 +81,12 @@ def limite_etrieri(intrari: dict, r, reguli=None) -> list[str]:
     return out
 
 
-def taiere_din_calcul(intrari: dict, r) -> list[str]:
-    """Etrierii de la reazem trebuie să ducă și forța tăietoare din calculul structural, iar pe cea din combinația
-    seismică înmulțită cu γ_Rd (P 100-1/2013, 5.3.3.2 (2)). La capătul cu bare înclinate, etrierii preiau jumătate."""
-    f, gamma, out = r.forte_taietoare, r.date.gamma_Rd, []
-    for c, z, inclinate in (("I", "st", f.inclinate_A), ("J", "dr", f.inclinate_B)):
-        v, parte = (intrari.get("V_calcul") or {}).get(c), 2 if inclinate else 1
-        capabil = f.etrieri_zone[z]["V_Rd_s"]
-        if not v:
-            continue
-        if v["V"] / parte > capabil + 0.1:
-            calcul, nota = f"{v['V']:.1f}", "SR EN 1992-1-1, 6.2.1 (5)"
-        elif gamma * v["V_seism"] / parte > capabil + 0.1:
-            calcul, nota = f"{gamma:g} · {v['V_seism']:.1f}", "P 100-1/2013, 5.3.3.2 (2)"
-            if v["V_seism"] >= v["V"] - 0.1:  # înfășurătoarea nu spune din ce combinație vine
-                nota += ", dacă V vine din combinația seismică"
-        else:
-            continue
-        out.append(f"etrieri, {_NUME_ZONE[z]}: V din calculul structural = {calcul}{' / 2' if inclinate else ''} kN > "
-                   f"V_Rd,s = {capabil:.1f} kN ({nota})")
-    return out
-
-
 def atentionari_deschidere(g, d, r, reguli=None) -> list[str]:
     """Atenționările deschiderii calculate `r` (RezultatGrinda): nu schimbă verdictul, dar îl fac „OK cu
     atenționări”. Aceeași listă în CLI, interfață și raport."""
     from .eforturi_reazem import nota_fata
     from .proiect import abateri_reguli
-    out = taiere_din_calcul(d.intrari, r) + limite_etrieri(d.intrari, r, reguli)
+    out = limite_etrieri(d.intrari, r, reguli)
     out += [v.text for v in r.limite if not v.ok and not v.blocheaza]
     if r.cuplare.activa:
         out.append(f"posibilă grindă de cuplare: L₀ = {r.forte_taietoare.L:.2f} m, L₀/h ≤ 3 (pasul 14)")

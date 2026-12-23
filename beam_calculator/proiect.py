@@ -76,8 +76,6 @@ def intrari_implicite() -> dict:
         "redistribuire_camp": None,
         # redistribuirea aleasă între două reazeme ale grinzii (vezi beam_calculator.redistribuire); None = fără
         "redistribuire_reazeme": None,
-        # {I, J: {V, V_seism}} [kN]: forța tăietoare din combinațiile momentului; None = necunoscută
-        "V_calcul": None,
         "surse": {},  # câmpurile citite din ETABS: cheie → sursa (ex. "b", "L", "I.M_max", "dc")
     }
 

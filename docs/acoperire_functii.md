@@ -2,7 +2,7 @@
 
 Generat de `python -X utf8 tests/acoperire_functii.py` (toate testele, inclusiv cele pe instantaneele ETABS locale; fără testele live, care cer `--etabs-live`). Funcție publică = funcție de modul sau metodă a unei clase de modul, fără „_” la început. „Atinsă” = apelată măcar o dată de un test; nu spune că rezultatul ei e verificat.
 
-Testele au ieșit cu codul 0. Funcții publice atinse: **986 / 1055** (93 %).
+Testele au ieșit cu codul 0. Funcții publice atinse: **985 / 1054** (93 %).
 
 Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după registrul anterior (`beam_calculator.etabs.continuitate.classify:classify`, `beam_calculator.etabs.continuitate.classify:is_beam`, `beam_calculator.etabs.continuitate.classify:slope`, `beam_calculator.gui.panou_deschidere:PanouDeschidere.sterge_etrier`, `beam_calculator.gui.schita_interactiva:EditorEtrieri.propune`).
 
@@ -36,7 +36,7 @@ Rulare fără instantaneele ETABS locale: 5 funcții sunt socotite atinse după 
 | `beam_calculator.aplicatie.setari` | 14 | 14 | — |
 | `beam_calculator.aplicatie.tipuri` | 2 | 2 | — |
 | `beam_calculator.armare` | 21 | 21 | — |
-| `beam_calculator.avertizari` | 9 | 9 | — |
+| `beam_calculator.avertizari` | 8 | 8 | — |
 | `beam_calculator.calcul` | 20 | 20 | — |
 | `beam_calculator.calcul_grinda` | 3 | 3 | — |
 | `beam_calculator.chestionar.__main__` | 0 | 1 | `main` |

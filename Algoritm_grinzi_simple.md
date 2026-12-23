@@ -319,11 +319,10 @@ unde:
 - $d_{min}$ – înălțimea utilă minimă a grinzii, mm;
 - $f_{yd}$ – limita de curgere de calcul a oțelului etrierilor, N/mm².
 
-**Alte limite** (`calcul.verificari_limita`, `avertizari.taiere_din_calcul`):
+**Alte limite** (`calcul.verificari_limita`):
 
 - $V_{max} \le V_{Rd,max} = 0.5\,b\,(0.9\,d_{min})\,\nu_1 f_{cd}$, cu $\nu_1 = 0.6\,(1 - f_{ck}/250)$ și $\theta = 45°$ (SR EN 1992-1-1, 6.2.3 (3)). Nerespectarea oprește grinda.
 - $x_u \le 0.25\,d$ la capete, pe ambele sensuri, cu armătura comprimată (P 100-1/2013, 5.3.4.1.2 (5)), la DCH și DCM. Atenționare.
-- $V_{Rd,s} \ge V$ din calculul structural și $V_{Rd,s} \ge \gamma_{Rd} V$ pentru combinația seismică (P 100-1/2013, 5.3.3.2 (2)); la capătul cu bare înclinate, jumătate. Atenționare.
 
 ### Pasul 13 – Armături înclinate (doar dacă pasul 10 le cere)
 

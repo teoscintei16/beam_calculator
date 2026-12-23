@@ -46,9 +46,6 @@ def _infasoara(d: DeschidereProiect, nume: str, surse: list[tuple[GrindaProiect,
             provenienta[f"{c}.{e}"] = {"grinda": g.id, "etaj": g.etaj, "obiect": src.nume,
                                        "statie": detalii.get("statie", src.intrari["statii"][c]), "etabs": detalii}
             d.intrari["surse"][f"{c}.{e}"] = f"Pachet {nume}: {g.titlu} @ {g.etaj}"
-    V = [x.intrari["V_calcul"] for _, x in surse if x.intrari.get("V_calcul")]
-    d.intrari["V_calcul"] = {c: {k: max(v[c][k] for v in V) for k in ("V", "V_seism")}
-                             for c in ("I", "J")} if V else None
     return provenienta
 
 
